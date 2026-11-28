@@ -44,6 +44,7 @@ class ReleaseManagedFilesTests(unittest.TestCase):
         stage_start = source.index('MANAGED_PATHS_FILE="$WORK_DIR/managed-paths.txt"')
         stage_end = source.index('bootstrap_bundled_release_skills "$ROOT_DIR" "$PACKAGE_DIR"', stage_start)
         variables = {
+            "SCRIPT_DIR": ROOT,
             "ROOT_DIR": self.installed, "PACKAGE_DIR": self.package,
             "WORK_DIR": self.work, "BACKUP_DIR": self.backup,
             "MANIFEST_RECORD": self.root / "manifest.json",
