@@ -90,6 +90,7 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p test_clean_dev_artifacts.py -v
           python3 -m unittest discover -s scripts/tests -p test_check_staged_secrets.py -v
           python3 -m unittest discover -s scripts/tests -p test_release_disk_capacity.py -v
+          python3 -m unittest discover -s scripts/tests -p test_release_script_staging.py -v
           bash scripts/deploy_github_release_tests.sh
 
       - name: Test SDK and runner

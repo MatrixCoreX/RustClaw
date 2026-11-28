@@ -55,6 +55,7 @@ class RuntimeBundleTest(unittest.TestCase):
             self.assertEqual(descriptor["platform"], "macos-aarch64")
             self.assertTrue((output / "release" / descriptor["archive"]).is_file())
             self.assertTrue((output / "bootstrap/deploy-github-release.sh").is_file())
+            self.assertTrue((output / "bootstrap/scripts/release_disk_capacity.py").is_file())
             self.assertTrue((output / "bootstrap/toolchains/python/bin/python3").is_file())
             self.assertEqual(json.loads((output / "bundle.json").read_text()), descriptor)
 

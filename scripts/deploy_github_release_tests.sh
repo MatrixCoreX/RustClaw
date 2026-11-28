@@ -54,7 +54,7 @@ names = [
     f"{archive_path.name}.spdx.json",
 ]
 assets = [
-    {"name": name, "browser_download_url": path.as_uri()}
+    {"name": name, "browser_download_url": path.as_uri(), "size": path.stat().st_size if path.exists() else 0}
     for name, path in zip(names, paths, strict=True)
 ]
 Path(output).write_text(
@@ -277,6 +277,31 @@ CHECK_OUTPUT="$(
 )"
 grep -Fq 'release_tag=ubuntu-x86_64-newest' <<< "$CHECK_OUTPUT"
 grep -Fq 'release_update_status=available' <<< "$CHECK_OUTPUT"
+[[ ! -e "$RUNTIME/.release-deploy.lock" ]]
+
+
+NO_SPACE_RELEASES_JSON="$TMP_ROOT/no-space-releases.json"
+python3 - "$RELEASES_JSON" "$NO_SPACE_RELEASES_JSON" "$ARCHIVE" <<'PY_FIXTURE'
+import json
+from pathlib import Path
+import sys
+
+source, destination, archive = map(Path, sys.argv[1:])
+data = json.loads(source.read_text())
+for release in data:
+    for asset in release["assets"]:
+        if asset["name"] == archive.name:
+            asset["size"] = 1 << 60
+Path(destination).write_text(json.dumps(data))
+PY_FIXTURE
+if APP_RELEASES_JSON_FILE="$NO_SPACE_RELEASES_JSON" "$DEPLOY_SCRIPT" \
+  --root "$RUNTIME" --platform ubuntu-x86_64 --no-restart \
+  >"$TMP_ROOT/no-space.log" 2>&1; then
+  echo "insufficient download capacity unexpectedly accepted" >&2
+  exit 1
+fi
+grep -Fq 'release_disk_space_insufficient={"phase": "download"' "$TMP_ROOT/no-space.log"
+grep -Fxq 'ubuntu-x86_64-old' "$RUNTIME/.release-tag"
 [[ ! -e "$RUNTIME/.release-deploy.lock" ]]
 
 OUTPUT="$(

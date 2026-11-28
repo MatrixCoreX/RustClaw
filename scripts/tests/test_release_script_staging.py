@@ -58,7 +58,7 @@ class ReleaseScriptStagingTests(unittest.TestCase):
 
     def test_safe_extraction_reports_quota_and_capacity_without_installing_files(self):
         source = (ROOT / "deploy-github-release.sh").read_text()
-        marker = 'python3 - "$ARCHIVE_PATH" "$EXTRACT_DIR" "$APP_RELEASE_ARTIFACT_ID" <<\'PY\'\n'
+        marker = 'python3 - "$ARCHIVE_PATH" "$EXTRACT_DIR" "$APP_RELEASE_ARTIFACT_ID" "$SCRIPT_DIR/scripts" <<\'PY\'\n'
         start = source.index(marker) + len(marker)
         snippet = compile(source[start:source.index("\nPY\n", start)], str(ROOT / "deploy-github-release.sh"), "exec")
         with tempfile.TemporaryDirectory() as directory:
@@ -72,10 +72,12 @@ class ReleaseScriptStagingTests(unittest.TestCase):
                 package.addfile(member, io.BytesIO(b"x"))
             for error, code in ((errno.EDQUOT, "release_staging_quota_exceeded"),
                                 (errno.ENOSPC, "release_staging_space_exhausted")):
-                with self.subTest(error=error), mock.patch.object(sys, "argv", ["extract", str(archive), str(destination), "bundle"]):
-                    with mock.patch.object(tarfile.TarFile, "extractall", side_effect=OSError(error, "fixture")):
-                        with self.assertRaisesRegex(SystemExit, code):
-                            exec(snippet, {})
+                arguments = ["extract", str(archive), str(destination), "bundle", str(ROOT / "scripts")]
+                with (self.subTest(error=error), mock.patch.object(sys, "argv", arguments),
+                      mock.patch.object(sys, "path", sys.path.copy()),
+                      mock.patch.object(tarfile.TarFile, "extractall", side_effect=OSError(error, "fixture"))):
+                    with self.assertRaisesRegex(SystemExit, code):
+                        exec(snippet, {})
                 self.assertEqual(list(destination.iterdir()), [])
 
 

@@ -308,6 +308,7 @@ class ReleaseInstallationTests(unittest.TestCase):
         source = (ROOT / "install-latest-release.sh").read_text()
         invocation = 'bash "$BOOTSTRAP/deploy-github-release.sh" --root "$ROOT_DIR" --force "$restart_option"'
         self.assertIn(invocation, source)
+        self.assertIn("scripts/release_disk_capacity.py", source)
 
     def test_macos_publisher_keeps_pkg_and_checksum_in_upload_set(self):
         workflow = (ROOT / ".github/workflows/publish-macos-release-artifact.yml").read_text()
