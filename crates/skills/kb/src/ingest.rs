@@ -571,6 +571,7 @@ fn job_result_value(
     } else {
         "no_documents_indexed"
     };
+    let action = if job.operation == "sync" { "ingest" } else { &job.operation };
     let continuation = (!complete).then(|| {
         json!({
             "action": "resume_ingest",
@@ -612,7 +613,7 @@ fn job_result_value(
     json!({
         "schema_version": 1,
         "source_skill": "kb",
-        "action": job.operation,
+        "action": action,
         "status": "ok",
         "job_id": job.job_id,
         "job_status": job.status,
