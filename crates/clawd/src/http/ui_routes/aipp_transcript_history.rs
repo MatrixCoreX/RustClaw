@@ -1,6 +1,11 @@
 /// SQLite selects candidates. Only the completed task's typed delivery record
 /// can classify an Agent transcript. A keyword in a reply is never evidence.
-const OWNED_TRANSCRIPT_TASKS: &str = "
+fn owned_transcript_tasks() -> String {
+    use crate::db_init::task_read_indexes::{
+        transcript_candidate_filter, AGENT_TRANSCRIPT_CANDIDATE,
+    };
+    let candidate_filter = transcript_candidate_filter();
+    format!("
 WITH owned AS (
     SELECT rowid, task_id, status, created_at, result_json,
            CASE WHEN json_valid(payload_json) THEN
@@ -11,14 +16,12 @@ WITH owned AS (
                COALESCE(json_extract(payload_json, '$.entrypoint') = ?2
                     AND json_extract(payload_json, '$.aipp_skill') = ?3, 0)
            ELSE 0 END AS from_app
-    FROM tasks WHERE principal_id = ?1 AND kind = 'ask'
+    FROM tasks WHERE principal_id = ?1 AND {candidate_filter}
 )
 SELECT rowid, task_id, status, created_at, name, from_app, result_json
 FROM owned
-WHERE (from_app OR (status = 'succeeded' AND (
-       instr(result_json, 'transcript-review:') > 0 OR
-       instr(result_json, 'transcript-fallback:') > 0 OR
-       instr(result_json, 'transcription_delivery') > 0)))";
+WHERE (from_app OR {AGENT_TRANSCRIPT_CANDIDATE})")
+}
 
 const TRANSCRIPT_HISTORY_PAGE_SIZE: usize = 20;
 
@@ -142,7 +145,8 @@ async fn list_aipp_transcripts(
         let result = (|| -> anyhow::Result<Value> {
             let db = state.core.db.get()?;
             let mut statement = db.prepare(&format!(
-                "{OWNED_TRANSCRIPT_TASKS} AND rowid < ?4 ORDER BY rowid DESC"
+                "{} AND rowid < ?4 ORDER BY rowid DESC",
+                owned_transcript_tasks()
             ))?;
             let mut rows = statement.query(rusqlite::params![
                 actor.principal_id,
@@ -191,7 +195,7 @@ async fn read_aipp_transcript(
         let result = (|| -> anyhow::Result<_> {
             let db = state.core.db.get()?;
             Ok(db.query_row(
-                &format!("{OWNED_TRANSCRIPT_TASKS} AND task_id = ?4"),
+                &format!("{} AND task_id = ?4", owned_transcript_tasks()),
                 rusqlite::params![actor.principal_id, TRANSCRIPT_ENTRYPOINT, skill, task_id.to_string()],
                 transcript_history_row,
             ).optional()?.flatten())

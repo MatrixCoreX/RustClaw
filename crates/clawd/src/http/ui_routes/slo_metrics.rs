@@ -73,7 +73,20 @@ async fn observability_slo_metrics(
     headers: HeaderMap,
     Query(query): Query<SloMetricsQuery>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    let identity = match require_ui_identity(&state, &headers) {
+    tokio::task::spawn_blocking(move || collect_slo_metrics(&state, &headers, query))
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "observability_slo_worker_failed");
+            slo_metrics_error(StatusCode::INTERNAL_SERVER_ERROR, "slo_metrics_unavailable")
+        })
+}
+
+fn collect_slo_metrics(
+    state: &AppState,
+    headers: &HeaderMap,
+    query: SloMetricsQuery,
+) -> (StatusCode, Json<ApiResponse<Value>>) {
+    let identity = match require_ui_identity(state, headers) {
         Ok(identity) => identity,
         Err(response) => return response,
     };
@@ -83,7 +96,7 @@ async fn observability_slo_metrics(
     let window_hours = query.window_hours.unwrap_or(24).clamp(1, 24 * 30);
     let limit = query.limit.unwrap_or(5_000).clamp(1, 10_000);
     let cutoff_ts = crate::now_ts_u64().saturating_sub(window_hours.saturating_mul(3_600));
-    let rows = match read_slo_task_rows(&state, cutoff_ts, limit.saturating_add(1)) {
+    let rows = match read_slo_task_rows(state, cutoff_ts, limit.saturating_add(1)) {
         Ok(rows) => rows,
         Err(error) => {
             tracing::warn!(
@@ -146,13 +159,14 @@ fn read_slo_task_rows(
         .db
         .get()
         .map_err(|error| anyhow::anyhow!("db pool: {error}"))?;
-    let mut stmt = db.prepare(
+    use crate::db_init::task_read_indexes::TASK_UPDATED_AT;
+    let mut stmt = db.prepare(&format!(
         "SELECT status, result_json, COALESCE(claim_attempt, 0)
          FROM tasks
-         WHERE CAST(COALESCE(NULLIF(updated_at, ''), created_at) AS INTEGER) >= ?1
-         ORDER BY CAST(COALESCE(NULLIF(updated_at, ''), created_at) AS INTEGER) DESC
+         WHERE {TASK_UPDATED_AT} >= ?1
+         ORDER BY {TASK_UPDATED_AT} DESC, rowid DESC
          LIMIT ?2",
-    )?;
+    ))?;
     let rows = stmt.query_map(
         rusqlite::params![cutoff_ts as i64, limit as i64],
         |row| {

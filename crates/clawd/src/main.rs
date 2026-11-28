@@ -785,6 +785,7 @@ async fn run(allocator_tuning: runtime_memory::AllocatorTuning) -> anyhow::Resul
         repo::task_plan::ensure_task_plan_schema(&db)?;
         memory::indexing::ensure_retrieval_schema(&db)?;
         repo::ensure_principal_ownership_schema(&db)?;
+        db_init::task_read_indexes::ensure_schema(&db)?;
         db.execute_batch(include_str!("scheduled_run_ownership.sql"))?;
         repo::ensure_conversation_input_schema(&db)?;
         repo::ensure_conversation_reply_item_schema(&db)?;

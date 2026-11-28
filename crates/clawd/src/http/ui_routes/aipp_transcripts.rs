@@ -1,5 +1,5 @@
 const TRANSCRIPT_CONTRACT: &str = "owned_transcript_jobs_v1";
-const TRANSCRIPT_ENTRYPOINT: &str = "aipp_attachment_transcript_v1";
+use crate::db_init::task_read_indexes::TRANSCRIPT_ENTRYPOINT;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

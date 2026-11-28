@@ -838,7 +838,7 @@ fi
 
 EXTRACT_DIR="$WORK_DIR/extract"
 mkdir -p "$EXTRACT_DIR"
-python3 - "$ARCHIVE_PATH" "$EXTRACT_DIR" "$APP_RELEASE_ARTIFACT_ID" <<'PY'
+python3 - "$ARCHIVE_PATH" "$EXTRACT_DIR" "$APP_RELEASE_ARTIFACT_ID" "$SCRIPT_DIR/scripts" <<'PY'
 from pathlib import Path, PurePosixPath
 import errno
 import inspect
@@ -848,6 +848,9 @@ import tarfile
 archive = Path(sys.argv[1])
 destination = Path(sys.argv[2])
 app_id = sys.argv[3]
+sys.path.insert(0, sys.argv[4])
+from release_disk_capacity import check_extraction
+
 with tarfile.open(archive, "r:gz") as package:
     members = package.getmembers()
     if not members:
@@ -860,6 +863,7 @@ with tarfile.open(archive, "r:gz") as package:
             raise SystemExit(f"release path is outside an accepted package root: {member.name}")
         if member.issym() or member.islnk() or member.isdev():
             raise SystemExit(f"unsupported release entry: {member.name}")
+    check_extraction(destination, members)
     try:
         if "filter" in inspect.signature(package.extractall).parameters:
             package.extractall(destination, members=members, filter="fully_trusted")
@@ -1229,6 +1233,8 @@ PY
 if [[ "$PACKAGE_MODE" -eq 1 ]]; then
   PACKAGE_STAGE_DIR="$(mktemp -d "$ROOT_PARENT/.${ROOT_NAME}-release-stage.XXXXXX")"
   STAGED_ROOT="$PACKAGE_STAGE_DIR/runtime"
+  python3 "$SCRIPT_DIR/scripts/release_disk_capacity.py" package_stage \
+    "$ROOT_DIR" "$PACKAGE_DIR" "$PACKAGE_STAGE_DIR"
   cp -a "$PACKAGE_DIR" "$STAGED_ROOT"
 
   merge_runtime_directory() {
@@ -1534,6 +1540,8 @@ while IFS= read -r relative; do
     printf '%s\n' "$relative" >> "$EXISTING_PATHS_FILE"
   fi
 done < "$MANAGED_PATHS_FILE"
+python3 "$SCRIPT_DIR/scripts/release_disk_capacity.py" rollback \
+  "$ROOT_DIR" "$BACKUP_DIR" "$EXISTING_PATHS_FILE"
 (
   umask 077
   if [[ -s "$EXISTING_PATHS_FILE" ]]; then
@@ -1555,6 +1563,9 @@ if [[ -d "$PACKAGE_DIR/configs" ]]; then
 fi
 cp "$NEW_CONFIG_PATHS_FILE" "$BACKUP_DIR/new-config-paths.txt"
 
+python3 "$SCRIPT_DIR/scripts/release_disk_capacity.py" replace \
+  "$ROOT_DIR" "$PACKAGE_DIR" "$MANAGED_PATHS_FILE" "$NEW_CONFIG_PATHS_FILE"
+
 install_managed_path() {
   local relative="$1"
   local source="$PACKAGE_DIR/$relative"
@@ -1564,7 +1575,10 @@ install_managed_path() {
   temp="$parent/.$(basename "$target").agent-new.$$"
   mkdir -p "$parent"
   rm -rf "$temp"
-  cp -a "$source" "$temp"
+  if ! cp -a "$source" "$temp"; then
+    rm -rf -- "$temp"
+    return 1
+  fi
   rm -rf "$target"
   mv "$temp" "$target"
 }

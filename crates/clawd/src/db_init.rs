@@ -1,3 +1,6 @@
+#[path = "db_init/task_read_indexes.rs"]
+pub(crate) mod task_read_indexes;
+
 use std::path::Path;
 use std::time::Duration;
 

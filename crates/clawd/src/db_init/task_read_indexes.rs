@@ -1,0 +1,33 @@
+//! Host indexes for task-history reads. A candidate marker is not proof
+//! that a result contains a transcript.
+use rusqlite::Connection;
+
+pub(crate) const TASK_UPDATED_AT: &str =
+    "CAST(COALESCE(NULLIF(updated_at, ''), created_at) AS INTEGER)";
+pub(crate) const TRANSCRIPT_ENTRYPOINT: &str = "aipp_attachment_transcript_v1";
+pub(crate) const AGENT_TRANSCRIPT_CANDIDATE: &str = "(status = 'succeeded' AND (
+    instr(result_json, 'transcript-review:') > 0 OR
+    instr(result_json, 'transcript-fallback:') > 0 OR
+    instr(result_json, 'transcription_delivery') > 0))";
+
+pub(crate) fn transcript_candidate_filter() -> String {
+    format!(
+        "kind = 'ask' AND ((CASE WHEN channel = 'ui' AND json_valid(payload_json) THEN
+            json_extract(payload_json, '$.entrypoint') = '{TRANSCRIPT_ENTRYPOINT}'
+            ELSE 0 END) OR {AGENT_TRANSCRIPT_CANDIDATE})"
+    )
+}
+
+pub(crate) fn ensure_schema(db: &Connection) -> rusqlite::Result<()> {
+    let transcript_filter = transcript_candidate_filter();
+    db.execute_batch(&format!(
+        "CREATE INDEX IF NOT EXISTS idx_tasks_observability_updated
+           ON tasks({TASK_UPDATED_AT});
+         CREATE INDEX IF NOT EXISTS idx_tasks_transcript_history
+           ON tasks(principal_id) WHERE {transcript_filter};"
+    ))
+}
+
+#[cfg(test)]
+#[path = "task_read_indexes_tests.rs"]
+mod tests;
