@@ -17,7 +17,7 @@ const statusNames: Record<string, [string, string]> = {
   cancelled: ["已取消", "Cancelled"], waiting: ["等待中", "Waiting"], background: ["后台运行", "In background"],
   needs_user: ["等待用户", "Needs input"], delivered: ["已送达", "Delivered"], read: ["已读", "Read"],
   accepted: ["已接收", "Accepted"], query_required: ["待核对", "Needs confirmation"],
-  preview_only: ["试跑结果", "Preview result"],
+  preview_only: ["试跑结果", "Preview result"], disabled: ["已关闭通知", "Notifications off"],
 };
 
 export function AippScheduledHistory({ skill, apiFetch, t }: {
@@ -62,7 +62,10 @@ export function AippScheduledHistory({ skill, apiFetch, t }: {
         const deliveryError = run.result_summary.notification?.error_code;
         const bindingMismatch = deliveryError === "channel_delivery_scope_mismatch"
           || deliveryError === "channel_delivery_owner_mismatch"
-          || deliveryError === "channel_delivery_authorization_revoked";
+          || deliveryError === "channel_delivery_authorization_revoked"
+          || deliveryError === "channel_delivery_reply_target_missing"
+          || deliveryError === "channel_delivery_reply_target_parse_failed"
+          || deliveryError === "whatsapp_cloud_conversation_identity_missing";
         return <li key={run.run_id} className="space-y-1 py-2">
           <div className="flex flex-wrap justify-between gap-2"><time>{new Date(Number(run.started_at) * 1000).toLocaleString()}</time>
             <strong>{run.preview && t("试跑 · ", "Preview · ")}{label(run.task_status)}</strong></div>

@@ -9,6 +9,7 @@ interface SchedulePlan {
   time_of_day: string | null;
   every_minutes: number | null;
   enabled: boolean;
+  summary?: string | null;
 }
 
 export function SchedulePreviewPanel({ apiFetch, openTask, t }: {
@@ -98,8 +99,8 @@ export function SchedulePreviewPanel({ apiFetch, openTask, t }: {
         }}>
           <option value="">{t("请选择", "Select a schedule")}</option>
           {plans.map((plan) => <option key={plan.job_id} value={plan.job_id}>
-            {[plan.time_of_day, plan.every_minutes ? t(`每 ${plan.every_minutes} 分钟`, `Every ${plan.every_minutes} minutes`) : null,
-              plan.job_id, !plan.enabled ? t("已暂停", "Paused") : null].filter(Boolean).join(" · ")}
+            {[plan.summary?.trim() || plan.job_id, plan.time_of_day, plan.every_minutes ? t(`每 ${plan.every_minutes} 分钟`, `Every ${plan.every_minutes} minutes`) : null,
+              !plan.enabled ? t("已暂停", "Paused") : null].filter(Boolean).join(" · ")}
           </option>)}
         </select>
       </label>

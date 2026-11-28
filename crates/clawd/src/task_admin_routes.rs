@@ -649,7 +649,12 @@ pub(super) async fn list_automation_plans(
         let plans = (|| -> anyhow::Result<Vec<Value>> {
             let db = state.core.db.get()?;
             let mut query = db.prepare(
-                "SELECT job_id, schedule_type, time_of_day, enabled, every_minutes, last_run_at
+                "SELECT job_id, schedule_type, time_of_day, enabled, every_minutes, last_run_at,
+                        CASE WHEN json_valid(task_payload_json) THEN
+                            substr(COALESCE(json_extract(task_payload_json, '$.text'),
+                                            json_extract(task_payload_json, '$.skill_name'),
+                                            json_extract(task_payload_json, '$.skill')), 1, 96)
+                        END
                  FROM scheduled_jobs
                  WHERE principal_id=?1 OR (principal_id IS NULL AND user_key=?2)
                  ORDER BY id DESC LIMIT 100",
@@ -663,6 +668,7 @@ pub(super) async fn list_automation_plans(
                     "enabled": row.get::<_, i64>(3)? != 0,
                     "every_minutes": row.get::<_, Option<i64>>(4)?,
                     "last_run_at": row.get::<_, Option<String>>(5)?,
+                    "summary": row.get::<_, Option<String>>(6)?,
                 })),
             )?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)

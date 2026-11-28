@@ -408,14 +408,21 @@ pub(crate) async fn maybe_notify_schedule_result(
     let Some(job_id) = payload.get("schedule_job_id").and_then(|v| v.as_str()) else {
         return None;
     };
-    if task.channel == "ui" && payload.get("schedule_preview").and_then(Value::as_bool) == Some(true) {
+    let preview = task.channel == "ui" && payload["schedule_preview"] == true;
+    let notification_flag = if success {
+        "schedule_notify_success"
+    } else {
+        "schedule_notify_failure"
+    };
+    if preview || payload[notification_flag] == false {
+        let delivery_status = if preview { "preview_only" } else { "disabled" };
         record_schedule_run_history(
             state,
             task,
             payload,
             job_id,
             success,
-            &json!({"delivery_status": "preview_only", "accepted": false, "delivered": false}),
+            &json!({"delivery_status": delivery_status, "accepted": false, "delivered": false}),
         );
         return None;
     }
@@ -471,10 +478,18 @@ pub(crate) async fn maybe_notify_schedule_result(
     };
     let result = match delivery_result {
         Ok(result) => result,
-        Err(_err) => crate::delivery_service::ChannelDeliveryServiceResult {
+        Err(error) => crate::delivery_service::ChannelDeliveryServiceResult {
             status: crate::delivery_service::ChannelDeliveryServiceStatus::Failed,
             receipt: None,
-            error_code: Some("channel.delivery.internal".to_string()),
+            error_code: Some(
+                match error.to_string().as_str() {
+                    code @ ("channel_delivery_reply_target_missing"
+                    | "channel_delivery_reply_target_parse_failed"
+                    | "whatsapp_cloud_conversation_identity_missing") => code,
+                    _ => "channel.delivery.internal",
+                }
+                .to_string(),
+            ),
             message_key: Some("channel.error.delivery_failed".to_string()),
             retryable: false,
             failed_parts: Vec::new(),

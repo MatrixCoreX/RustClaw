@@ -782,7 +782,11 @@ fn schedule_preview_uses_console_delivery_and_leaves_the_real_clock_intact() {
         .unwrap();
     assert_eq!(channel, "ui");
     assert_eq!((user, chat), (None, None));
-    assert_eq!(serde_json::from_str::<Value>(&payload).unwrap()["schedule_preview"], true);
+    let payload: Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(payload["schedule_preview"], true);
+    assert_eq!(payload["thread_resume"], false);
+    assert_eq!(payload["thread_ref"], format!("scheduled_preview:{run_id}"));
+    assert!(payload.get("thread_resume_task_id").is_none());
     assert_eq!(
         active_scheduled_run(&db, job).unwrap(),
         Some((task_id.clone(), true))
