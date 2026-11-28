@@ -31,6 +31,18 @@ pub(crate) fn projection(raw: &str, event_indexes: bool) -> anyhow::Result<Value
 }
 
 pub(crate) fn encode(raw: &str, event_indexes: bool) -> anyhow::Result<StoredJson> {
+    encode_with_compression(raw, event_indexes, Compression::fast())
+}
+
+pub(crate) fn encode_cold(raw: &str) -> anyhow::Result<StoredJson> {
+    encode_with_compression(raw, false, Compression::default())
+}
+
+fn encode_with_compression(
+    raw: &str,
+    event_indexes: bool,
+    compression: Compression,
+) -> anyhow::Result<StoredJson> {
     let plain = || StoredJson {
         json: raw.into(),
         version: 1,
@@ -39,7 +51,7 @@ pub(crate) fn encode(raw: &str, event_indexes: bool) -> anyhow::Result<StoredJso
     if !(512..=MAX_PACKED_JSON_BYTES).contains(&raw.len()) {
         return Ok(plain());
     }
-    let mut compressor = ZlibEncoder::new(Vec::new(), Compression::fast());
+    let mut compressor = ZlibEncoder::new(Vec::new(), compression);
     compressor.write_all(raw.as_bytes())?;
     let compressed = compressor.finish()?;
     let projected = serde_json::to_string(&projection(raw, event_indexes)?)?;

@@ -16,6 +16,7 @@ import {
 } from "../lib/kb-maintenance";
 import { formatUiError } from "../lib/ui-error";
 import { KbSearchExcerpt } from "./KbSearchExcerpt";
+import { KbSyncPlanPanel } from "./KbSyncPlanPanel";
 import type { ApiResponse, SubmitTaskResponse, TaskQueryResponse } from "../types/api";
 
 type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
@@ -231,6 +232,8 @@ export function KbMaintenancePanel({ t, apiFetch, identity }: KbMaintenancePanel
             {busy && operation?.action === "ingest" ? <Loader2 className="h-4 w-4 animate-spin" /> : <FilePlus2 className="h-4 w-4" />}
             {t("开始添加", "Start adding")}
           </button>
+          {identity.userKey && <KbSyncPlanPanel namespace={selectedNamespace} paths={sourcePaths}
+            apiFetch={apiFetch} t={t} />}
         </div>
 
         <div className="rounded-xl border border-white/10 bg-[#12151f] p-4">

@@ -1487,6 +1487,7 @@ async fn run(allocator_tuning: runtime_memory::AllocatorTuning) -> anyhow::Resul
         )
         .route("/tasks/active", post(list_active_tasks))
         .route("/tasks/history", post(list_task_history))
+        .route("/tasks/automation-plans", get(task_admin_routes::list_automation_plans).post(task_admin_routes::create_skill_automation_plan))
         .route("/tasks/automation-runs", post(list_automation_runs))
         .route("/tasks/automation-runs/trigger", post(task_admin_routes::trigger_automation_run))
         .route("/tasks/cancel", post(cancel_tasks))

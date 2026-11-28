@@ -660,9 +660,20 @@ for release in releases:
             index += 1
         if len(part_assets) < 2 or any(not part["url"] for part in part_assets):
             continue
+    companions = (checksum, manifest, signature, sbom)
+    selected = companions + ((archive,) if archive else (
+        parts_manifest, *(assets_by_name[part["name"]] for part in part_assets)
+    ))
+    def size(asset):
+        value = asset.get("size") if asset else None
+        return value if type(value) is int and value > 0 else 0
+    download_bytes = sum(size(asset) for asset in selected)
+    if parts_manifest is not None:
+        download_bytes += sum(size(assets_by_name[part["name"]]) for part in part_assets)
     result = {
         "tag": tag,
         "archive_name": archive_name,
+        "download_bytes": download_bytes,
         "archive_url": str(
             (archive or {}).get("url") or (archive or {}).get("browser_download_url") or ""
         ),
@@ -737,6 +748,7 @@ if [[ -n "$LOCAL_RELEASE_DIR" ]]; then
   : "${SBOM_PATH:?local SBOM path missing}"
   printf 'release_source=local_signed_bundle\n'
 else
+  python3 "$SCRIPT_DIR/scripts/release_disk_capacity.py" download "$WORK_DIR" "$DOWNLOAD_BYTES"
   ARCHIVE_PATH="$WORK_DIR/$ARCHIVE_NAME"
   CHECKSUM_PATH="$WORK_DIR/$CHECKSUM_NAME"
   MANIFEST_PATH="$WORK_DIR/$MANIFEST_NAME"

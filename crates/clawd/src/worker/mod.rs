@@ -408,6 +408,17 @@ pub(crate) async fn maybe_notify_schedule_result(
     let Some(job_id) = payload.get("schedule_job_id").and_then(|v| v.as_str()) else {
         return None;
     };
+    if task.channel == "ui" && payload.get("schedule_preview").and_then(Value::as_bool) == Some(true) {
+        record_schedule_run_history(
+            state,
+            task,
+            payload,
+            job_id,
+            success,
+            &json!({"delivery_status": "preview_only", "accepted": false, "delivered": false}),
+        );
+        return None;
+    }
     let prefix = if success {
         crate::i18n_t_with_default(
             state,

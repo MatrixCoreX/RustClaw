@@ -5,8 +5,9 @@ interface Run {
   run_id: string;
   job_id: string;
   task_status: string;
+  preview?: boolean;
   started_at: string;
-  result_summary: { error_code?: string | null; notification?: { delivery_status?: string } };
+  result_summary: { error_code?: string | null; notification?: { delivery_status?: string; error_code?: string | null } };
 }
 interface Page { items: Run[]; next_cursor: number | null }
 
@@ -16,6 +17,7 @@ const statusNames: Record<string, [string, string]> = {
   cancelled: ["已取消", "Cancelled"], waiting: ["等待中", "Waiting"], background: ["后台运行", "In background"],
   needs_user: ["等待用户", "Needs input"], delivered: ["已送达", "Delivered"], read: ["已读", "Read"],
   accepted: ["已接收", "Accepted"], query_required: ["待核对", "Needs confirmation"],
+  preview_only: ["试跑结果", "Preview result"],
 };
 
 export function AippScheduledHistory({ skill, apiFetch, t }: {
@@ -57,12 +59,20 @@ export function AippScheduledHistory({ skill, apiFetch, t }: {
       : <ul className="divide-y">{page.items.map(run => {
         const reason = run.result_summary.error_code;
         const delivery = run.result_summary.notification?.delivery_status;
+        const deliveryError = run.result_summary.notification?.error_code;
+        const bindingMismatch = deliveryError === "channel_delivery_scope_mismatch"
+          || deliveryError === "channel_delivery_owner_mismatch"
+          || deliveryError === "channel_delivery_authorization_revoked";
         return <li key={run.run_id} className="space-y-1 py-2">
           <div className="flex flex-wrap justify-between gap-2"><time>{new Date(Number(run.started_at) * 1000).toLocaleString()}</time>
-            <strong>{label(run.task_status)}</strong></div>
+            <strong>{run.preview && t("试跑 · ", "Preview · ")}{label(run.task_status)}</strong></div>
           <div className="break-all text-sm">{t("计划", "Schedule")} · {run.job_id}</div>
           {reason && <div className="text-sm">{t("失败原因", "Failure reason")} · <code>{reason}</code></div>}
-          {delivery && <div className="text-sm">{t("消息投递", "Message delivery")} · {label(delivery)}</div>}
+          {run.preview ? <p className="text-sm">{t("结果可在任务管理查看。", "The result is available in Task management.")}</p>
+            : delivery && <div className="text-sm">{t("消息投递", "Message delivery")} · {label(delivery)}</div>}
+          {bindingMismatch && <p className="text-sm" role="status">{run.task_status === "succeeded"
+            ? t("任务已完成，消息未发送。请核对渠道绑定。", "The task completed. Check the channel binding before sending its result.")
+            : t("消息未发送。请核对渠道绑定。", "The message could not be sent. Check the channel binding.")}</p>}
         </li>;
       })}</ul>}
     <div className="flex gap-2">

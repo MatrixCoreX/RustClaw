@@ -5,6 +5,7 @@ import { ActiveTasksPanel, type ActiveTasksPanelProps } from "./ActiveTasksPanel
 import { ApprovalScopeGrantsPanel, type ApprovalScopeGrantsPanelProps } from "./ApprovalScopeGrantsPanel";
 import { ManualTaskSubmitPanel, type ManualTaskSubmitPanelProps } from "./ManualTaskSubmitPanel";
 import { TaskResultPanel, type TaskResultPanelProps } from "./TaskResultPanel";
+import { SchedulePreviewPanel } from "./SchedulePreviewPanel";
 import { TaskHistoryPanel, type TaskHistoryPanelProps } from "./TaskHistoryPanel";
 
 export type TasksPageProps = ActiveTasksPanelProps &
@@ -13,6 +14,8 @@ export type TasksPageProps = ActiveTasksPanelProps &
   TaskHistoryPanelProps &
   TaskResultPanelProps & {
     taskHistoryLoaded: boolean;
+    scheduleApiFetch?: (path: string, init?: RequestInit) => Promise<Response>;
+    scheduleRequestScope?: string;
   };
 
 export type TasksPageTab = "active" | "history" | "manual" | "report";
@@ -152,6 +155,9 @@ export function TasksPage(props: TasksPageProps) {
         </div>
       ) : activeTab === "manual" ? (
         <div id="manual-tasks-panel" role="tabpanel" className="space-y-5">
+          {props.scheduleApiFetch && props.canUseInteractionContext && <SchedulePreviewPanel
+            key={props.scheduleRequestScope} apiFetch={props.scheduleApiFetch} openTask={openTaskReport} t={props.t}
+          />}
           <ManualTaskSubmitPanel {...props} />
           <TaskResultPanel {...props} />
           <ApprovalScopeGrantsPanel {...props} />

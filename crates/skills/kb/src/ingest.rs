@@ -30,7 +30,7 @@ const CONSTRAINED_DEFAULT_BYTES_PER_RUN: u64 = 16 * 1024 * 1024;
 const CONSTRAINED_DEFAULT_CHUNKS_PER_RUN: usize = 2_048;
 const CONSTRAINED_DEFAULT_RUN_SECONDS: u64 = 10;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct IngestArgs {
     pub(super) namespace: String,
     pub(super) paths: Vec<String>,
@@ -100,12 +100,27 @@ pub(super) fn do_ingest_with_progress(
     args: &Value,
     progress: Option<&mut super::KbProgressCallback<'_>>,
 ) -> Result<Value> {
-    start_ingest_job(
-        runtime,
-        parse_ingest_args_for_runtime(runtime, args)?,
-        "ingest",
-        progress,
-    )
+    let request = parse_ingest_args_for_runtime(runtime, args)?;
+    let resume_active = match args.get("resume_active") {
+        None => false,
+        Some(value) => value.as_bool().context("resume_active must be boolean")?,
+    };
+    if !resume_active {
+        return start_ingest_job(runtime, request, "ingest", progress);
+    }
+    if request.overwrite {
+        return Err(anyhow!("scheduled synchronization requires incremental ingestion"));
+    }
+    if let Some(job) = storage::active_ingest_job(runtime, &request.namespace)? {
+        if job.operation == "sync" && job.request == request {
+            return do_resume_ingest_with_progress(
+                runtime,
+                &json!({"job_id": job.job_id, "next_file_index": job.next_file_index}),
+                progress,
+            );
+        }
+    }
+    start_ingest_job(runtime, request, "sync", progress)
 }
 
 #[cfg(test)]
@@ -482,7 +497,7 @@ fn process_job(
     }
 
     let complete = job.next_file_index >= job.manifest.len();
-    if complete && !job.request.overwrite {
+    if complete && !job.request.overwrite && job.operation != "sync" {
         let current_paths = job
             .manifest
             .iter()

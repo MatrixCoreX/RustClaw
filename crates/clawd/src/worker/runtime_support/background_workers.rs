@@ -570,8 +570,10 @@ fn schedule_once(state: &AppState) -> anyhow::Result<()> {
         // A manual submission can commit after the due-job scan. Check again
         // under the same write lock used by the manual endpoint.
         let task_id = match active_scheduled_run(&tx, &job.job_id)? {
-            Some(active_id) => active_id,
-            None => enqueue_scheduled_run(&tx, &job, &run_id)?,
+            // Leave the real due time intact while its console preview is active.
+            Some((_, true)) => continue,
+            Some((active_id, false)) => active_id,
+            None => enqueue_scheduled_run(&tx, &job, &run_id, false)?,
         };
         if !advance_scheduled_job(&tx, &job, next_run, now, &task_id)? {
             continue;
@@ -825,6 +827,13 @@ fn cleanup_once(state: &AppState) -> anyhow::Result<()> {
             Ok(rows) if rows > 0 => info!(rows, "event_cold_chunks_compacted"),
             Ok(_) => {}
             Err(error) => warn!(%error,"event_cold_chunk_compaction_failed"),
+        }
+        match crate::event_json_chunks::repack::batch(&mut db) {
+            Ok(report) if report.saved_bytes > 0 => info!(
+                rows = report.rows, saved_bytes = report.saved_bytes, "event_cold_chunks_repacked"
+            ),
+            Ok(_) => {}
+            Err(error) => warn!(%error, "event_cold_chunk_repack_failed"),
         }
     }
     match crate::task_event_storage_maintenance::prune_hot_batch(

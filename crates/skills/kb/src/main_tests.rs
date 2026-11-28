@@ -1491,3 +1491,30 @@ fn document_listing_uses_stable_cursor_pagination() {
 
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn recurring_incremental_ingest_resumes_and_preserves_absent_documents() {
+    let temp = tempfile::tempdir().expect("workspace");
+    let root = temp.path();
+    let source = root.join("sources");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("a.md"), "alpha from the authorized directory").unwrap();
+    fs::write(source.join("b.md"), "beta from the authorized directory").unwrap();
+    let runtime = runtime(root, "owner");
+    let args = json!({
+        "namespace": "docs", "paths": ["sources"], "resume_active": true,
+        "overwrite": false, "max_files_per_run": 1
+    });
+    let initial = super::do_ingest(&runtime, &args).unwrap();
+    assert_eq!(initial["complete"], false);
+    let resumed = super::do_ingest(&runtime, &args).unwrap();
+    assert_eq!(resumed["job_id"], initial["job_id"]);
+    assert_eq!(resumed["complete"], true);
+    assert_eq!(resumed["stats"]["total_docs"], 2);
+    fs::remove_file(source.join("b.md")).unwrap();
+    fs::write(source.join("a.md"), "updated alpha from the authorized directory").unwrap();
+    let refresh = super::do_ingest(&runtime, &args).unwrap();
+    assert_ne!(refresh["job_id"], initial["job_id"]);
+    assert_eq!(refresh["complete"], true);
+    assert_eq!(refresh["stats"]["total_docs"], 2);
+}

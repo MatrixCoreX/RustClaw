@@ -2760,6 +2760,8 @@ export default function App() {
 
           {currentPage === "tasks" ? (
             <TasksPage
+              scheduleApiFetch={apiFetch}
+              scheduleRequestScope={activeUiRequestScope}
               lang={lang}
               t={t}
               tSlash={tSlash}

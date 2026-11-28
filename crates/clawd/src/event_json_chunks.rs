@@ -11,7 +11,8 @@ thread_local! { static CACHE: RefCell<Vec<(Vec<u8>, Vec<String>)>> = const { Ref
 pub(crate) fn ensure_schema(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS task_event_chunks (chunk_id BLOB PRIMARY KEY, payload_json TEXT NOT NULL, storage_version INTEGER NOT NULL, storage_blob BLOB);
         CREATE INDEX IF NOT EXISTS idx_task_event_archive_cold_pending ON task_event_archive(storage_version) WHERE storage_version<3;")?;
-    lifecycle::ensure_schema(db)
+    lifecycle::ensure_schema(db)?;
+    repack::ensure_schema(db)
 }
 pub(crate) fn decode(
     db: &Connection,
@@ -133,7 +134,7 @@ pub(crate) fn compact_batch(db: &mut Connection, batch: usize) -> anyhow::Result
             json,
             version,
             blob,
-        } = event_json_storage::encode(&raw, false)?;
+        } = event_json_storage::encode_cold(&raw)?;
         ensure!(
             event_json_storage::decode(&json, version, blob.as_deref())? == raw,
             "event_chunk_roundtrip_mismatch"
@@ -159,6 +160,9 @@ pub(crate) fn compact_batch(db: &mut Connection, batch: usize) -> anyhow::Result
     tx.commit()?;
     Ok(ids.len())
 }
+
+#[path = "event_json_cold_repack.rs"]
+pub(crate) mod repack;
 
 #[path = "event_json_chunk_lifecycle.rs"]
 mod lifecycle;

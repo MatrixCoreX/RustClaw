@@ -661,14 +661,14 @@ fn manual_scheduled_run_reuses_request_and_keeps_timer_and_recipient() {
     insert_due_job(&state, job, "old_task", due);
     let key = Uuid::new_v4();
     assert!(matches!(
-        trigger_scheduled_run(&state, &other, job, key).unwrap(),
+        trigger_scheduled_run(&state, &other, job, key, false).unwrap(),
         ManualScheduledRun::NotFound
     ));
     let ManualScheduledRun::Queued {
         task_id,
         run_id,
         replayed: false,
-    } = trigger_scheduled_run(&state, &owner, job, key).unwrap()
+    } = trigger_scheduled_run(&state, &owner, job, key, false).unwrap()
     else {
         panic!("run missing")
     };
@@ -676,13 +676,13 @@ fn manual_scheduled_run_reuses_request_and_keeps_timer_and_recipient() {
         task_id: replay,
         run_id: replay_run,
         replayed: true,
-    } = trigger_scheduled_run(&state, &owner, job, key).unwrap()
+    } = trigger_scheduled_run(&state, &owner, job, key, false).unwrap()
     else {
         panic!("replay missing")
     };
     assert_eq!((task_id.clone(), run_id), (replay, replay_run));
     assert!(matches!(
-        trigger_scheduled_run(&state, &owner, job, Uuid::new_v4()).unwrap(),
+        trigger_scheduled_run(&state, &owner, job, Uuid::new_v4(), false).unwrap(),
         ManualScheduledRun::Active
     ));
     let db = state.core.db.get().unwrap();
@@ -730,7 +730,7 @@ fn due_schedule_coalesces_with_a_manual_run_that_has_not_finished() {
     let now = crate::now_ts_u64() as i64;
     insert_due_job(&state, job, "previous_thread", now - 1);
     let ManualScheduledRun::Queued { task_id, .. } =
-        trigger_scheduled_run(&state, &owner, job, Uuid::new_v4()).unwrap()
+        trigger_scheduled_run(&state, &owner, job, Uuid::new_v4(), false).unwrap()
     else {
         panic!("manual run was not queued");
     };
@@ -744,4 +744,52 @@ fn due_schedule_coalesces_with_a_manual_run_that_has_not_finished() {
     assert_eq!(count, 1);
     assert_eq!(active, task_id);
     assert!(next > now);
+}
+
+#[test]
+fn schedule_preview_uses_console_delivery_and_leaves_the_real_clock_intact() {
+    let state = test_state();
+    state.seed_test_auth_identity("test-key", "user");
+    let owner = crate::resolve_auth_identity_by_key(&state, "test-key")
+        .unwrap()
+        .unwrap();
+    let job = "job_console_preview";
+    let due = crate::now_ts_u64() as i64 - 15;
+    insert_due_job(&state, job, "old_task", due);
+    {
+        let db = state.core.db.get().unwrap();
+        db.execute(
+            "UPDATE scheduled_jobs SET channel='wechat', external_user_id='fixture-user',
+             external_chat_id='fixture-chat' WHERE job_id=?1",
+            [job],
+        )
+        .unwrap();
+    }
+    let request_id = Uuid::new_v4();
+    let ManualScheduledRun::Queued { task_id, run_id, replayed: false } =
+        trigger_scheduled_run(&state, &owner, job, request_id, true).unwrap()
+    else {
+        panic!("preview must queue");
+    };
+    assert!(run_id.starts_with("preview_"));
+    let db = state.core.db.get().unwrap();
+    let (channel, user, chat, payload): (String, Option<String>, Option<String>, String) =
+        db.query_row(
+            "SELECT channel,external_user_id,external_chat_id,payload_json FROM tasks WHERE task_id=?1",
+            [&task_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(channel, "ui");
+    assert_eq!((user, chat), (None, None));
+    assert_eq!(serde_json::from_str::<Value>(&payload).unwrap()["schedule_preview"], true);
+    assert_eq!(
+        active_scheduled_run(&db, job).unwrap(),
+        Some((task_id.clone(), true))
+    );
+    drop(db);
+    schedule_once(&state).unwrap();
+    let db = state.core.db.get().unwrap();
+    let next: i64 = db.query_row("SELECT next_run_at FROM scheduled_jobs WHERE job_id=?1", [job], |row| row.get(0)).unwrap();
+    assert_eq!(next, due);
 }

@@ -31,6 +31,7 @@ fn enqueue_scheduled_run(
     tx: &rusqlite::Transaction<'_>,
     job: &ScheduledJobDue,
     run_id: &str,
+    preview: bool,
 ) -> anyhow::Result<String> {
     let mut payload =
         serde_json::from_str::<Value>(&job.task_payload_json).unwrap_or_else(|_| json!({}));
@@ -38,12 +39,22 @@ fn enqueue_scheduled_run(
     // no policy stamp. Re-resolve the current key on every wakeup so an
     // enabled admin keeps admin authority while a revoked key cannot.
     stamp_current_admin_policy_for_legacy_scheduled_job(tx, job.user_key.as_deref(), &mut payload)?;
+    let channel = if preview { "ui" } else { job.channel.as_str() };
+    let external_user_id = job.external_user_id.as_ref().filter(|_| !preview);
+    let external_chat_id = job.external_chat_id.as_ref().filter(|_| !preview);
     if let Value::Object(map) = &mut payload {
-        map.insert("channel".to_string(), Value::String(job.channel.clone()));
-        if let Some(v) = job.external_user_id.as_ref() {
+        map.remove("schedule_preview");
+        if preview {
+            map.remove("channel_ingress");
+            map.remove("external_user_id");
+            map.remove("external_chat_id");
+            map.insert("schedule_preview".into(), Value::Bool(true));
+        }
+        map.insert("channel".to_string(), Value::String(channel.to_string()));
+        if let Some(v) = external_user_id {
             map.insert("external_user_id".to_string(), Value::String(v.clone()));
         }
-        if let Some(v) = job.external_chat_id.as_ref() {
+        if let Some(v) = external_chat_id {
             map.insert("external_chat_id".to_string(), Value::String(v.clone()));
         }
         for (k, v) in crate::scheduled_run_contract::scheduled_run_policy_metadata(
@@ -53,8 +64,8 @@ fn enqueue_scheduled_run(
             map.insert(k, v);
         }
         for (k, v) in crate::scheduled_run_contract::scheduled_run_thread_resume_metadata(
-            job.thread_resume_enabled,
-            job.last_thread_task_id.as_deref(),
+            job.thread_resume_enabled && !preview,
+            job.last_thread_task_id.as_deref().filter(|_| !preview),
         ) {
             map.insert(k, v);
         }
@@ -77,9 +88,9 @@ fn enqueue_scheduled_run(
             job.chat_id,
             job.user_key,
             job.principal_id,
-            job.channel,
-            job.external_user_id,
-            job.external_chat_id,
+            channel,
+            external_user_id,
+            external_chat_id,
             job.task_kind,
             payload.to_string(),
             now_text
@@ -98,12 +109,18 @@ fn enqueue_scheduled_run(
     Ok(task_id)
 }
 
-fn active_scheduled_run(db: &rusqlite::Connection, job_id: &str) -> rusqlite::Result<Option<String>> {
+fn active_scheduled_run(
+    db: &rusqlite::Connection,
+    job_id: &str,
+) -> rusqlite::Result<Option<(String, bool)>> {
     db.query_row(
-        "SELECT r.task_id FROM scheduled_job_runs r JOIN tasks t ON t.task_id=r.task_id
+        "SELECT r.task_id, r.run_id FROM scheduled_job_runs r JOIN tasks t ON t.task_id=r.task_id
          WHERE r.job_id=?1 AND t.status IN ('queued','running') ORDER BY r.id DESC LIMIT 1",
         [job_id],
-        |row| row.get(0),
+        |row| {
+            let run_id: String = row.get(1)?;
+            Ok((row.get(0)?, run_id.starts_with("preview_")))
+        },
     )
     .optional()
 }
@@ -123,6 +140,7 @@ pub(crate) fn trigger_scheduled_run(
     identity: &claw_core::types::AuthIdentity,
     job_id: &str,
     request_id: Uuid,
+    preview: bool,
 ) -> anyhow::Result<ManualScheduledRun> {
     use sha2::{Digest, Sha256};
     let mut db = state.core.db.get()?;
@@ -137,11 +155,12 @@ pub(crate) fn trigger_scheduled_run(
             scheduled_job_row,
         )
         .optional()?;
-    let Some(job) = job else {
+    let Some(mut job) = job else {
         return Ok(ManualScheduledRun::NotFound);
     };
     let scope = serde_json::to_vec(&(&identity.principal_id, job_id, request_id.to_string()))?;
-    let run_id = format!("manual_{:x}", Sha256::digest(scope));
+    let mode = if preview { "preview" } else { "manual" };
+    let run_id = format!("{mode}_{:x}", Sha256::digest(scope));
     if let Some(task_id) = tx
         .query_row(
             "SELECT task_id FROM scheduled_job_runs WHERE run_id=?1 AND job_id=?2",
@@ -159,7 +178,11 @@ pub(crate) fn trigger_scheduled_run(
     if active_scheduled_run(&tx, job_id)?.is_some() {
         return Ok(ManualScheduledRun::Active);
     }
-    let task_id = enqueue_scheduled_run(&tx, &job, &run_id)?;
+    if preview {
+        job.principal_id = Some(identity.principal_id.clone());
+        job.user_key = Some(identity.user_key.clone());
+    }
+    let task_id = enqueue_scheduled_run(&tx, &job, &run_id, preview)?;
     tx.commit()?;
     Ok(ManualScheduledRun::Queued {
         task_id,

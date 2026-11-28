@@ -353,8 +353,10 @@ pub(crate) fn scheduled_run_terminal_result(
 fn scheduled_run_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let result_text: String = row.get(6)?;
     let result = serde_json::from_str::<Value>(&result_text).unwrap_or_else(|_| json!({}));
+    let run_id: String = row.get(0)?;
     Ok(json!({
-        "run_id": row.get::<_, String>(0)?,
+        "preview": run_id.starts_with("preview_"),
+        "run_id": run_id,
         "job_id": row.get::<_, String>(1)?,
         "task_id": row.get::<_, String>(2)?,
         "thread_ref": row.get::<_, String>(3)?,

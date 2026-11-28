@@ -633,6 +633,123 @@ pub(super) async fn list_task_history(
 pub(super) struct TriggerAutomationRunRequest {
     job_id: String,
     request_id: uuid::Uuid,
+    #[serde(default)]
+    preview: bool,
+}
+
+pub(super) async fn list_automation_plans(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> TaskAdminApiResponse {
+    match tokio::task::spawn_blocking(move || {
+        let identity = match crate::require_auth_identity_for_api::<Value>(&state, &headers) {
+            Ok(identity) => identity,
+            Err(response) => return response,
+        };
+        let plans = (|| -> anyhow::Result<Vec<Value>> {
+            let db = state.core.db.get()?;
+            let mut query = db.prepare(
+                "SELECT job_id, schedule_type, time_of_day, enabled, every_minutes, last_run_at
+                 FROM scheduled_jobs
+                 WHERE principal_id=?1 OR (principal_id IS NULL AND user_key=?2)
+                 ORDER BY id DESC LIMIT 100",
+            )?;
+            let rows = query.query_map(
+                rusqlite::params![identity.principal_id, identity.user_key],
+                |row| Ok(json!({
+                    "job_id": row.get::<_, String>(0)?,
+                    "schedule_type": row.get::<_, String>(1)?,
+                    "time_of_day": row.get::<_, Option<String>>(2)?,
+                    "enabled": row.get::<_, i64>(3)? != 0,
+                    "every_minutes": row.get::<_, Option<i64>>(4)?,
+                    "last_run_at": row.get::<_, Option<String>>(5)?,
+                })),
+            )?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })();
+        match plans {
+            Ok(plans) => super::api_ok(json!({"plans": plans})),
+            Err(error) => {
+                error!(%error, "automation_plans_query_failed");
+                super::api_err(StatusCode::INTERNAL_SERVER_ERROR, "automation_plans_unavailable")
+            }
+        }
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => super::api_err(StatusCode::INTERNAL_SERVER_ERROR, "automation_plans_unavailable"),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CreateSkillAutomationPlanRequest {
+    request_id: uuid::Uuid,
+    every_minutes: u32,
+    skill_name: String,
+    args: Value,
+}
+
+pub(super) async fn create_skill_automation_plan(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<CreateSkillAutomationPlanRequest>,
+) -> TaskAdminApiResponse {
+    match tokio::task::spawn_blocking(move || {
+        let identity = match crate::require_auth_identity_for_api::<Value>(&state, &headers) {
+            Ok(identity) => identity,
+            Err(response) => return response,
+        };
+        if !(1..=1440).contains(&req.every_minutes) {
+            return super::api_err(StatusCode::BAD_REQUEST, "schedule_interval_invalid");
+        }
+        let payload = match crate::schedule_service::validate_schedule_run_skill(
+            &state,
+            &json!({"skill_name":req.skill_name,"args":req.args}),
+        ) {
+            Ok(payload) => payload.to_string(),
+            Err(_) => return super::api_err(StatusCode::BAD_REQUEST, "scheduled_skill_contract_invalid"),
+        };
+        let result = (|| -> anyhow::Result<(String, bool, bool)> {
+            let key = serde_json::to_vec(&(&identity.principal_id, req.request_id))?;
+            let job_id = format!("job_ui_{:x}", Sha256::digest(key));
+            let now = crate::now_ts_u64();
+            let next = now.saturating_add(u64::from(req.every_minutes).saturating_mul(60));
+            let db = state.core.db.get()?;
+            let inserted = db.execute(
+                "INSERT INTO scheduled_jobs (
+                    job_id,user_id,chat_id,channel,user_key,principal_id,schedule_type,every_minutes,
+                    timezone,task_kind,task_payload_json,enabled,notify_on_success,notify_on_failure,
+                    next_run_at,isolation_profile,permission_policy_json,thread_resume_enabled,created_at,updated_at
+                 ) VALUES (?1,?2,?3,'ui',?4,?5,'interval',?6,'UTC','run_skill',?7,1,0,0,?8,
+                           'local_current_workspace','{}',0,?9,?9)
+                 ON CONFLICT(job_id) DO NOTHING",
+                rusqlite::params![job_id, identity.user_id, identity.chat_id, identity.user_key,
+                    identity.principal_id, req.every_minutes, payload, next.to_string(), now.to_string()],
+            )?;
+            let same = inserted == 1 || db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM scheduled_jobs WHERE job_id=?1 AND principal_id=?2
+                               AND every_minutes=?3 AND task_payload_json=?4)",
+                rusqlite::params![job_id,identity.principal_id,req.every_minutes,payload],
+                |row| row.get::<_, bool>(0),
+            )?;
+            Ok((job_id, inserted == 0, same))
+        })();
+        match result {
+            Ok((job_id, replayed, true)) => super::api_ok(json!({"job_id":job_id,"replayed":replayed})),
+            Ok((_, _, false)) => super::api_err(StatusCode::CONFLICT, "schedule_request_changed"),
+            Err(error) => {
+                error!(%error, "automation_plan_create_failed");
+                super::api_err(StatusCode::INTERNAL_SERVER_ERROR, "automation_plan_create_failed")
+            }
+        }
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => super::api_err(StatusCode::INTERNAL_SERVER_ERROR, "automation_plan_create_failed"),
+    }
 }
 
 pub(super) async fn trigger_automation_run(
@@ -646,7 +763,7 @@ pub(super) async fn trigger_automation_run(
         Err(response) => return response,
     };
     match tokio::task::spawn_blocking(move || {
-        trigger_scheduled_run(&state, &identity, &req.job_id, req.request_id)
+        trigger_scheduled_run(&state, &identity, &req.job_id, req.request_id, req.preview)
     })
     .await
     {

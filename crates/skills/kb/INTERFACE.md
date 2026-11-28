@@ -72,6 +72,7 @@ Natural-language intent mapping:
 
 | Action | Param | Required | Type | Default | Description |
 |---|---|---|---|---|---|
+| `ingest` | `resume_active` | no | boolean | `false` | Resume a matching unfinished incremental synchronization on repeat calls. Allows periodic refresh without deleting index entries for absent source files. Requires `overwrite=false`. |
 | `ingest` | `action` | yes | string | - | Must be `ingest`. |
 | `ingest` | `namespace` | yes | string | - | Namespace to build/update. |
 | `ingest` | `paths` | yes | string[] | - | File or directory paths to index. |

@@ -80,6 +80,14 @@ def released_size(path, device):
                if item.st_dev == device and stat.S_ISREG(item.st_mode) and item.st_nlink == 1)
 
 
+def check_download(destination, expected_bytes):
+    if expected_bytes > 0:
+        capacity = Capacity()
+        device = capacity.volume(destination)
+        capacity.allocate(device, expected_bytes)
+        capacity.require("download")
+
+
 def check_extraction(destination, members):
     capacity = Capacity()
     device = capacity.volume(destination)
@@ -136,10 +144,13 @@ def paths(filename):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("rollback", "replace", "package_stage"))
+    parser.add_argument("phase", choices=("download", "rollback", "replace", "package_stage"))
     parser.add_argument("arguments", type=Path, nargs="+")
     args = parser.parse_args()
-    if args.phase == "rollback":
+    if args.phase == "download":
+        destination, size = args.arguments
+        check_download(destination, int(str(size)))
+    elif args.phase == "rollback":
         root, backup, managed = args.arguments
         check_rollback(root, backup, paths(managed))
     elif args.phase == "replace":

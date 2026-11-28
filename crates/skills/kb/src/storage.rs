@@ -368,6 +368,19 @@ pub(super) fn mark_ingest_job_failed(runtime: &KbRuntime, job_id: &str) -> Resul
     Ok(())
 }
 
+pub(super) fn active_ingest_job(runtime: &KbRuntime, namespace: &str) -> Result<Option<IngestJob>> {
+    let mut db = open(runtime)?;
+    ensure_schema(&mut db)?;
+    let job_id: Option<String> = db.query_row(
+        "SELECT job_id FROM kb_ingest_jobs
+         WHERE owner_user_key=?1 AND namespace=?2 AND status IN ('running','waiting')
+         ORDER BY updated_at_epoch DESC LIMIT 1",
+        params![runtime.scope_user_key, namespace],
+        |row| row.get(0),
+    ).optional()?;
+    job_id.map(|id| load_ingest_job_from(&db, runtime, &id)).transpose()
+}
+
 pub(super) fn load_ingest_job(runtime: &KbRuntime, job_id: &str) -> Result<IngestJob> {
     let mut db = open(runtime)?;
     ensure_schema(&mut db)?;

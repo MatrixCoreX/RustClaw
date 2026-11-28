@@ -89,6 +89,8 @@ jobs:
           python3 scripts/nl_tests/linux_process_owner_workflow_tests.py
           python3 -m unittest discover -s scripts/tests -p test_clean_dev_artifacts.py -v
           python3 -m unittest discover -s scripts/tests -p test_check_staged_secrets.py -v
+          python3 -m unittest discover -s scripts/tests -p test_release_disk_capacity.py -v
+          bash scripts/deploy_github_release_tests.sh
 
       - name: Test SDK and runner
         shell: bash
@@ -102,6 +104,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked -p claw-core
+          cargo test --locked -p kb-skill
 
       - name: Test actual owner and package custody
         shell: bash
