@@ -7,6 +7,19 @@ use regex::Regex;
 
 use crate::task_journal::TaskJournal;
 
+#[derive(serde::Deserialize)]
+struct SizeNotation {
+    byte_units: Vec<String>,
+    approximation_words: Vec<String>,
+}
+
+static SIZE_NOTATION: LazyLock<SizeNotation> = LazyLock::new(|| {
+    toml::from_str(include_str!(
+        "../../../../configs/i18n/artifact-size-notation.toml"
+    ))
+    .expect("valid artifact size notation data")
+});
+
 /// Resolve only explicit numeric spans tied to a named, host-verified file in
 /// this task's delivery. Other text still belongs to the semantic verifier.
 pub(super) fn all_claims_grounded(
@@ -94,8 +107,11 @@ pub(super) fn all_claims_grounded(
 
 fn displayed_byte_count(before_group: &str) -> Option<u64> {
     static BYTES: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?:^|[\s:：，—])([0-9]{1,20}|[0-9]{1,3}(?:,[0-9]{3}){1,6})\s*(?:bytes|字节)$")
-            .expect("artifact byte count syntax")
+        let units = escaped_alternatives(&SIZE_NOTATION.byte_units);
+        Regex::new(&format!(
+            r"(?:^|[\s:：，—])([0-9]{{1,20}}|[0-9]{{1,3}}(?:,[0-9]{{3}}){{1,6}})\s*(?:{units})$"
+        ))
+        .expect("artifact byte count syntax")
     });
     BYTES.captures(before_group.trim_end())?[1]
         .replace(',', "")
@@ -115,8 +131,11 @@ fn mentions_filename(line: &str, filename: &str) -> bool {
 
 fn rounded_size_matches(span: &str, bytes: u64) -> bool {
     static SIZE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:(?:~|≈|约)\s*|(?i:about|approximately)\s+)?([0-9]{1,20})(?:\.([0-9]{1,6}))?\s+(kB|MB|GB|TB|KiB|MiB|GiB|TiB)$")
-            .expect("artifact size syntax")
+        let words = escaped_alternatives(&SIZE_NOTATION.approximation_words);
+        Regex::new(&format!(
+            r"^(?:(?:~|≈|(?i:{words}))\s*)?([0-9]{{1,20}})(?:\.([0-9]{{1,6}}))?\s+(kB|MB|GB|TB|KiB|MiB|GiB|TiB)$"
+        ))
+        .expect("artifact size syntax")
     });
     let Some(parts) = SIZE.captures(span) else {
         return false;
@@ -138,6 +157,14 @@ fn rounded_size_matches(span: &str, bytes: u64) -> bool {
         + fraction.parse::<u128>().unwrap_or(0);
     let rounded = (u128::from(bytes) * scale + factor / 2) / factor;
     displayed == rounded
+}
+
+fn escaped_alternatives(notations: &[String]) -> String {
+    notations
+        .iter()
+        .map(|word| regex::escape(word))
+        .collect::<Vec<_>>()
+        .join("|")
 }
 
 #[cfg(test)]

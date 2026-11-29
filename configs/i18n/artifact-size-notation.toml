@@ -1,0 +1,4 @@
+# Words used in formatted file-size annotations. Units such as MiB are
+# standardized and handled by the numeric verifier.
+byte_units = ["bytes", "byte", "字节", "位元組", "バイト", "바이트"]
+approximation_words = ["about", "approximately", "约", "約", "약"]
