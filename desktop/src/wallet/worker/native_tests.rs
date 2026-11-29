@@ -71,7 +71,7 @@ fn verify(account: &Account, payload: &str, signature: &str) {
     let public = bs58::decode(&account.public_key).into_vec().unwrap();
     let key = VerifyingKey::from_sec1_bytes(&public[..33]).unwrap();
     let signature = Signature::from_slice(&hex::decode(signature).unwrap()).unwrap();
-    assert!(signature.normalize_s().is_none());
+    assert_eq!(signature.normalize_s(), signature);
     key.verify(payload.as_bytes(), &signature).unwrap();
 }
 

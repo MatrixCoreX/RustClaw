@@ -16,7 +16,7 @@ pub fn generate() -> Result<LockedKey> {
 
 pub fn public(secret: &[u8; 32]) -> Result<String> {
     let key = SigningKey::from_slice(secret).map_err(|_| "wallet_key_invalid")?;
-    let point = key.verifying_key().to_encoded_point(true);
+    let point = key.verifying_key().to_sec1_point(true);
     let bytes = point.as_bytes();
     let checksum = Ripemd160::digest([bytes, b"K1"].concat());
     Ok(bs58::encode([bytes, &checksum[..4]].concat()).into_string())
@@ -47,7 +47,5 @@ pub fn validate_public(public: &str) -> Result<()> {
 pub(super) fn sign(secret: &[u8; 32], payload: &[u8]) -> Result<String> {
     let key = SigningKey::from_slice(secret).map_err(|_| "wallet_key_invalid")?;
     let signature: Signature = key.sign(payload);
-    Ok(hex::encode(
-        signature.normalize_s().unwrap_or(signature).to_bytes(),
-    ))
+    Ok(hex::encode(signature.normalize_s().to_bytes()))
 }

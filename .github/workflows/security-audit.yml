@@ -130,13 +130,13 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: ${{ matrix.directory }}/package-lock.json
+      - name: Verify locked dependency installation
+        run: npm ci --ignore-scripts
       - name: Audit locked dependencies
         run: npm audit --package-lock-only --audit-level=high
       - name: Test the locked WhatsApp Web bridge
         if: matrix.directory == 'services/wa-web-bridge'
-        run: |
-          npm ci --ignore-scripts
-          npm test
+        run: npm test
 
   independent-rust-compatibility:
     name: Native compatibility (${{ matrix.component }})

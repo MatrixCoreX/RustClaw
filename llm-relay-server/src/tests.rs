@@ -26,7 +26,7 @@ fn enroll_device(
 ) -> IssuedKey {
     let private_key = [private_key_byte; 32];
     let signing_key = SigningKey::from_slice(&private_key).expect("signing key");
-    let encoded_point = signing_key.verifying_key().to_encoded_point(false);
+    let encoded_point = signing_key.verifying_key().to_sec1_point(false);
     let device_pubkey = hex::encode(&encoded_point.as_bytes()[1..]);
     store
         .allow_device(label, &device_pubkey, daily_request_limit)
@@ -336,7 +336,7 @@ fn enrollment_requires_allowlist_and_cannot_be_replayed() {
     let directory = tempdir().expect("temp directory");
     let store = RelayStore::open(&directory.path().join("relay.db"), TEST_PEPPER).expect("store");
     let signing_key = SigningKey::from_slice(&[9_u8; 32]).expect("signing key");
-    let encoded_point = signing_key.verifying_key().to_encoded_point(false);
+    let encoded_point = signing_key.verifying_key().to_sec1_point(false);
     let device_pubkey = hex::encode(&encoded_point.as_bytes()[1..]);
 
     assert!(matches!(
@@ -362,7 +362,7 @@ fn enrollment_requires_allowlist_and_cannot_be_replayed() {
 fn enrollment_rejects_signature_from_another_device() {
     let signing_key = SigningKey::from_slice(&[10_u8; 32]).expect("signing key");
     let other_signing_key = SigningKey::from_slice(&[11_u8; 32]).expect("other signing key");
-    let encoded_point = signing_key.verifying_key().to_encoded_point(false);
+    let encoded_point = signing_key.verifying_key().to_sec1_point(false);
     let device_pubkey = hex::encode(&encoded_point.as_bytes()[1..]);
     let challenge = "relay-device-enrollment-v1\nchallenge\npubkey\n123";
     let digest = Sha256::digest(challenge.as_bytes());
