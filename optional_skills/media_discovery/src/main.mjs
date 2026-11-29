@@ -21,7 +21,9 @@ import { evaluateEngagementFilters, hasEngagementFilters, normalizeEngagementFil
 import { recordFilterDiagnostics, requestedMetricSupport } from "./engagement_availability.mjs";
 import { supportedEngagementMetrics } from "./browser_engagement.mjs";
 import { capturedRunResults, getRunResults, resultOwner } from "./results.mjs";
-import { COLLECTION_DOWNLOAD_LIMIT, collectionDownloadPolicy } from "./collection_download.mjs";
+import { COLLECTION_DOWNLOAD_LIMIT, collectionDownloadPolicy, collectionDownloadPosts } from "./collection_download.mjs";
+import { saveKuaishouRenderedOriginal } from "./kuaishou_original.mjs";
+import { recordPostIdentity } from "./media_identity.mjs";
 import { parseSkillRequest } from "./request.mjs";
 import { accountStatus, logoutAccount } from "./account_sessions.mjs";
 import {
@@ -508,32 +510,52 @@ async function runOnce(request, args, runtime = {}) {
     return collectOnce(request, args, runtime);
   }
   if (args.download_originals !== true) throw new Error("invalid_args");
+  const browserOriginals = new Map();
+  const directory = request.context?.artifact_output_directory;
+  const captureOriginal = directory ? async (record, source) => {
+    const itemId = recordPostIdentity(record);
+    if (browserOriginals.has(itemId)) return;
+    const remaining = 512 * 1024 * 1024
+      - [...browserOriginals.values()].reduce((total, artifact) => total + artifact.size_bytes, 0);
+    const artifact = await saveKuaishouRenderedOriginal(directory, itemId, source, remaining, runtime.fetchOriginal);
+    if (artifact) browserOriginals.set(itemId, artifact);
+  } : null;
   let result;
   let collectionError;
   try {
-    result = await collectOnce(request, args, runtime);
+    result = await collectOnce(request, args, { ...runtime, captureOriginal });
   } catch (error) {
     if (!error.extra?.run && !Array.isArray(error.extra?.runs)) throw error;
     collectionError = error;
   }
   const extra = result?.extra ?? collectionError.extra;
   const runs = extra.runs ?? (extra.run ? [extra.run] : []);
-  const policy = collectionDownloadPolicy(
+  const posts = collectionDownloadPosts(
     await readRecords(storageRoot(request)),
     runs.map(run => run.run_id).filter(Boolean),
     resultOwner(request),
   );
-  if (!policy && collectionError) throw collectionError;
+  if (!posts.length && collectionError) throw collectionError;
+  const captured = posts.filter(post => browserOriginals.has(post.item_id));
+  const policy = collectionDownloadPolicy(posts.filter(post => !browserOriginals.has(post.item_id)));
   const downloadRequest = {
     schema_version: 1,
     requested: true,
-    eligible_count: policy?.steps[0].input_value.length ?? 0,
+    eligible_count: posts.length,
   };
   return success("run_once", {
     ...extra,
     ...(collectionError ? { collection_error_code: collectionError.message } : {}),
     download_request: downloadRequest,
     ...(policy ? { content_bundle: { followup_policy: policy } } : {}),
+    ...(captured.length ? {
+      artifacts: captured.map(post => browserOriginals.get(post.item_id)),
+      delivery: { intent: "artifact", deliver_to_user: true },
+      collection_download: {
+        schema_version: 1, part: "rendered", requested: captured.length, succeeded: captured.length, failed: 0,
+        items: captured.map(post => ({ ...post, status: "succeeded", file_count: 1 })),
+      },
+    } : {}),
     model_observation: { ...extra.model_observation, download_request: downloadRequest },
   });
 }
@@ -575,7 +597,7 @@ async function runPlatformBatch(request, args, runtime = {}) {
       ...run.platforms.map((platform) => optionalLimit(run.platform_configs[platform].max_run_minutes)),
     ) * 60 * 1000;
     for (const platform of run.platforms) {
-      const config = run.platform_configs[platform];
+      const config = { ...run.platform_configs[platform], capture_original: platform === "kuaishou" && Boolean(runtime.captureOriginal) };
       const support = requestedMetricSupport(config.engagement_filters, platform, supportedEngagementMetrics(platform));
       if (!support.evaluable) {
         run.filter_report.push(...support.unsupported_metrics.map(metric => ({ platform, metric,
@@ -599,7 +621,7 @@ async function runPlatformBatch(request, args, runtime = {}) {
         limit: remaining,
         shouldStop: async () => Boolean(runtime.shouldShutdown?.()) || Date.now() >= deadline || (await heartbeat(root, run.run_id, counts)),
         onSearch: async evidence => { run.searches.push(evidence); },
-        onPage: async ({ records, temporaryPaths = [], skipped, filter_decision: filterDecision }) => {
+        onPage: async ({ records, originalMediaUrl, temporaryPaths = [], skipped, filter_decision: filterDecision }) => {
           const filtering = hasEngagementFilters(config, platform);
           if (filtering) counts.examined = (counts.examined || 0) + 1;
           const decision = filterDecision || (filtering
@@ -615,6 +637,9 @@ async function runPlatformBatch(request, args, runtime = {}) {
             }
             const result = await commitPageRecords(root, records.map(record => ({ ...record,
               run_id: run.run_id, owner_user_id: run.owner_user_id })), run.run_id);
+            if (config.capture_original && originalMediaUrl) {
+              for (const record of result.committed) await runtime.captureOriginal(record, originalMediaUrl);
+            }
             rememberCompletedPost(completedPosts, records);
             counts.items += 1;
             for (const record of result.committed) counts[record.kind === "video" ? "videos" : "images"] += 1;

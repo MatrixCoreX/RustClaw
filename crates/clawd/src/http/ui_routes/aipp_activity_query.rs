@@ -81,59 +81,106 @@ fn aipp_task_activity_page_sql(oldest: bool) -> String {
 }
 
 fn aipp_collection_download(result: &Value) -> Option<Value> {
-    let batch = result.pointer("/extra/collection_download").or_else(|| {
-        result
-            .pointer("/task_journal/trace/capability_results")?
-            .as_array()?
+    let top = result.pointer("/extra/collection_download");
+    let trace = result
+        .pointer("/task_journal/trace/capability_results")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .rev()
+        .filter_map(|entry| {
+            entry
+                .pointer("/data/extra/collection_download")
+                .or_else(|| entry.pointer("/data/output/extra/collection_download"))
+        });
+
+    let mut parts = std::collections::BTreeSet::new();
+    let mut requested = 0;
+    let mut succeeded = 0;
+    let mut items = Vec::new();
+    for batch in top.into_iter().chain(trace) {
+        if batch.get("schema_version").and_then(Value::as_u64) != Some(1) {
+            continue;
+        }
+        let part = match batch.get("part").and_then(Value::as_str) {
+            Some("rendered") => "rendered",
+            Some("downloader") | None => "downloader",
+            Some(_) => continue,
+        };
+        if parts.contains(part) {
+            continue;
+        }
+        let Some(rows) = batch.get("items").and_then(Value::as_array) else {
+            continue;
+        };
+        let batch_items: Vec<_> = rows
             .iter()
-            .rev()
-            .find_map(|entry| {
-                entry
-                    .pointer("/data/extra/collection_download")
-                    .or_else(|| entry.pointer("/data/output/extra/collection_download"))
-            })
-    })?;
-    if batch.get("schema_version")?.as_u64()? != 1 {
+            .take(20)
+            .filter_map(aipp_collection_download_item)
+            .collect();
+        let visible_successes = batch_items
+            .iter()
+            .filter(|item| item["status"] == "succeeded")
+            .count() as u64;
+
+        // The journal may retain just a sample of the item rows. The producer
+        // totals remain authoritative when their bounds and counts agree.
+        let totals = batch
+            .get("requested")
+            .and_then(Value::as_u64)
+            .zip(batch.get("succeeded").and_then(Value::as_u64))
+            .zip(batch.get("failed").and_then(Value::as_u64));
+        let (total, successful) = match totals {
+            Some(((total, successful), failed))
+                if total <= 20
+                    && successful.checked_add(failed) == Some(total)
+                    && successful >= visible_successes
+                    && failed >= batch_items.len() as u64 - visible_successes =>
+            {
+                (total, successful)
+            }
+            _ => (batch_items.len() as u64, visible_successes),
+        };
+        if requested + total > 20 {
+            continue;
+        }
+        parts.insert(part);
+        requested += total;
+        succeeded += successful;
+        items.extend(batch_items);
+    }
+    if parts.is_empty() {
         return None;
     }
-    let items = batch
-        .get("items")?
-        .as_array()?
-        .iter()
-        .take(20)
-        .filter_map(|item| {
-            let status = item.get("status")?.as_str()?;
-            if !matches!(status, "succeeded" | "failed") {
-                return None;
-            }
-            let error_code = item
-                .get("error_code")
-                .and_then(Value::as_str)
-                .filter(|code| {
-                    code.len() <= 96
-                        && code
-                            .bytes()
-                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-                });
-            Some(json!({
-                "platform": bounded_aipp_text(item.get("platform"), 32),
-                "source_url": item.get("share").and_then(Value::as_str)
-                    .and_then(|share| task_activity_urls(share).into_iter().next()),
-                "status": status,
-                "file_count": item.get("file_count").and_then(Value::as_u64).unwrap_or(0).min(128),
-                "error_code": error_code,
-            }))
-        })
-        .collect::<Vec<_>>();
-    let succeeded = items
-        .iter()
-        .filter(|item| item["status"] == "succeeded")
-        .count();
     Some(json!({
         "schema_version": 1,
-        "requested": items.len(),
+        "requested": requested,
         "succeeded": succeeded,
-        "failed": items.len().saturating_sub(succeeded),
+        "failed": requested - succeeded,
         "items": items,
+    }))
+}
+
+fn aipp_collection_download_item(item: &Value) -> Option<Value> {
+    let status = item.get("status")?.as_str()?;
+    if !matches!(status, "succeeded" | "failed") {
+        return None;
+    }
+    let error_code = item
+        .get("error_code")
+        .and_then(Value::as_str)
+        .filter(|code| {
+            code.len() <= 96
+                && code
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        });
+    Some(json!({
+        "platform": bounded_aipp_text(item.get("platform"), 32),
+        "source_url": item.get("share").and_then(Value::as_str)
+            .and_then(|share| task_activity_urls(share).into_iter().next()),
+        "status": status,
+        "file_count": item.get("file_count").and_then(Value::as_u64).unwrap_or(0).min(128),
+        "error_code": error_code,
     }))
 }

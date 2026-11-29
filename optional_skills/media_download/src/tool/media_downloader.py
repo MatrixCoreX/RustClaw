@@ -92,6 +92,7 @@ AWEME_ID_PATTERNS = (
 )
 DOUYIN_PROFILE_PATH_RE = re.compile(r"/user/([^/?#]+)")
 XIAOHONGSHU_PROFILE_PATH_RE = re.compile(r"/user/profile/([^/?#]+)")
+KUAISHOU_EMPTY_MEDIA_RESPONSE = "kuaishou.media_unavailable"
 KUAISHOU_ID_PATTERNS = (
     re.compile(r"/short-video/([^/?#]+)"),
     re.compile(r"[?&](?:photoId|photo_id)=([^&#]+)"),
@@ -5510,6 +5511,13 @@ def gather_web_platform_candidates(
         page_text = decode_text(resolved.content, resolved.headers)
         logs.append(f"{platform}: final URL: {resolved.url}")
         item_id = item_id or extract_platform_id(platform, resolved.url, page_text)
+        if platform == "kuaishou" and page_text.lstrip().startswith("{"):
+            try:
+                access_response = json.loads(page_text)
+            except json.JSONDecodeError:
+                access_response = None
+            if isinstance(access_response, dict) and access_response.get("result") == 2 and not access_response.get("data"):
+                logs.append(KUAISHOU_EMPTY_MEDIA_RESPONSE)
         if platform == "xiaohongshu" and xiaohongshu_access.xiaohongshu_html_is_login(
             page_text,
             resolved.url,
@@ -9617,6 +9625,11 @@ def handle_resolved_media(
         return 0
 
     if not candidates and not image_candidates:
+        if platform == "kuaishou" and KUAISHOU_EMPTY_MEDIA_RESPONSE in logs:
+            raise DouyinDownloadError(
+                "Kuaishou returned a status response without downloadable media.",
+                error_code="kuaishou_media_unavailable",
+            )
         joined_logs = "\n".join(logs)
         if any(
             marker in joined_logs

@@ -2021,6 +2021,7 @@ def _download_collection(
     artifacts: list[dict[str, Any]] = []
     items: list[dict[str, Any]] = []
     account_use: list[dict[str, Any]] = []
+    side_effect_applied = False
     for index, post in enumerate(posts, 1):
         if progress is not None:
             progress.emit(
@@ -2039,6 +2040,8 @@ def _download_collection(
             result = respond(child, progress)["extra"]
         except SkillFailure as error:
             item.update(error_code=error.error_code, retryable=error.retryable)
+            account_use.extend(error.details.get("account_use", []))
+            side_effect_applied |= error.details.get("side_effect_applied") is True
         else:
             files = result.get("artifacts") or []
             account_use.extend(result.get("account_use", []))
@@ -2053,19 +2056,28 @@ def _download_collection(
     if progress is not None:
         progress.emit("media_download.download_collection.completed", current=len(posts), total=len(posts))
     completed = sum(item["status"] == "succeeded" for item in items)
+    retryable = any(item.get("retryable") for item in items)
     extra = {
-        "collection_download": {"schema_version": 1, "requested": len(posts),
+        "collection_download": {"schema_version": 1, "part": "downloader", "requested": len(posts),
                                 "succeeded": completed, "failed": len(posts) - completed, "items": items},
         "artifacts": artifacts,
         "account_use": account_use,
         "count": len(artifacts),
+        "model_observation": {"action": "download_collection", "terminal": True,
+                              "requested": len(posts), "succeeded": completed, "failed": len(posts) - completed,
+                              "retryable": retryable},
         "delivery": {"intent": "artifact" if artifacts else "model_synthesis", "deliver_to_user": bool(artifacts)},
     }
     if not completed:
         raise SkillFailure(
             "No collected post produced a media file.",
             error_code="collection_download_failed", message_key="media_download.error.collection_download_failed",
-            retryable=any(item.get("retryable") for item in items), details=extra,
+            retryable=retryable,
+            details={
+                **extra,
+                "failure_phase": "execution_partial" if side_effect_applied else "execution_no_effect",
+                "side_effect_applied": side_effect_applied,
+            },
         )
     return _success(request_id, "download_collection", f"Downloaded {completed} of {len(posts)} collected posts.", extra)
 

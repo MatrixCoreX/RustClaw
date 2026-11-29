@@ -517,7 +517,7 @@ fn collection_download_view_requires_own_collection_and_projects_batch_failures(
     for id in ["combined", "other-app"] {
         let evidence = json!({
             "task_journal":{"trace":{"capability_results":[{"data":{"extra":{"collection_download":{
-                "schema_version":1,"items":[{"platform":"tiktok","status":"succeeded",
+                "schema_version":1,"requested":6,"succeeded":1,"failed":5,"items":[{"platform":"tiktok","status":"succeeded",
                     "file_count":1,"share":"https://www.tiktok.com/@fixture/video/111"},
                     {"platform":"tiktok","status":"failed","error_code":"media_not_found","file_count":0,
                      "share":"https://www.tiktok.com/@fixture/video/222"}]
@@ -547,11 +547,36 @@ fn collection_download_view_requires_own_collection_and_projects_batch_failures(
     let item = &page["items"][0];
     assert_eq!(item["task_id"], "combined");
     assert_eq!(item["artifacts"][0]["filename"], "01-video.mp4");
+    assert_eq!(item["collection_download"]["requested"], 6);
     assert_eq!(item["collection_download"]["succeeded"], 1);
+    assert_eq!(item["collection_download"]["failed"], 5);
     assert_eq!(
         item["collection_download"]["items"][1]["error_code"],
         "media_not_found"
     );
+}
+
+#[test]
+fn collection_download_combines_rendered_and_downloader_receipts_once() {
+    let rendered = json!({
+        "schema_version": 1, "part": "rendered", "requested": 3, "succeeded": 3,
+        "failed": 0, "items": [{"platform": "demo", "status": "succeeded", "file_count": 1}],
+    });
+    let other = json!({
+        "schema_version": 1, "requested": 6, "succeeded": 0, "failed": 6,
+        "items": [{"platform": "demo", "status": "failed", "error_code": "media_not_found"}],
+    });
+    let result = aipp_collection_download(&json!({
+        "extra": {"collection_download": rendered},
+        "task_journal": {"trace": {"capability_results": [
+            {"data": {"extra": {"collection_download": rendered}}},
+            {"data": {"output": {"extra": {"collection_download": other}}}}
+        ]}}
+    })).unwrap();
+    assert_eq!(result["requested"], 9);
+    assert_eq!(result["succeeded"], 3);
+    assert_eq!(result["failed"], 6);
+    assert_eq!(result["items"].as_array().unwrap().len(), 2);
 }
 
 #[test]

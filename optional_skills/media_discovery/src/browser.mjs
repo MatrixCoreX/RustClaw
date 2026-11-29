@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { kuaishouRenderedOriginal } from "./kuaishou_original.mjs";
 import { constants as fsConstants } from "node:fs";
 import path from "node:path";
 import { selectMacOSBrowser } from "./macos_browser_selection.mjs";
@@ -1652,6 +1653,8 @@ async function collectOpenedPage(
     : null;
   if (cover) {
       return {
+        ...(platform === "kuaishou" && config.capture_original
+          ? { originalMediaUrl: await kuaishouRenderedOriginal(scope, page, itemId) } : {}),
         records: [{
           kind: "video",
           dedup_key: `${itemId}:video`,
@@ -1846,6 +1849,7 @@ async function collectKuaishouFeedCard(
   await screenshotLocator(cover.locator, screenshotPath, "kuaishou");
   const coverScreenshotPath = await persistVideoCover(root, "kuaishou", itemId, screenshotPath);
   return {
+    ...(config.capture_original ? { originalMediaUrl: await kuaishouRenderedOriginal(locator, locator.page(), itemId) } : {}),
     records: [{
       kind: "video",
       dedup_key: `${itemId}:video`,

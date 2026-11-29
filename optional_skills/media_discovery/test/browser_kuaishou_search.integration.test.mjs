@@ -14,9 +14,10 @@ import { handleRequest } from "../src/main.mjs";
 import { readRecords } from "../src/storage.mjs";
 
 const enabled = process.env.MEDIA_DISCOVERY_BROWSER_TEST === "1";
-const photos = [1, 2, 3].map(n => ({ id: `fixture000${n}`, coverUrl: `https://www.kuaishou.com/cover-${n}.svg`, timestamp: 1788220800000 }));
+const photos = [1, 2, 3].map(n => ({ id: `fixture000${n}`, coverUrl: `https://www.kuaishou.com/cover-${n}.svg`,
+  photoUrl: `https://video.yximgs.com/fixture000${n}.mp4`, timestamp: 1788220800000 }));
 
-test("new Kuaishou searches and collects three card modals with isolated caption and counters", { skip: !enabled }, async t => {
+test("Kuaishou searches three modals and saves the playable sources for the exact posts", { skip: !enabled }, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "discovery-kuaishou-search-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const clicked = [];
@@ -40,7 +41,7 @@ test("new Kuaishou searches and collects three card modals with isolated caption
           document.querySelectorAll('.photo-card img.cover-img').forEach((node,i)=>node.onclick=async()=>{
             await window.recordClick(i);
             const modal=document.createElement('div');modal.className='swiper-feed';modal.style.cssText='position:fixed;inset:0;background:white';
-            modal.innerHTML='<div class="swiper-slide-active"><video width="500" height="400" poster="'+photos[i].coverUrl+'"></video><div class="caption">post '+i+'</div><div class="photo-btns"><div class="like-btn">'+(10+i)+'</div><div class="commentPanel">0</div><div class="favorite">collect</div></div><button class="close circle-btn">close</button></div>';
+            modal.innerHTML='<div class="swiper-slide-active"><video width="500" height="400" src="'+(i===1 ? 'blob:https://www.kuaishou.com/fixture' : photos[i].photoUrl)+'" poster="'+photos[i].coverUrl+'"></video><div class="caption">post '+i+'</div><div class="photo-btns"><div class="like-btn">'+(10+i)+'</div><div class="commentPanel">0</div><div class="favorite">collect</div></div><button class="close circle-btn">close</button></div>';
             modal.querySelector('button').onclick=()=>modal.remove();document.body.append(modal);
           });
         };</script></body>` });
@@ -48,14 +49,23 @@ test("new Kuaishou searches and collects three card modals with isolated caption
     return context;
   });
   const result = await handleRequest({ args: { action: "run_once", platform: "kuaishou", source_mode: "topics", topics: ["财经"],
-    max_items_per_run: 3, max_run_minutes: 5, browser_mode: "silent" },
-  context: { skill_storage: { storage_kind: "directory", directory_path: root } } }, {
+    max_items_per_run: 3, max_run_minutes: 5, browser_mode: "silent", download_originals: true },
+  user_id: 907,
+  context: { artifact_output_directory: path.join(root, "files"), skill_storage: { storage_kind: "directory", directory_path: root } } }, {
+    fetchOriginal: async url => {
+      assert.match(url, /^https:\/\/video\.yximgs\.com\/fixture000[123]\.mp4$/u);
+      return new Response(Buffer.from([0, 0, 0, 12, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]),
+        { headers: { "content-type": "video/mp4" } });
+    },
     collectPlatform: request => collectPlatform({ ...request, config: { ...request.config, pacing_min_delay_ms: 1, pacing_max_delay_ms: 1 } }),
   });
   assert.equal(result.status, "ok", JSON.stringify(result));
   assert.deepEqual(clicked, [0, 1, 2]);
   assert.equal(result.extra.run.counts.videos, 3);
   assert.equal(result.extra.run.counts.failures, 0);
+  assert.equal(result.extra.collection_download.succeeded, 3);
+  assert.equal(result.extra.content_bundle, undefined);
+  assert.deepEqual(result.extra.artifacts.map(item => item.filename), photos.map(photo => `kuaishou-${photo.id}.mp4`));
   const records = await readRecords(root);
   assert.deepEqual(records.map(r => r.platform_text), ["post 0", "post 1", "post 2"]);
   assert.deepEqual(records.map(r => r.video_page_url), photos.map(p => `https://www.kuaishou.com/short-video/${p.id}`));

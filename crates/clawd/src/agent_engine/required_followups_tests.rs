@@ -333,3 +333,36 @@ fn in_flight_component_is_not_started_twice() {
     let results = vec![bundle_result(), ok("image_vision.extract_text"), waiting];
     assert!(next_required_followup(&results).is_none());
 }
+
+#[test]
+fn bound_followup_reports_nonretryable_failure_without_replanning() {
+    let mut source = CapabilityResultEnvelope::ok(
+        "fixture.collect",
+        None,
+        json!({"extra": {"content_bundle": {"followup_policy": {
+            "activation_requirement": "required", "completion_requirement": "selected_components",
+            "require_exact_args": true,
+            "steps": [{"capability": "fixture.download", "input_field": "items", "input_value": [1, 2]}]
+        }}}}),
+    );
+    let mut failure = ok("fixture.download");
+    failure.status = CapabilityResultStatus::Error;
+    failure.data = json!({"extra": {"retryable": false}});
+    assert!(bound_followup_requires_failure_report(&[
+        source.clone(),
+        failure.clone()
+    ]));
+    assert!(!bound_followup_requires_failure_report(&[
+        source.clone(),
+        ok("fixture.download")
+    ]));
+    failure.data["extra"]["retryable"] = json!(true);
+    assert!(!bound_followup_requires_failure_report(&[
+        source.clone(),
+        failure.clone()
+    ]));
+    failure.data["extra"]["retryable"] = json!(false);
+    source.data["extra"]["content_bundle"]["followup_policy"]["report_nonretryable_failure"] =
+        json!(false);
+    assert!(!bound_followup_requires_failure_report(&[source, failure]));
+}

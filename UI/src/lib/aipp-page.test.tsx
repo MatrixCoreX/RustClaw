@@ -530,7 +530,7 @@ test("collection download cards show artifacts and distinct per-post outcomes", 
     schema_version: 1, sequence: 1, task_id: taskId, channel: "wechat", status: "succeeded",
     actions: ["fixture.run_once"], input_text: "采集并下载两条", result_text: "", error_text: null,
     source_urls: [], created_at: "1795926607", updated_at: "1795926625", event_at_ms: 1795926625000,
-    collection_download: { schema_version: 1, requested: 2, succeeded: 1, failed: 1, items: [
+    collection_download: { schema_version: 1, requested: 6, succeeded: 1, failed: 5, items: [
       { platform: "tiktok", source_url: "https://www.tiktok.com/@fixture/video/111", status: "succeeded", file_count: 1, error_code: null },
       { platform: "tiktok", source_url: null, status: "failed", file_count: 0, error_code: "media_not_found" },
     ] },
@@ -538,10 +538,11 @@ test("collection download cards show artifacts and distinct per-post outcomes", 
       mime_type: "video/mp4", size_bytes: 10, download_url: `/v1/tasks/${taskId}/artifacts/video-fixture/content`, preview_url: null }],
   };
   const html = renderToStaticMarkup(<AippTaskActivityCard item={item} apiFetch={async () => new Response()} t={t} lang="zh" />);
-  assert.match(html, /下载成功 1 \/ 2 条/);
+  assert.match(html, /下载成功 1 \/ 6 条/);
   assert.match(html, /01-video\.mp4/);
   assert.match(html, /下载失败/);
-  assert.match(html, /media_not_found/);
+  assert.match(html, /平台未提供可下载的媒体/);
+  assert.match(html, /显示 2 条作品明细/);
 });
 
 test("lets the generic task activity renderer select and delete records without skill-specific branches", () => {

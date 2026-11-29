@@ -359,6 +359,39 @@ pub(super) fn next_bound_followup(
     next_required_followup(results).filter(|followup| followup.require_exact_args)
 }
 
+pub(super) fn bound_followup_requires_failure_report(results: &[CapabilityResultEnvelope]) -> bool {
+    results.iter().enumerate().rev().any(|(index, source)| {
+        if source.status != CapabilityResultStatus::Ok {
+            return false;
+        }
+        let Some(policy) = followup_policy(source) else {
+            return false;
+        };
+        if policy.get("require_exact_args").and_then(Value::as_bool) != Some(true)
+            || !activation_required(policy)
+        {
+            return false;
+        }
+        let steps = parse_steps(policy);
+        let [step] = steps.as_slice() else {
+            return false;
+        };
+        if step.fallback_capability.is_some() || !step.completion_capabilities.is_empty() {
+            return false;
+        }
+        latest_result(&results[index + 1..], &step.capability).is_some_and(|result| {
+            result.status == CapabilityResultStatus::Error
+                && result.continuation.is_none()
+                && result
+                    .data
+                    .pointer("/extra/retryable")
+                    .or_else(|| result.data.pointer("/output/extra/retryable"))
+                    .and_then(Value::as_bool)
+                    == Some(false)
+        })
+    })
+}
+
 fn action_calls_required_capability(action: &AgentAction, required: &RequiredFollowup) -> bool {
     matches!(
         action,

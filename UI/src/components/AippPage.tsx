@@ -493,15 +493,16 @@ function activityStatusLabel(status: string, t: Translate): string {
   return label ? t(label[0], label[1]) : status;
 }
 
-function activityErrorLabel(item: AippTaskActivityItem, t: Translate): string | null {
-  const error = item.error_text?.trim();
-  if (!error) return null;
-  if (item.status === "canceled" && (error === "user_cancelled" || error === "task_cancelled")) return null;
+function activityErrorLabel(error: string, t: Translate): string {
   const labels: Record<string, [string, string]> = {
     resource_admission_unavailable: [
       "设备当前资源紧张，任务尚未开始，请稍后重试。",
       "The device is currently short on available resources. Try again shortly.",
     ],
+    collection_download_failed: ["这批作品未能下载。", "No files were downloaded in this batch."],
+    media_not_found: ["平台未提供可下载的媒体。", "The platform did not provide downloadable media."],
+    login_required: ["请登录平台账号后重试。", "Sign in to the platform and try again."],
+    kuaishou_media_unavailable: ["快手没有返回可下载的媒体。", "Kuaishou did not return downloadable media."],
   };
   const label = labels[error];
   return label ? t(label[0], label[1]) : error;
@@ -553,7 +554,9 @@ export function AippTaskActivityCard({
   const video = previewVideos[selectedVideoIndex];
   const hasVisualMedia = Boolean(preview || video);
   const viewerImages = previewImages.map((artifact) => activityViewerImage(artifact));
-  const visibleError = activityErrorLabel(item, t);
+  const error = item.error_text?.trim();
+  const visibleError = error && !(item.status === "canceled" && ["user_cancelled", "task_cancelled"].includes(error))
+    ? activityErrorLabel(error, t) : null;
   const openImage = (artifact: AippTaskActivityArtifact, initialSource?: string | null) => {
     setViewerImage(activityViewerImage(artifact, initialSource));
   };
@@ -765,10 +768,16 @@ export function AippTaskActivityCard({
                     {post.source_url ? <a className="underline" href={post.source_url} target="_blank" rel="noreferrer noopener">{platformLabel(post.platform, t)}</a> : platformLabel(post.platform, t)}
                     {" · "}
                     {post.status === "succeeded" ? t(`${post.file_count} 个文件`, `${post.file_count} files`) : t("下载失败", "Download failed")}
-                    {post.error_code ? <span className="ml-2 text-xs opacity-70">{post.error_code}</span> : null}
+                    {post.error_code ? <span title={post.error_code} className="ml-2 text-xs opacity-70">{activityErrorLabel(post.error_code, t)}</span> : null}
                   </li>
                 ))}
               </ol>
+              {item.collection_download.items.length < item.collection_download.requested ? (
+                <p className="mt-2 text-xs">{t(
+                  `显示 ${item.collection_download.items.length} 条作品明细，统计包含整批作品。`,
+                  `Showing ${item.collection_download.items.length} post details. Totals cover the entire batch.`,
+                )}</p>
+              ) : null}
             </details>
           ) : null}
           {longContent ? (

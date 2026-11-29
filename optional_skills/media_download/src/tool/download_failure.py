@@ -12,7 +12,7 @@ RETRYABLE_CODES = {
     "request_timeout", "rate_limited", "provider_unavailable",
 }
 ERROR_CODES = RETRYABLE_CODES | {
-    "execution_failed", "dependency_unavailable", "media_not_found", "access_denied", "not_found",
+    "execution_failed", "dependency_unavailable", "media_not_found", "kuaishou_media_unavailable", "access_denied", "not_found",
     "browser_authentication_unavailable",
 }
 

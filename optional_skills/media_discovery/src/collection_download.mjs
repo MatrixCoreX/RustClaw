@@ -3,7 +3,7 @@ import { recordPostIdentity } from "./media_identity.mjs";
 
 export const COLLECTION_DOWNLOAD_LIMIT = 20;
 
-export function collectionDownloadPolicy(records, runIds, owner) {
+export function collectionDownloadPosts(records, runIds, owner) {
   const posts = [];
   const seen = new Set();
   const runs = new Set(runIds);
@@ -18,8 +18,12 @@ export function collectionDownloadPolicy(records, runIds, owner) {
     seen.add(itemId);
     posts.push({ platform: record.platform, item_id: itemId, run_id: record.run_id, share });
   }
-  if (!posts.length) return null;
   if (posts.length > COLLECTION_DOWNLOAD_LIMIT) throw new Error("collection_download_limit_exceeded");
+  return posts;
+}
+
+export function collectionDownloadPolicy(posts) {
+  if (!posts.length) return null;
   return {
     activation_requirement: "required",
     completion_requirement: "selected_components",

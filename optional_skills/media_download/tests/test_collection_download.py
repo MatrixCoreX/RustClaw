@@ -42,6 +42,27 @@ class CollectionDownloadTests(unittest.TestCase):
             self.assertEqual(result["artifacts"][0]["filename"], "01-video.mp4")
             self.assertTrue((root / "post-01/video.mp4").is_file())
 
+    def test_all_failed_has_terminal_no_effect_receipt(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            error = skill.SkillFailure(
+                "No media", error_code="kuaishou_media_unavailable",
+                message_key="media_download.error.kuaishou_media_unavailable",
+            )
+            request = {
+                "request_id": "fixture",
+                "context": {"artifact_output_directory": raw},
+                "args": {"action": "download_collection", "posts": [post("111"), post("222")]},
+            }
+            with patch.object(skill, "_run_tool", side_effect=error) as executed:
+                with self.assertRaises(skill.SkillFailure) as failed:
+                    skill.respond(request)
+            self.assertEqual(executed.call_count, 2)
+            self.assertFalse(failed.exception.retryable)
+            self.assertEqual(failed.exception.details["failure_phase"], "execution_no_effect")
+            batch = failed.exception.details["collection_download"]
+            self.assertEqual((batch["requested"], batch["succeeded"], batch["failed"]), (2, 0, 2))
+            self.assertEqual({item["error_code"] for item in batch["items"]}, {"kuaishou_media_unavailable"})
+
     def test_validation_rejects_off_platform_and_unbounded_requests_before_execution(self) -> None:
         off_platform = {**post("111"), "share": "https://www.tiktok.com.example.invalid/video/111"}
         for posts in ([off_platform], [post(str(index)) for index in range(21)]):

@@ -390,6 +390,19 @@ pub(super) async fn prepare_round_actions(
         // Machine-bound inputs are selected before requesting another model plan.
         // The resulting direct plan still goes through the ordinary verifier.
         super::direct_capability_plan(state, &followup.capability, followup.args)
+    } else if super::required_followups::bound_followup_requires_failure_report(
+        &loop_state.capability_results,
+    ) {
+        super::planning_actions::build_plan_result_with_notes(
+            Some(state),
+            &effective_goal,
+            r#"{"plan_source":"bound_followup_failure"}"#,
+            crate::PlanKind::Single,
+            &[AgentAction::SynthesizeAnswer {
+                evidence_refs: Vec::new(),
+            }],
+            "bound_followup_failure",
+        )
     } else {
         super::planning::plan_round_actions(
             state,
