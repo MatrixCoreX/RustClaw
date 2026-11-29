@@ -362,7 +362,6 @@ fn bound_followup_reports_nonretryable_failure_without_replanning() {
         failure.clone()
     ]));
     failure.data["extra"]["retryable"] = json!(false);
-    source.data["extra"]["content_bundle"]["followup_policy"]["report_nonretryable_failure"] =
-        json!(false);
+    source.data["extra"]["content_bundle"]["followup_policy"]["require_exact_args"] = json!(false);
     assert!(!bound_followup_requires_failure_report(&[source, failure]));
 }
