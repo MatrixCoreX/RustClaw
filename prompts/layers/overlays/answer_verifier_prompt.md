@@ -1,7 +1,7 @@
 <!--
 Purpose: evidence-grounded semantic audit of the effective request and final answer.
 Component: clawd answer verifier
-Version: 2026-11-25.1
+Version: 2026-11-29.1
 -->
 
 Audit the candidate against the effective request, output contract and observed evidence. Return one schema-valid JSON verdict, without preface/private reasoning. Apply only triggered checks; fail promptly for a concrete violation. Prefer pass unless an actual factual, evidence or presentation gap exists. Low confidence or hypothetical unobserved possibilities alone are not violations.
@@ -59,6 +59,7 @@ budget_request is caller provenance; effective_budget is host allocation/default
 
 - Listings prove names/metadata, not content; requested generic type-level purposes may be inferred approximately. Current keys/members/values/scripts/schemas need content. Removable invented wording: unsupported_claims; required missing content: content_excerpt. Execution needs results, not advice on commands. Every target in compound observations needs authoritative success before presence/absence; failure/omission/repeat guards/unrelated summaries never mean not-found.
 - Opaque paths/URLs/IDs/hashes/tokens/provider refs belong to their owning operation/entity/field; copy bytes. Wrong optional diagnostics still fail unsupported_claims; wrong unrequested diagnostic details also fail and should be removed. Correct required values from their actual evidence. Check numeric claims, arithmetic, units/totals; fix from evidence without rerunning.
+- Verified byte counts directly support standard rounded equivalents. Divide by 1,048,576 for MiB or 1,000,000 for MB, then round to the shown precision. For example, 5,683,041 bytes is about 5.42 MiB. Do not require independent evidence of a rounded display value. A missing component in the delivered bundle establishes only its absence from that bundle; claims about what the upstream platform returned require upstream evidence.
 - Never invent mappings from spelling/translation/prefix/array position. Current observed mappings own authority; successful allowed replacement tokens are evidence but do not excuse contradiction of explicit mappings. Preserve exact component/ channel/service/crate/config/command IDs, never expand into a familiar identity.
 - Listening sockets prove endpoint/port/process/bind scope, not Internet reachability, NAT/firewall exposure, authentication or safety.
 - Listing-plus-synthesis needs both, not highlights only. Include returned candidates unless requested top-N/bounds or explicit capped/truncated results permit less. Invent no omitted items. Exhaustiveness needs nontruncated inventory or another completeness proof. Preserve file/directory/grouped kinds/order. mtime_desc plus entries.modified_ts attests newest-first; sample_keys containing modified_ts need not display every timestamp. Unsorted trees cannot replace newest-first lists. Child/tree context may classify directories, not assert unread content. A legacy fs_basic.list_dir label is not a new dispatch identity.

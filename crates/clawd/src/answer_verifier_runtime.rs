@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "answer_verifier_runtime/artifact_size_claims.rs"]
+mod artifact_size_claims;
 #[path = "answer_verifier_runtime/citation_audit.rs"]
 mod citation_audit;
 pub(crate) use citation_audit::repair_sources;
@@ -256,12 +258,26 @@ pub(crate) async fn verify_answer_observe_only(
             // verifier may audit them, but it cannot create new label
             // obligations by interpreting prose from the user request.
             model.output_field_checks = output_field_checks.clone();
+            let grounded_file_sizes = citations.is_empty()
+                && model.operation_checks.iter().any(|check| {
+                    check.applicable
+                        && !check.blocked
+                        && check.result_observed
+                        && !check.evidence_step_ids.is_empty()
+                })
+                && artifact_size_claims::all_claims_grounded(
+                    &task.task_id,
+                    journal,
+                    candidate_answer,
+                    &model.unsupported_claims,
+                );
             let mut verdict = operation_audit::validate_operation_audit(model, journal);
             if !verdict.pass && !spans.is_empty() {
                 verdict.retry_instruction = serde_json::json!({
                     "repair_kind":"revise_unsupported_claims", "candidate_spans":spans,
                     "verifier_guidance":verdict.retry_instruction,
-                }).to_string();
+                })
+                .to_string();
             }
             if verdict.answer_incomplete_reason == "verification_audit_invalid" {
                 // A contradictory audit is a verifier protocol failure, not
@@ -272,11 +288,22 @@ pub(crate) async fn verify_answer_observe_only(
                     retryable: true,
                 };
             }
-            operation_audit::validate_output_field_audit(
+            let verdict = operation_audit::validate_output_field_audit(
                 verdict,
                 &output_field_checks,
                 candidate_answer,
-            )
+            );
+            if grounded_file_sizes
+                && !verdict.pass
+                && verdict.missing_evidence_fields.as_slice() == ["unsupported_claims"]
+            {
+                tracing::info!(
+                    task_id = %task.task_id,
+                    "answer_verifier_artifact_size_gap_refuted_by_host"
+                );
+                return AnswerVerificationOutcome::Passed(None);
+            }
+            verdict
         }
         Err(err) => {
             tracing::info!(

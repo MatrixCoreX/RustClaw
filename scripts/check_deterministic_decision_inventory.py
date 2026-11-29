@@ -51,6 +51,7 @@ TARGET_PATTERNS = (
     "crates/clawd/src/agent_engine/observed_output*.rs",
     "crates/clawd/src/agent_engine/observed_output/**/*.rs",
     "crates/clawd/src/answer_verifier*.rs",
+    "crates/clawd/src/answer_verifier_runtime/artifact_size_claims.rs",
     "crates/clawd/src/finalize/*.rs",
 )
 
@@ -127,7 +128,10 @@ INVENTORY: tuple[InventoryEntry, ...] = (
     ),
     InventoryEntry(
         name="answer_verifier_contract_boundary",
-        patterns=("crates/clawd/src/answer_verifier*.rs",),
+        patterns=(
+            "crates/clawd/src/answer_verifier*.rs",
+            "crates/clawd/src/answer_verifier_runtime/artifact_size_claims.rs",
+        ),
         categories=("contract_boundary", "recovery_boundary"),
         reads_user_prompt_text=False,
         reads_model_answer_text=True,
@@ -175,6 +179,15 @@ BRANCH_INVENTORY: tuple[BranchInventoryEntry, ...] = (
         input_fields=("required_evidence_fields", "observed_evidence"),
         output_fields=("missing_evidence_fields", "retry_instruction"),
         tokens=("answer_verifier_observed_gap", "missing_evidence_fields"),
+        reads_model_answer_text=True,
+    ),
+    BranchInventoryEntry(
+        name="answer_verifier_host_artifact_size_claim",
+        path="crates/clawd/src/answer_verifier_runtime/artifact_size_claims.rs",
+        category="contract_boundary",
+        input_fields=("host_file_integrity", "size_bytes", "artifact_ref", "candidate_spans"),
+        output_fields=("grounded_file_sizes",),
+        tokens=("all_claims_grounded", "rounded_size_matches"),
         reads_model_answer_text=True,
     ),
     BranchInventoryEntry(
