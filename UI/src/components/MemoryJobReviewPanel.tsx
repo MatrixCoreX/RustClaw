@@ -10,6 +10,9 @@ type Report = { jobs: Job[]; total_failed: number; limit: number };
 function reason(code: string | null, t: T) {
   if (code === "memory_job_source_binding_unverified") return t("原始对话证据不足，暂时无法恢复。", "Original conversation evidence is insufficient for recovery.");
   if (code === "memory_job_source_binding_mismatch" || code === "memory_job_source_digest_mismatch") return t("原始记录与任务不一致，需要保留核查。", "Original records do not match this job and need review.");
+  if (code === "memory_job_extract_schema_invalid") return t("这次未保存新的记忆条目。模型未能返回有效的记忆格式。", "No new memory entries were saved. The model returned an invalid memory format.");
+  if (code === "memory_job_summary_schema_limit") return t("这次未更新长期摘要。模型生成的摘要超过长度上限，之前的摘要仍可使用。", "The long-term summary was not updated because the model exceeded its length limit. The prior summary is still available.");
+  if (code === "memory_job_summary_schema_invalid") return t("这次未更新长期摘要。模型返回的摘要格式无效。", "The long-term summary was not updated because the model returned an invalid format.");
   if (code === "memory_job_generation_revoked") return t("记忆生成授权已关闭。", "Memory generation consent was withdrawn.");
   return t("任务未完成。可核验恢复条件，或归档保留记录。", "The job did not complete. Check recovery eligibility or archive its record.");
 }

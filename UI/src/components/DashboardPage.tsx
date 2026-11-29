@@ -102,6 +102,7 @@ export interface DashboardPageProps {
   dashboardOverviewItems: DashboardOverviewItem[];
   hostSystemSummary: HostSystemSummary | null;
   storageGovernancePanel?: ReactNode;
+  deliveryAttentionPanel?: ReactNode;
   hostSystemLoading: boolean;
   hostSystemErrorCode: string | null;
   hostDependencies: HostDependenciesSnapshot | null;
@@ -184,6 +185,7 @@ export function DashboardPage({
   dashboardOverviewItems,
   hostSystemSummary,
   storageGovernancePanel,
+  deliveryAttentionPanel,
   hostSystemLoading,
   hostSystemErrorCode,
   hostDependencies,
@@ -576,6 +578,7 @@ export function DashboardPage({
             errorCode={hostSystemErrorCode}
             onRefresh={onFetchHostSystemSummary}
           />
+          {deliveryAttentionPanel}
           {isAdminIdentity && storageGovernancePanel}
         </>
       ) : null}

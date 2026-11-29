@@ -238,12 +238,38 @@ async fn generate<T>(
         match parse(&safe) {
             Ok(parsed) => return Ok((safe, parsed)),
             Err(error) if corrected_prompt.is_none() && budget.retry_at_current_limit() => {
-                corrected_prompt = Some(format!(
-                    "{prompt}\n\n{}",
-                    json!({"schema_version":1,"previous_response_rejected":error.error_code,"regenerate_complete_object":true})
-                ));
+                corrected_prompt = Some(corrective_request(prompt, &error));
             }
             Err(error) => return Err(error.after_response_rejection().into()),
         }
     }
+}
+
+fn corrective_request(prompt: &str, failure: &super::job_failure::JobFailure) -> String {
+    let mut requirements = json!({
+        "schema_version": 1,
+        "previous_response_rejected": failure.error_code,
+        "regenerate_complete_object": true,
+        "return_only_schema_object": true,
+    });
+    if let Some(limit) = failure.summary_char_limit {
+        requirements["maximum_summary_characters"] = json!(limit);
+    }
+    format!("{prompt}\n\n{requirements}")
+}
+
+#[cfg(test)]
+#[test]
+fn corrective_request_includes_the_validated_character_limit() {
+    let mut failure = super::job_failure::JobFailure::new(
+        "memory_job_summary_schema_limit",
+        false,
+        "consolidate_parse",
+    );
+    failure.summary_char_limit = Some(512);
+    let request = corrective_request("original", &failure);
+    let requirements: serde_json::Value =
+        serde_json::from_str(request.split_once("\n\n").unwrap().1).unwrap();
+    assert_eq!(requirements["maximum_summary_characters"], 512);
+    assert_eq!(requirements["return_only_schema_object"], true);
 }

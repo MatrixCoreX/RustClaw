@@ -8,6 +8,8 @@ pub(crate) struct JobFailure {
     pub retryable: bool,
     pub phase: String,
     pub provider_error_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) summary_char_limit: Option<usize>,
     #[serde(skip)]
     pub(super) rejected_provider_response: bool,
 }
@@ -31,6 +33,7 @@ impl JobFailure {
             retryable,
             phase: phase.into(),
             provider_error_kind: None,
+            summary_char_limit: None,
             rejected_provider_response: false,
         }
     }

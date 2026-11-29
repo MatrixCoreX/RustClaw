@@ -82,6 +82,9 @@ import { useChatRuntime } from "./hooks/useChatRuntime";
 import { useAgentConfigRuntime } from "./hooks/useAgentConfigRuntime";
 import { useTaskRuntime } from "./hooks/useTaskRuntime";
 import { StorageGovernancePanel } from "./components/StorageGovernancePanel";
+import { ArtifactRetentionPanel } from "./components/ArtifactRetentionPanel";
+import { DeliveryAttentionPanel } from "./components/DeliveryAttentionPanel";
+import { DeviceOverviewPanel } from "./components/DeviceOverviewPanel";
 import { RuntimeCheckpointPanel } from "./components/RuntimeCheckpointPanel";
 import { useSystemRuntime } from "./hooks/useSystemRuntime";
 import { useConsoleProjections } from "./hooks/useConsoleProjections";
@@ -2041,7 +2044,15 @@ export default function App() {
               onboardingSteps={onboardingSteps}
               dashboardOverviewItems={dashboardOverviewItems}
               hostSystemSummary={hostSystemSummary}
-              storageGovernancePanel={isAdminIdentity ? <div className="space-y-4"><StorageGovernancePanel key={activeUiRequestScope} t={t} apiFetch={apiFetch} requestScope={activeUiRequestScope} /><RuntimeCheckpointPanel key={`checkpoint-${activeUiRequestScope}`} t={t} apiFetch={apiFetch} requestScope={activeUiRequestScope} /></div> : null}
+              deliveryAttentionPanel={<DeliveryAttentionPanel
+                key={`delivery-attention-${activeUiRequestScope}`}
+                t={t}
+                apiFetch={apiFetch}
+                requestScope={activeUiRequestScope}
+                onViewTask={(id) => { setCurrentPage("tasks"); void viewTask(id); }}
+                onReviewBinding={() => setCurrentPage("channels")}
+              />}
+              storageGovernancePanel={isAdminIdentity ? <div className="space-y-4"><DeviceOverviewPanel key={`device-overview-${activeUiRequestScope}`} t={t} apiFetch={apiFetch} requestScope={activeUiRequestScope} /><StorageGovernancePanel key={activeUiRequestScope} t={t} apiFetch={apiFetch} requestScope={activeUiRequestScope} /><ArtifactRetentionPanel key={`artifact-retention-${activeUiRequestScope}`} t={t} apiFetch={apiFetch} requestScope={activeUiRequestScope} /><RuntimeCheckpointPanel key={`checkpoint-${activeUiRequestScope}`} t={t} apiFetch={apiFetch} requestScope={activeUiRequestScope} /></div> : null}
               hostSystemLoading={hostSystemLoading}
               hostSystemErrorCode={hostSystemErrorCode}
               hostDependencies={hostDependencies}

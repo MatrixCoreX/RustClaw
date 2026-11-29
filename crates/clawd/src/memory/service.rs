@@ -796,6 +796,7 @@ pub(super) async fn maybe_refresh_long_term_summary_for_range(
                 .into());
             }
         };
+    let summary_char_limit = state.policy.memory.long_term_summary_max_chars.max(512);
     let summary_prompt = crate::render_prompt_template(
         &summary_template,
         &[
@@ -820,7 +821,7 @@ pub(super) async fn maybe_refresh_long_term_summary_for_range(
         |raw| {
             parse_long_term_refresh_llm_out(
                 raw,
-                state.policy.memory.long_term_summary_max_chars.max(512),
+                summary_char_limit,
             )
         },
     )
@@ -887,11 +888,13 @@ fn parse_long_term_refresh_llm_out(
     .map_err(|_| invalid())?;
     let result = normalize_long_term_refresh_llm_out(result).ok_or_else(invalid)?;
     if result.summary.chars().count() > max_chars {
-        return Err(super::job_failure::JobFailure::new(
+        let mut failure = super::job_failure::JobFailure::new(
             "memory_job_summary_schema_limit",
             false,
             "consolidate_parse",
-        ));
+        );
+        failure.summary_char_limit = Some(max_chars);
+        return Err(failure);
     }
     Ok(result)
 }

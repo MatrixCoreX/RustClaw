@@ -16,6 +16,25 @@ Detached launchers preserve the previous log before starting a daemon and then a
 
 Validation runs through exact-SHA candidate workflows including `runtime-operations-ci.yml` on Linux and macOS, plus ARM64 cross compilation. Tests cover typed permanent/transient errors, model reconstruction, stale lease fencing, principal boundaries, stalled blocking work, disk thresholds, restart recovery and lossless log rotation including disk-write failure.
 
+## Console operations overview
+
+The owner-scoped delivery review lists recent unresolved sends. Open the original task to
+use its authenticated reconciliation controls. A binding problem links to channel setup.
+Unconfirmed sends keep their existing receipt and are checked before any retry.
+
+Administrators can preview physical storage occupied by old task artifacts. The review
+windows are 30 days for skill invocation files and 90 days for delivered files. An unlinked
+invocation directory is a candidate for review. The preview keeps user-controlled history
+and deliveries in place and does not remove files.
+
+The device panel combines the active runtime and optional SSH observations. An operator
+can add a private `data/device-overview-peers.json` array with `id`, `target`,
+`workspace` and optional `jump` and `service` fields, then schedule
+`python3 scripts/refresh_device_overview.py --root <workspace>` locally. SSH checks use
+the operator's existing pinned host keys. Peers become stale after five minutes. The panel
+shows attached network telemetry and locally advertised media capabilities. Application
+allowlists and session authorization still determine which task a worker can accept.
+
 ## Verified control-plane checkpoints
 
 `python3 scripts/runtime_checkpoint.py create --root ROOT --destination BACKUP_ROOT`
