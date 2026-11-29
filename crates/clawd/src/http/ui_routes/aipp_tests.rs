@@ -1307,3 +1307,87 @@ fn personal_activity_excludes_distributed_work_but_keeps_auditable_tasks() {
         3
     );
 }
+
+#[test]
+fn aipp_removal_requires_eligible_download_records_before_touching_files() {
+    let db = task_activity_db();
+    for (task, channel, status, skill) in [
+        ("batch", "wechat", "succeeded", "collection"),
+        ("active", "wechat", "running", "collection"),
+        ("collection-only", "wechat", "succeeded", "collection"),
+        ("other-app", "wechat", "succeeded", "another"),
+        ("other-channel", "ui", "succeeded", "collection"),
+        ("distributed", "wechat", "succeeded", "collection"),
+    ] {
+        insert_task_activity(&db, task, channel, status, skill, "fixture.run", false);
+    }
+    db.execute(
+        r#"UPDATE tasks SET result_json = json_set(result_json, '$.extra.collection_download', json('{"schema_version":1}')) WHERE task_id != 'collection-only'"#,
+        [],
+    ).unwrap();
+    db.execute(
+        "UPDATE tasks SET payload_json = json_set(payload_json, '$._task_source', 'distributed_work') WHERE task_id = 'distributed'",
+        [],
+    ).unwrap();
+    let targets = |ids: &[&str], delete_files| {
+        let ids = ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        collect_aipp_removal_tasks(&db, "collection", &ids, true, true, delete_files)
+    };
+    let files = targets(&["batch"], true).unwrap();
+    assert_eq!(files[0].0, "batch");
+    assert!(files[0].1["artifacts"].is_array());
+    assert_eq!(targets(&["active"], false).unwrap()[0].1, json!({}));
+    assert!(matches!(
+        targets(&["batch", "active"], true),
+        Err(AippRemovalError::ActiveTask)
+    ));
+    for id in [
+        "collection-only",
+        "other-app",
+        "other-channel",
+        "distributed",
+    ] {
+        assert!(matches!(
+            targets(&["batch", id], true),
+            Err(AippRemovalError::UnknownTask)
+        ));
+    }
+}
+
+#[test]
+fn aipp_removal_preserves_shared_previews_and_collection_source_records() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let records = root.join("records");
+    let exports = root.join("exports");
+    fs::create_dir_all(&records).unwrap();
+    fs::create_dir_all(exports.join("video_covers")).unwrap();
+    fs::create_dir_all(exports.join("images")).unwrap();
+    let own = "video_covers/own.png";
+    let shared = "images/shared.png";
+    let excluded = "images/../keep.png";
+    for path in [own, shared, excluded] {
+        fs::write(exports.join(path), "fixture").unwrap();
+    }
+    for (sequence, cover, image) in [(1, own, shared), (2, excluded, shared)] {
+        fs::write(
+            records.join(format!("{sequence:012}.json")),
+            json!({
+                "global_sequence": sequence,
+                "cover_screenshot_path": cover,
+                "image_screenshot_path": image,
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+    assert_eq!(remove_aipp_collection_previews(root, &[1]).unwrap(), 1);
+    assert!(!exports.join(own).exists());
+    assert!(exports.join(shared).is_file());
+    assert!(exports.join(excluded).is_file());
+    assert!(records.join("000000000001.json").is_file());
+    assert_eq!(remove_aipp_collection_previews(root, &[1]).unwrap(), 0);
+    assert_eq!(remove_aipp_collection_previews(root, &[1, 2]).unwrap(), 1);
+    assert!(!exports.join(shared).exists());
+    assert!(exports.join(excluded).is_file());
+}

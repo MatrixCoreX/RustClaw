@@ -18,6 +18,7 @@ HOST_FILES = (
     "crates/clawd/src/http/ui_routes/aipp_assets.rs",
     "crates/clawd/src/http/ui_routes/aipp_activity_query.rs",
     "crates/clawd/src/http/ui_routes/aipp_download_storage.rs",
+    "crates/clawd/src/http/ui_routes/aipp_file_removal.rs",
     "crates/clawd/src/http/ui_routes/aipp_editions.rs",
     "crates/clawd/src/http/ui_routes/aipp_transcripts.rs",
     "crates/clawd/src/http/ui_routes/aipp_transcript_history.rs",

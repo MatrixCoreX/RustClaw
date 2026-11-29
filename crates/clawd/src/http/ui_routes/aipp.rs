@@ -75,6 +75,8 @@ struct AippItemsRemoveRequest {
     task_ids: Vec<String>,
     #[serde(default)]
     global_sequences: Vec<u64>,
+    #[serde(default)]
+    delete_files: bool,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -1340,11 +1342,24 @@ async fn remove_aipp_items(
     AxumPath(skill_name): AxumPath<String>,
     Json(payload): Json<AippItemsRemoveRequest>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    if let Err(response) = require_ui_admin(&state, &headers) {
+    tokio::task::spawn_blocking(move || remove_aipp_items_inner(&state, &headers, &skill_name, &payload))
+        .await
+        .unwrap_or_else(|_| {
+            aipp_api_error(StatusCode::INTERNAL_SERVER_ERROR, "aipp_items_remove_failed")
+        })
+}
+
+fn remove_aipp_items_inner(
+    state: &AppState,
+    headers: &HeaderMap,
+    skill_name: &str,
+    payload: &AippItemsRemoveRequest,
+) -> (StatusCode, Json<ApiResponse<Value>>) {
+    if let Err(response) = require_ui_admin(state, headers) {
         return response;
     }
-    let active = match active_aipp_package(&state, &skill_name) {
-        Ok(Some(active)) if aipp_is_installed(&state, &skill_name) => active,
+    let active = match active_aipp_package(state, skill_name) {
+        Ok(Some(active)) if aipp_is_installed(state, skill_name) => active,
         _ => return aipp_api_error(StatusCode::NOT_FOUND, "aipp_not_available"),
     };
     let has_task_ids = !payload.task_ids.is_empty();
@@ -1352,16 +1367,11 @@ async fn remove_aipp_items(
     if has_task_ids == has_sequences {
         return aipp_api_error(StatusCode::BAD_REQUEST, "aipp_items_remove_invalid");
     }
-    if active.aipp.data_contract == "media_collection_v1" {
-        if has_task_ids {
-            return aipp_api_error(StatusCode::BAD_REQUEST, "aipp_items_remove_unsupported");
-        }
-        return remove_aipp_media_items(&state, &skill_name, &payload.global_sequences);
+    let collection = active.aipp.data_contract == "media_collection_v1";
+    if collection && has_sequences {
+        return remove_aipp_media_items(state, skill_name, &payload.global_sequences, payload.delete_files);
     }
-    if active.aipp.data_contract != "skill_task_activity_v1" {
-        return aipp_api_error(StatusCode::BAD_REQUEST, "aipp_items_remove_unsupported");
-    }
-    if has_sequences {
+    if !has_task_ids || !(collection || active.aipp.data_contract == "skill_task_activity_v1") {
         return aipp_api_error(StatusCode::BAD_REQUEST, "aipp_items_remove_unsupported");
     }
     let task_ids = match normalize_aipp_task_ids(&payload.task_ids) {
@@ -1375,51 +1385,73 @@ async fn remove_aipp_items(
             return aipp_api_error(status, &error);
         }
     };
-    let owned = {
-        let db = match state.core.db.get() {
-            Ok(db) => db,
-            Err(_) => {
-                return aipp_api_error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "aipp_task_activity_database_unavailable",
-                );
-            }
-        };
-        match owned_aipp_task_activity_ids(&db, &skill_name, &task_ids) {
-            Ok(owned) => owned,
-            Err(_) => {
-                return aipp_api_error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "aipp_task_activity_query_failed",
-                );
-            }
-        }
-    };
-    let service = match aipp_admission_service(&state) {
+    let service = match aipp_admission_service(state) {
         Ok(service) => service,
         Err(_) => {
-            return aipp_api_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "aipp_view_state_unavailable",
-            );
+            return aipp_api_error(StatusCode::INTERNAL_SERVER_ERROR, "aipp_view_state_unavailable");
         }
     };
-    let already_hidden = match service.aipp_hidden_task_ids(&skill_name) {
-        Ok(task_ids) => task_ids,
+    let db = match state.core.db.get() {
+        Ok(db) => db,
         Err(_) => {
             return aipp_api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "aipp_view_state_unavailable",
+                "aipp_task_activity_database_unavailable",
             );
         }
     };
-    if task_ids
-        .iter()
-        .any(|task_id| !owned.contains(task_id) && !already_hidden.contains(task_id))
-    {
-        return aipp_api_error(StatusCode::BAD_REQUEST, "aipp_task_activity_remove_unknown");
-    }
-    let hidden = match service.hide_aipp_task_ids(&skill_name, &task_ids) {
+    let files = if collection || payload.delete_files {
+        let tasks = match collect_aipp_removal_tasks(
+            &db,
+            skill_name,
+            &task_ids,
+            active.aipp.task_channel_scope.as_deref() == Some("communication"),
+            collection,
+            payload.delete_files,
+        ) {
+            Ok(tasks) => tasks,
+            Err(AippRemovalError::UnknownTask) => {
+                return aipp_api_error(StatusCode::BAD_REQUEST, "aipp_task_activity_remove_unknown");
+            }
+            Err(AippRemovalError::ActiveTask) => {
+                return aipp_api_error(StatusCode::CONFLICT, "aipp_files_remove_task_active");
+            }
+            Err(AippRemovalError::Read) => {
+                return aipp_api_error(StatusCode::INTERNAL_SERVER_ERROR, "aipp_task_activity_query_failed");
+            }
+        };
+        drop(db);
+        if payload.delete_files {
+            match crate::task_artifacts::aipp_removal::remove_task_download_files(
+                &state.skill_rt.workspace_root,
+                &tasks,
+                |task_id| state.stored_task_files_root(task_id).ok(),
+            ) {
+                Ok(files) => files,
+                Err(error) => return aipp_file_removal_failed(error),
+            }
+        } else {
+            0
+        }
+    } else {
+        let owned = match owned_aipp_task_activity_ids(&db, skill_name, &task_ids) {
+            Ok(owned) => owned,
+            Err(_) => {
+                return aipp_api_error(StatusCode::INTERNAL_SERVER_ERROR, "aipp_task_activity_query_failed");
+            }
+        };
+        let already_hidden = match service.aipp_hidden_task_ids(skill_name) {
+            Ok(task_ids) => task_ids,
+            Err(_) => {
+                return aipp_api_error(StatusCode::INTERNAL_SERVER_ERROR, "aipp_view_state_unavailable");
+            }
+        };
+        if task_ids.iter().any(|task_id| !owned.contains(task_id) && !already_hidden.contains(task_id)) {
+            return aipp_api_error(StatusCode::BAD_REQUEST, "aipp_task_activity_remove_unknown");
+        }
+        0
+    };
+    let hidden = match service.hide_aipp_task_ids(skill_name, &task_ids) {
         Ok(hidden) => hidden,
         Err(error) if error.code == "aipp_task_activity_hidden_limit" => {
             return aipp_api_error(StatusCode::PAYLOAD_TOO_LARGE, error.code);
@@ -1438,6 +1470,7 @@ async fn remove_aipp_items(
             data: Some(json!({
                 "schema_version": 1,
                 "removed_count": task_ids.len(),
+                "removed_file_count": files,
                 "newly_hidden_count": hidden,
                 "source_records_preserved": true,
             })),
@@ -1450,6 +1483,7 @@ fn remove_aipp_media_items(
     state: &AppState,
     skill_name: &str,
     requested: &[u64],
+    delete_files: bool,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
     let sequences = match normalize_aipp_record_sequences(requested) {
         Ok(sequences) => sequences,
@@ -1489,6 +1523,14 @@ fn remove_aipp_media_items(
     }) {
         return aipp_api_error(StatusCode::BAD_REQUEST, "aipp_media_remove_unknown");
     }
+    let files = if delete_files {
+        match remove_aipp_collection_previews(&root, &sequences) {
+            Ok(files) => files,
+            Err(error) => return aipp_file_removal_failed(error),
+        }
+    } else {
+        0
+    };
     let hidden = match service.hide_aipp_record_sequences(skill_name, &sequences) {
         Ok(hidden) => hidden,
         Err(error) if error.code == "aipp_media_hidden_limit" => {
@@ -1508,6 +1550,7 @@ fn remove_aipp_media_items(
             data: Some(json!({
                 "schema_version": 1,
                 "removed_count": sequences.len(),
+                "removed_file_count": files,
                 "newly_hidden_count": hidden,
                 "source_records_preserved": true,
             })),

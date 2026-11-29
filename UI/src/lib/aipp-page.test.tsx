@@ -699,3 +699,14 @@ test("supports the generic task activity AiAPP renderer without skill-specific c
   assert.doesNotMatch(source, /selectedSkill === "media_download"/);
   assert.doesNotMatch(source, /selectedSkill === "media_discovery"/);
 });
+
+
+test("offers record-only deletion and explicit disk deletion in both media result views", () => {
+  const source = readFileSync(new URL("../components/AippPage.tsx", import.meta.url), "utf8");
+  assert.match(source, /await choose\(\{[\s\S]*?value: "record_only"[\s\S]*?value: "record_and_files"/);
+  assert.match(source, /deleteFiles === null \|\| !isCurrentRemovalView\(\)/);
+  assert.match(source, /delete_files: deleteFiles/);
+  assert.match(source, /removeRecords\(\{ task_ids: uniqueIds \}, deleteFiles\)/);
+  assert.match(source, /removeRecords\(\{ global_sequences: uniqueIds \}, deleteFiles\)/);
+  assert.doesNotMatch(source, /onDelete=\{collectionDownloads \? undefined/);
+});

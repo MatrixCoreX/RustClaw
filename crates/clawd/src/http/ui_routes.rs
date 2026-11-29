@@ -585,6 +585,7 @@ include!("ui_routes/skill_store.rs");
 include!("ui_routes/skill_store_operations.rs");
 include!("ui_routes/aipp_activity_query.rs");
 include!("ui_routes/aipp_download_storage.rs");
+include!("ui_routes/aipp_file_removal.rs");
 include!("ui_routes/aipp_editions.rs");
 #[cfg(test)]
 #[path = "ui_routes/aipp_editions_tests.rs"]

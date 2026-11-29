@@ -10,6 +10,9 @@ use sha2::{Digest, Sha256};
 
 use claw_core::task_delivery_artifacts::trusted_async_job_terminal_final_result;
 
+#[path = "task_artifacts/aipp_removal.rs"]
+pub(crate) mod aipp_removal;
+
 #[path = "task_artifacts/revisions.rs"]
 mod revisions;
 
@@ -873,21 +876,38 @@ fn find_invocation_file_by_digest(
     task_id: &str,
     source: &ArtifactSource,
 ) -> Option<PathBuf> {
+    matching_invocation_file_paths(workspace_root, task_id, source, 1)
+        .into_iter()
+        .next()
+}
+
+fn matching_invocation_file_paths(
+    workspace_root: &Path,
+    task_id: &str,
+    source: &ArtifactSource,
+    limit: usize,
+) -> Vec<PathBuf> {
     let filename = source
         .filename
         .as_deref()
         .map(safe_filename)
         .unwrap_or_default();
-    let expected_size = source.size_bytes?;
-    let expected_sha256 = source.sha256.as_deref().map(str::trim).filter(|digest| {
+    let Some(expected_size) = source.size_bytes else {
+        return Vec::new();
+    };
+    let Some(expected_sha256) = source.sha256.as_deref().map(str::trim).filter(|digest| {
         digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
-    })?;
+    }) else {
+        return Vec::new();
+    };
     let task_root = claw_core::workspace_state::workspace_artifacts_root(workspace_root)
         .join("skill-invocations")
         .join(machine_path_component(task_id, "task"));
-    let canonical_task_root = task_root.canonicalize().ok()?;
+    let Ok(canonical_task_root) = task_root.canonicalize() else {
+        return Vec::new();
+    };
     if !canonical_task_root.starts_with(workspace_root) {
-        return None;
+        return Vec::new();
     }
     let mut remaining = MAX_INVOCATION_DIGEST_SEARCH_FILES;
     let mut named_matches = Vec::new();
@@ -904,10 +924,12 @@ fn find_invocation_file_by_digest(
     named_matches
         .into_iter()
         .chain(size_matches)
-        .find_map(|candidate| {
+        .filter_map(|candidate| {
             matching_delivery_file(workspace_root, &candidate, expected_size, expected_sha256)
                 .filter(|canonical| canonical.starts_with(&canonical_task_root))
         })
+        .take(limit)
+        .collect()
 }
 
 fn collect_invocation_digest_candidates(

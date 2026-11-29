@@ -1147,6 +1147,7 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
   const [storageRefresh, setStorageRefresh] = useState(0);
   const collectionDownloads = collectionApp && downloadSkill === selectedSkill;
   const activityView = selectedApp?.renderer === "task_activity_v1" || collectionDownloads;
+  const isCurrentRemovalView = useRequestOwner(requestScope, JSON.stringify([selectedSkill, collectionDownloads, showGuide]));
   const installedApps = catalog.filter((app) => app.installed);
   const availableApps = catalog.filter((app) => !app.installed);
   const activityChannels = selectedApp?.task_channel_scope === "communication"
@@ -1347,77 +1348,99 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
     }
   }, [activityChannel, activityStatus, activityView, collectionDownloads, cursor, isCurrent, kind, platform, searchQuery, selectedApp?.installed, selectedApp?.renderer, selectedSkill, sortOrder, showGuide]);
 
-  const removeActivityItems = useCallback(async (taskIds: string[]) => {
-    if (!isCurrent()) return;
-    const uniqueIds = [...new Set(taskIds.filter(Boolean))];
-    if (!selectedSkill || uniqueIds.length === 0 || removingTaskIds.length > 0) return;
-    const accepted = await confirm({
-      title: uniqueIds.length === 1 ? t("删除这条记录", "Delete this record") : t("删除已选记录", "Delete selected records"),
-      message: t(
-        `从应用里移除这 ${uniqueIds.length} 条记录。原始任务和文件仍会保留。`,
-        `Remove ${uniqueIds.length} record${uniqueIds.length === 1 ? "" : "s"} from this app. Original tasks and files stay available.`,
-      ),
-      confirmLabel: t("删除", "Delete"),
+  const fetchCurrentPage = useRef(fetchPage);
+  fetchCurrentPage.current = fetchPage;
+
+  const chooseRecordRemoval = async (count: number, previewsOnly: boolean) => {
+    const choice = await choose({
+      title: count === 1 ? t("删除这条记录", "Delete this record") : t("删除已选记录", "Delete selected records"),
+      message: t(`是否同时删除这 ${count} 条记录的磁盘文件？`, `Also delete the disk files for these ${count} records?`),
+      choices: [
+        {
+          value: "record_only",
+          label: t("只移除记录", "Remove records only"),
+          description: t("保留磁盘文件。", "Keep the files on disk."),
+        },
+        {
+          value: "record_and_files",
+          label: t("同时删除磁盘文件", "Also delete disk files"),
+          description: previewsOnly
+            ? t("删除对应的本地预览。其他记录共用的预览会保留。", "Delete the local previews. Previews shared with other records are kept.")
+            : t("删除对应的下载文件，已有下载链接将失效。", "Delete the downloaded files. Existing download links will stop working."),
+        },
+      ],
       cancelLabel: t("取消", "Cancel"),
       tone: "danger",
     });
-    if (!accepted || !isCurrent()) return;
-    setRemovingTaskIds(uniqueIds);
-    setError(null);
-    try {
-      const response = await apiFetchRef.current(`/v1/aipps/${encodeURIComponent(selectedSkill)}/items/remove`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ task_ids: uniqueIds }),
-      });
-      const body = (await response.json()) as ApiResponse<{ removed_count: number; source_records_preserved: boolean }>;
-      if (!isCurrent()) return;
-      if (!response.ok || !body.ok) throw new Error(body.error || `aipp_items_remove_http_${response.status}`);
-      setSelectedTaskIds((current) => current.filter((taskId) => !uniqueIds.includes(taskId)));
-      await fetchPage();
-    } catch (cause) {
-      if (!isCurrent()) return;
+    if (choice === null) return null;
+    return choice === "record_and_files";
+  };
+
+  const removeRecords = async (
+    ids: { task_ids: string[] } | { global_sequences: number[] },
+    deleteFiles: boolean,
+  ) => {
+    const response = await apiFetchRef.current(`/v1/aipps/${encodeURIComponent(selectedSkill)}/items/remove`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...ids, delete_files: deleteFiles }),
+    });
+    const body = (await response.json()) as ApiResponse<unknown>;
+    if (!response.ok || !body.ok) {
+      throw new Error(body.error || `aipp_items_remove_http_${response.status}`);
+    }
+    if (deleteFiles && isCurrent()) setStorageRefresh((version) => version + 1);
+  };
+
+  const reportRemovalError = (cause: unknown) => {
+    if (!isCurrentRemovalView()) return;
+    const code = cause instanceof Error ? cause.message : "";
+    if (code === "aipp_files_remove_task_active") {
+      setError(t("还有任务正在处理。请等任务结束后再删除磁盘文件。", "Some tasks are still processing. Wait for them to finish before deleting disk files."));
+    } else if (code === "aipp_files_remove_failed") {
+      setError(t("磁盘文件未全部删除。你可以重试，或选择只移除记录。", "Some disk files could not be deleted. Try again or remove the records only."));
+    } else {
       setError(formatUiError(cause, t, "记录删除失败。", "Could not delete the records."));
+    }
+  };
+
+  const removeActivityItems = async (taskIds: string[]) => {
+    const uniqueIds = [...new Set(taskIds.filter(Boolean))];
+    if (!canManage || !isCurrentRemovalView() || !selectedSkill || uniqueIds.length === 0 || removingTaskIds.length > 0) return;
+    setRemovingTaskIds(uniqueIds);
+    try {
+      const deleteFiles = await chooseRecordRemoval(uniqueIds.length, false);
+      if (deleteFiles === null || !isCurrentRemovalView()) return;
+      setError(null);
+      await removeRecords({ task_ids: uniqueIds }, deleteFiles);
+      if (!isCurrentRemovalView()) return;
+      setSelectedTaskIds((current) => current.filter((taskId) => !uniqueIds.includes(taskId)));
+      await fetchCurrentPage.current();
+    } catch (cause) {
+      reportRemovalError(cause);
     } finally {
       if (isCurrent()) setRemovingTaskIds([]);
     }
-  }, [confirm, fetchPage, isCurrent, removingTaskIds.length, selectedSkill, t]);
+  };
 
-  const removeCollectionItems = useCallback(async (sequences: number[]) => {
-    if (!isCurrent()) return;
+  const removeCollectionItems = async (sequences: number[]) => {
     const uniqueIds = [...new Set(sequences.filter((sequence) => Number.isSafeInteger(sequence) && sequence > 0))];
-    if (!selectedSkill || uniqueIds.length === 0 || removingCollectionSequences.length > 0) return;
-    const accepted = await confirm({
-      title: uniqueIds.length === 1 ? t("删除这条记录", "Delete this record") : t("删除已选记录", "Delete selected records"),
-      message: t(
-        `从应用里移除这 ${uniqueIds.length} 条记录。原始采集数据仍会保留。`,
-        `Remove ${uniqueIds.length} record${uniqueIds.length === 1 ? "" : "s"} from this app. Original collected data stays available.`,
-      ),
-      confirmLabel: t("删除", "Delete"),
-      cancelLabel: t("取消", "Cancel"),
-      tone: "danger",
-    });
-    if (!accepted || !isCurrent()) return;
+    if (!canManage || !isCurrentRemovalView() || !selectedSkill || uniqueIds.length === 0 || removingCollectionSequences.length > 0) return;
     setRemovingCollectionSequences(uniqueIds);
-    setError(null);
     try {
-      const response = await apiFetchRef.current(`/v1/aipps/${encodeURIComponent(selectedSkill)}/items/remove`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ global_sequences: uniqueIds }),
-      });
-      const body = (await response.json()) as ApiResponse<{ removed_count: number; source_records_preserved: boolean }>;
-      if (!isCurrent()) return;
-      if (!response.ok || !body.ok) throw new Error(body.error || `aipp_items_remove_http_${response.status}`);
+      const deleteFiles = await chooseRecordRemoval(uniqueIds.length, true);
+      if (deleteFiles === null || !isCurrentRemovalView()) return;
+      setError(null);
+      await removeRecords({ global_sequences: uniqueIds }, deleteFiles);
+      if (!isCurrentRemovalView()) return;
       setSelectedCollectionSequences((current) => current.filter((sequence) => !uniqueIds.includes(sequence)));
-      await fetchPage();
+      await fetchCurrentPage.current();
     } catch (cause) {
-      if (!isCurrent()) return;
-      setError(formatUiError(cause, t, "记录删除失败。", "Could not delete the records."));
+      reportRemovalError(cause);
     } finally {
       if (isCurrent()) setRemovingCollectionSequences([]);
     }
-  }, [confirm, fetchPage, isCurrent, removingCollectionSequences.length, selectedSkill, t]);
+  };
 
   useEffect(() => {
     void fetchCatalog(initialCatalog.current.length > 0);
@@ -1501,6 +1524,8 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
     setGuideSkill(null);
     if (downloads === collectionDownloads) return;
     setDownloadSkill(downloads ? selectedSkill : null);
+    setSelectedTaskIds([]);
+    setSelectedCollectionSequences([]);
     setCursor(null);
     setCursorHistory([]);
     setActivityPage(null);
@@ -1700,7 +1725,7 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
 
         {error ? <div className="rounded-lg border border-red-400/20 bg-red-500/8 px-4 py-3 text-sm text-red-100">{error}</div> : null}
 
-        {!collectionDownloads ? <div className="flex min-w-0 flex-wrap items-center gap-2">
+        {canManage ? <div className="flex min-w-0 flex-wrap items-center gap-2">
           <label className="theme-secondary-btn gap-2 px-3 py-2 text-sm">
             <input
               type="checkbox"
@@ -1742,14 +1767,14 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
               lang={lang}
               selected={selectedTaskIds.includes(item.task_id)}
               deleting={removingTaskIds.includes(item.task_id)}
-              onToggleSelected={collectionDownloads ? undefined : (taskId) => {
+              onToggleSelected={canManage ? (taskId) => {
                 setSelectedTaskIds((current) => (
                   current.includes(taskId)
                     ? current.filter((value) => value !== taskId)
                     : [...current, taskId]
                 ));
-              }}
-              onDelete={collectionDownloads ? undefined : (taskId) => void removeActivityItems([taskId])}
+              } : undefined}
+              onDelete={canManage ? (taskId) => void removeActivityItems([taskId]) : undefined}
             />
           ))}
           {!loading && activityItems.length === 0 ? (
@@ -1816,7 +1841,7 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
 
       {error ? <div className="rounded-lg border border-red-400/20 bg-red-500/8 px-4 py-3 text-sm text-red-100">{error}</div> : null}
 
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+      {canManage ? <div className="flex min-w-0 flex-wrap items-center gap-2">
         <label className="theme-secondary-btn gap-2 px-3 py-2 text-sm">
           <input
             type="checkbox"
@@ -1844,7 +1869,7 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
             {t(`删除已选 ${selectedCollectionSequences.length} 条`, `Delete ${selectedCollectionSequences.length} selected`)}
           </button>
         ) : null}
-      </div>
+      </div> : null}
 
       <div className={AIPP_RESULT_GRID_CLASS} aria-busy={loading}>
         {collectionGroups.map((images) => (
@@ -1859,14 +1884,14 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
             lang={lang}
             selected={images.every((item) => selectedCollectionSequences.includes(item.global_sequence))}
             deleting={images.some((item) => removingCollectionSequences.includes(item.global_sequence))}
-            onToggleSelected={(sequences) => {
+            onToggleSelected={canManage ? (sequences) => {
               setSelectedCollectionSequences((current) => {
                 const allSelected = sequences.every((sequence) => current.includes(sequence));
                 if (allSelected) return current.filter((sequence) => !sequences.includes(sequence));
                 return [...new Set([...current, ...sequences])];
               });
-            }}
-            onDelete={(sequences) => void removeCollectionItems(sequences)}
+            } : undefined}
+            onDelete={canManage ? (sequences) => void removeCollectionItems(sequences) : undefined}
           />
         ))}
         {!loading && page?.items.length === 0 ? (
