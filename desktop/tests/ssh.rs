@@ -32,10 +32,10 @@ impl server::Handler for SshFixture {
     async fn auth_publickey(
         &mut self,
         user: &str,
-        key: &PublicKey,
+        key: server::VerifiedPublicKey<'_>,
     ) -> std::result::Result<server::Auth, Self::Error> {
         self.auth_attempts.fetch_add(1, Ordering::SeqCst);
-        Ok(if user == "test-ssh" && key == &self.client_key {
+        Ok(if user == "test-ssh" && key.public_key == &self.client_key {
             server::Auth::Accept
         } else {
             server::Auth::reject()
