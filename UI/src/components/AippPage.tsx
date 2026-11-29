@@ -1,3 +1,4 @@
+import { AippDownloadStorage } from "./AippDownloadStorage";
 import { AippTranscriptFrame } from "./AippTranscriptFrame";
 import { AippEditionList } from "./AippEditionList";
 import { AippScheduledHistory } from "./AippScheduledHistory";
@@ -1142,6 +1143,8 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
     [catalog, selectedSkill],
   );
   const collectionApp = selectedApp?.renderer === "collection_feed_v1";
+  const hasDownloadStorage = collectionApp || selectedApp?.data_contract === "skill_task_activity_v1";
+  const [storageRefresh, setStorageRefresh] = useState(0);
   const collectionDownloads = collectionApp && downloadSkill === selectedSkill;
   const activityView = selectedApp?.renderer === "task_activity_v1" || collectionDownloads;
   const installedApps = catalog.filter((app) => app.installed);
@@ -1583,6 +1586,10 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
             <p className="mt-1 max-w-3xl text-sm leading-6 text-white/58">
               {localizedAippCopy(selectedApp.descriptions, lang, selectedApp.default_locale)}
             </p>
+            {hasDownloadStorage && !showGuide ? (
+              <AippDownloadStorage key={`${requestScope}:${selectedSkill}`} skill={selectedSkill}
+                refresh={storageRefresh} apiFetch={apiFetch} t={t} />
+            ) : null}
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
@@ -1591,7 +1598,10 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
             Agent
           </button>
           {!showGuide && ["collection_feed_v1", "task_activity_v1"].includes(selectedApp.renderer) ? (
-            <button type="button" className="theme-icon-btn h-9 w-9" onClick={() => void fetchPage()} title={t("刷新内容", "Refresh content")}>
+            <button type="button" className="theme-icon-btn h-9 w-9" onClick={() => {
+              void fetchPage();
+              if (hasDownloadStorage) setStorageRefresh(value => value + 1);
+            }} title={t("刷新内容", "Refresh content")}>
               <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             </button>
           ) : null}

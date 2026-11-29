@@ -1164,6 +1164,30 @@ fn read_aipp_items(
             Err(_) => aipp_api_error(StatusCode::INTERNAL_SERVER_ERROR, "aipp_history_read_failed"),
         };
     }
+    if query.view.as_deref() == Some("storage") {
+        let collection = match active.aipp.data_contract.as_str() {
+            "media_collection_v1" => true,
+            "skill_task_activity_v1" => false,
+            _ => return aipp_api_error(StatusCode::BAD_REQUEST, "aipp_view_invalid"),
+        };
+        let db = match state.core.db.get() {
+            Ok(db) => db,
+            Err(_) => return aipp_api_error(StatusCode::INTERNAL_SERVER_ERROR, "aipp_download_storage_unavailable"),
+        };
+        return match read_aipp_download_storage(
+            &db,
+            &state.skill_rt.workspace_root,
+            skill_name,
+            active.aipp.task_channel_scope.as_deref() == Some("communication"),
+            collection,
+        ) {
+            Ok(usage) => crate::api_ok(usage),
+            Err(error) => {
+                tracing::warn!(%error, "aipp_download_storage_read_failed");
+                aipp_api_error(StatusCode::INTERNAL_SERVER_ERROR, "aipp_download_storage_unavailable")
+            }
+        };
+    }
     let collection_downloads = query.view.as_deref() == Some("downloads")
         && active.aipp.data_contract == "media_collection_v1";
     if query.view.is_some() && !collection_downloads {

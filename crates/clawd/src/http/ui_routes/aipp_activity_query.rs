@@ -1,13 +1,5 @@
-fn aipp_task_activity_page_sql(oldest: bool) -> String {
-    let (cursor_operator, order) = if oldest { (">", "ASC") } else { ("<", "DESC") };
-    format!(
-        r#"
-        WITH eligible AS MATERIALIZED (
-            SELECT tasks.rowid AS activity_sequence,
-                   tasks.task_id
-              FROM tasks
-            {AIPP_TASK_ACTIVITY_MATCH_SQL}
-               AND (:collection_downloads = 0 OR CASE WHEN json_valid(tasks.result_json) THEN
+const AIPP_COLLECTION_RECEIPT_SQL: &str = r#"
+CASE WHEN json_valid(tasks.result_json) THEN
                     json_extract(tasks.result_json, '$.extra.collection_download.schema_version') = 1
                     OR EXISTS (
                         SELECT 1
@@ -17,7 +9,19 @@ fn aipp_task_activity_page_sql(oldest: bool) -> String {
                                    OR json_extract(result.value, '$.data.output.extra.collection_download.schema_version') = 1
                                ELSE 0 END
                     )
-               ELSE 0 END)
+               ELSE 0 END
+"#;
+
+fn aipp_task_activity_page_sql(oldest: bool) -> String {
+    let (cursor_operator, order) = if oldest { (">", "ASC") } else { ("<", "DESC") };
+    format!(
+        r#"
+        WITH eligible AS MATERIALIZED (
+            SELECT tasks.rowid AS activity_sequence,
+                   tasks.task_id
+              FROM tasks
+            {AIPP_TASK_ACTIVITY_MATCH_SQL}
+               AND (:collection_downloads = 0 OR {AIPP_COLLECTION_RECEIPT_SQL})
         ), filtered AS MATERIALIZED (
             SELECT activity_sequence, task_id
               FROM eligible

@@ -572,11 +572,99 @@ fn collection_download_combines_rendered_and_downloader_receipts_once() {
             {"data": {"extra": {"collection_download": rendered}}},
             {"data": {"output": {"extra": {"collection_download": other}}}}
         ]}}
-    })).unwrap();
+    }))
+    .unwrap();
     assert_eq!(result["requested"], 9);
     assert_eq!(result["succeeded"], 3);
     assert_eq!(result["failed"], 6);
     assert_eq!(result["items"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn download_storage_separates_collection_and_standalone_retained_files() {
+    let db = task_activity_db();
+    let root = tempfile::tempdir().unwrap();
+    let fixture = |id: &str, skill: &str, collection: bool, keeps_file: bool, bytes: usize| {
+        insert_task_activity(
+            &db,
+            id,
+            "ui",
+            "succeeded",
+            skill,
+            &format!("{skill}.run"),
+            false,
+        );
+        if collection {
+            insert_task_activity_event(
+                &db,
+                id,
+                "fixture_downloader",
+                "fixture_downloader.batch",
+                2000,
+            );
+        }
+        let manifest = json!({
+            "schema_version": 1, "id": "test-video", "filename": "video.mp4",
+            "kind": "video", "mime_type": "video/mp4", "size_bytes": bytes,
+            "sha256": "a".repeat(64),
+            "download_url": format!("/v1/tasks/{id}/artifacts/test-video/content"),
+        });
+        let extra = if collection {
+            json!({"collection_download":{"schema_version":1}})
+        } else {
+            json!({})
+        };
+        let result = json!({"artifacts":[manifest, manifest],"extra":extra});
+        db.execute(
+            "UPDATE tasks SET result_json=?1 WHERE task_id=?2",
+            rusqlite::params![result.to_string(), id],
+        )
+        .unwrap();
+        if !keeps_file {
+            return 0;
+        }
+        let path = crate::task_artifacts::delivery_artifact_path(
+            root.path(),
+            id,
+            "test-video",
+            "video.mp4",
+        );
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, vec![7; bytes]).unwrap();
+        let metadata = fs::metadata(path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            metadata.blocks() * 512
+        }
+        #[cfg(not(unix))]
+        metadata.len()
+    };
+    let collected_bytes = fixture("collection-task", "fixture_collection", true, true, 5_000);
+    let download_bytes = fixture("standalone-task", "fixture_downloader", false, true, 9_000);
+    fixture("deleted-task", "fixture_downloader", false, false, 10_000);
+    fixture("unrelated-task", "other_fixture", false, true, 11_000);
+
+    let collection =
+        read_aipp_download_storage(&db, root.path(), "fixture_collection", false, true).unwrap();
+    let standalone =
+        read_aipp_download_storage(&db, root.path(), "fixture_downloader", false, false).unwrap();
+    assert_eq!(
+        (
+            collection.used_bytes,
+            collection.file_count,
+            collection.partial
+        ),
+        (collected_bytes, 1, false)
+    );
+    assert_eq!(
+        (
+            standalone.used_bytes,
+            standalone.file_count,
+            standalone.partial
+        ),
+        (download_bytes, 1, false)
+    );
 }
 
 #[test]
