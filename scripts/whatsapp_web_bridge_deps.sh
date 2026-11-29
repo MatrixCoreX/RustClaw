@@ -24,7 +24,7 @@ esac
   exit 1
 }
 command -v node >/dev/null 2>&1 || {
-  echo "WhatsApp Web requires Node.js 18 or newer." >&2
+  echo "WhatsApp Web requires Node.js 20.19+ or 22.12+." >&2
   exit 1
 }
 command -v npm >/dev/null 2>&1 || {
@@ -32,15 +32,9 @@ command -v npm >/dev/null 2>&1 || {
   exit 1
 }
 
-NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || true)"
-case "$NODE_MAJOR" in
-  ''|*[!0-9]*)
-    echo "Unable to determine the installed Node.js version." >&2
-    exit 1
-    ;;
-esac
-if (( NODE_MAJOR < 18 )); then
-  echo "WhatsApp Web requires Node.js 18 or newer; found $(node --version)." >&2
+# Baileys is an ES module and the bridge loads it from CommonJS.
+if ! node -e 'process.exit(process.features.require_module ? 0 : 1)' 2>/dev/null; then
+  echo "WhatsApp Web requires Node.js 20.19+ or 22.12+ with require(esm) enabled; found $(node --version)." >&2
   exit 1
 fi
 
@@ -78,7 +72,7 @@ if [[ "$MODE" == "--check" ]]; then
 fi
 
 echo "Installing locked WhatsApp Web bridge dependencies..."
-npm --prefix "$BRIDGE_DIR" ci --omit=dev --no-audit --no-fund
+npm --prefix "$BRIDGE_DIR" ci --omit=dev --ignore-scripts --no-audit --no-fund
 printf '%s\n' "$EXPECTED_DIGEST" > "$STAMP_FILE.tmp"
 mv "$STAMP_FILE.tmp" "$STAMP_FILE"
 deps_ready || {

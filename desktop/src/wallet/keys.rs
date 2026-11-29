@@ -7,7 +7,7 @@ use ripemd::{Digest, Ripemd160};
 pub fn generate() -> Result<LockedKey> {
     for _ in 0..16 {
         let secret = LockedKey::random()?;
-        if SigningKey::from_bytes((&*secret).into()).is_ok() {
+        if SigningKey::from_slice(&*secret).is_ok() {
             return Ok(secret);
         }
     }
@@ -15,7 +15,7 @@ pub fn generate() -> Result<LockedKey> {
 }
 
 pub fn public(secret: &[u8; 32]) -> Result<String> {
-    let key = SigningKey::from_bytes(secret.into()).map_err(|_| "wallet_key_invalid")?;
+    let key = SigningKey::from_slice(secret).map_err(|_| "wallet_key_invalid")?;
     let point = key.verifying_key().to_encoded_point(true);
     let bytes = point.as_bytes();
     let checksum = Ripemd160::digest([bytes, b"K1"].concat());
@@ -45,7 +45,7 @@ pub fn validate_public(public: &str) -> Result<()> {
 // SigningKey::sign hashes the original UTF-8 payload once with SHA-256.
 // Signatures are compact r||s, normalized low-S, matching the browser K1 contract.
 pub(super) fn sign(secret: &[u8; 32], payload: &[u8]) -> Result<String> {
-    let key = SigningKey::from_bytes(secret.into()).map_err(|_| "wallet_key_invalid")?;
+    let key = SigningKey::from_slice(secret).map_err(|_| "wallet_key_invalid")?;
     let signature: Signature = key.sign(payload);
     Ok(hex::encode(
         signature.normalize_s().unwrap_or(signature).to_bytes(),

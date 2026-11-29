@@ -34,6 +34,14 @@ const {
   taskDeliverySettled,
 } = require("./index.js");
 
+// libsignal's generated classes must retain wire compatibility with the patched protobuf runtime.
+const { WhisperMessage } = require("libsignal/src/protobufs.js");
+const signalBytes = Uint8Array.from([0x10, 0x01, 0x22, 0x02, 0xaa, 0xbb]);
+const signalMessage = WhisperMessage.decode(signalBytes);
+assert.strictEqual(signalMessage.counter, 1);
+assert.deepStrictEqual([...signalMessage.ciphertext], [0xaa, 0xbb]);
+assert.deepStrictEqual([...WhisperMessage.encode(signalMessage).finish()], [...signalBytes]);
+
 assert.strictEqual(taskDeliverySettled({ status: "accepted", accepted: true }), true);
 assert.strictEqual(taskDeliverySettled({ status: "not_required", accepted: true }), true);
 assert.strictEqual(taskDeliverySettled({ status: "in_progress", accepted: false }), false);

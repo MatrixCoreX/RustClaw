@@ -8,11 +8,17 @@
     "test": "node --test test.js redirect-tests.js"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "^6.7.18",
-    "express": "^4.21.2",
+    "@whiskeysockets/baileys": "6.7.24",
+    "express": "4.22.3",
     "pino": "^9.6.0",
     "qrcode": "^1.5.4",
     "qrcode-terminal": "^0.12.0",
-    "toml": "^3.0.0"
+    "toml": "5.0.1"
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "overrides": {
+    "protobufjs": "7.6.6"
   }
 }

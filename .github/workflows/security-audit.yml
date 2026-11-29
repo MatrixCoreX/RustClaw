@@ -9,6 +9,14 @@ name: Security Audit
       - "optional_skills/**/Cargo.toml"
       - UI/package.json
       - UI/package-lock.json
+      - desktop/package.json
+      - desktop/package-lock.json
+      - "desktop/**/Cargo.toml"
+      - "desktop/**/Cargo.lock"
+      - llm-relay-server/Cargo.toml
+      - llm-relay-server/Cargo.lock
+      - services/wa-web-bridge/package.json
+      - services/wa-web-bridge/package-lock.json
       - .github/workflows/security-audit.yml
       - scripts/report_rust_dependency_audit.py
       - scripts/tests/test_rust_dependency_audit.py
@@ -22,6 +30,14 @@ name: Security Audit
       - "optional_skills/**/Cargo.toml"
       - UI/package.json
       - UI/package-lock.json
+      - desktop/package.json
+      - desktop/package-lock.json
+      - "desktop/**/Cargo.toml"
+      - "desktop/**/Cargo.lock"
+      - llm-relay-server/Cargo.toml
+      - llm-relay-server/Cargo.lock
+      - services/wa-web-bridge/package.json
+      - services/wa-web-bridge/package-lock.json
       - .github/workflows/security-audit.yml
       - scripts/report_rust_dependency_audit.py
       - scripts/tests/test_rust_dependency_audit.py
@@ -54,22 +70,31 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/cargo-audit-target
         run: cargo install cargo-audit --version 0.22.2 --locked --root "$RUNNER_TEMP/cargo-audit-tool"
-      - name: Audit Cargo.lock
+      - name: Audit runtime and independent Rust lockfiles
         working-directory: ${{ runner.temp }}
         run: |
           set -euo pipefail
-          test -s "$GITHUB_WORKSPACE/Cargo.lock"
-          mkdir -p "$RUNNER_TEMP/rustsec-audit"
           export PATH="$RUNNER_TEMP/cargo-audit-tool/bin:$PATH"
-          set +e
-          cargo audit --json --file "$GITHUB_WORKSPACE/Cargo.lock" \
-            > "$RUNNER_TEMP/rustsec-audit/audit.json" \
-            2> "$RUNNER_TEMP/rustsec-audit/stderr.log"
-          audit_exit=$?
-          set -e
-          python3 "$GITHUB_WORKSPACE/scripts/report_rust_dependency_audit.py" \
-            "$RUNNER_TEMP/rustsec-audit/audit.json" --audit-exit-code "$audit_exit" \
-            --summary "$GITHUB_STEP_SUMMARY"
+          result=0
+          for lockfile in \
+            Cargo.lock \
+            desktop/Cargo.lock \
+            desktop/platforms/windows/worker/Cargo.lock \
+            desktop/scripts/identity/Cargo.lock \
+            desktop/test-support/platform-check/Cargo.lock \
+            llm-relay-server/Cargo.lock; do
+            test -s "$GITHUB_WORKSPACE/$lockfile"
+            report="$RUNNER_TEMP/rustsec-audit/$lockfile"
+            mkdir -p "$report"
+            printf '\n### %s\n\n' "$lockfile" >> "$GITHUB_STEP_SUMMARY"
+            audit_exit=0
+            cargo audit --json --file "$GITHUB_WORKSPACE/$lockfile" \
+              > "$report/audit.json" 2> "$report/stderr.log" || audit_exit=$?
+            python3 "$GITHUB_WORKSPACE/scripts/report_rust_dependency_audit.py" \
+              "$report/audit.json" --audit-exit-code "$audit_exit" \
+              --summary "$GITHUB_STEP_SUMMARY" || result=1
+          done
+          exit "$result"
       - name: Retain the unfiltered audit result even on failure
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -79,21 +104,61 @@ jobs:
           if-no-files-found: warn
 
   npm:
-    name: UI dependency audit
+    name: Node dependency audit (${{ matrix.component }})
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: UI
+            directory: UI
+          - component: Desktop
+            directory: desktop
+          - component: WhatsApp Web bridge
+            directory: services/wa-web-bridge
     defaults:
       run:
-        working-directory: UI
+        working-directory: ${{ matrix.directory }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: UI/package-lock.json
-      - name: Install locked dependencies
-        run: npm ci --ignore-scripts
-      - name: Audit production and development dependencies
-        run: npm audit --audit-level=high
+          cache-dependency-path: ${{ matrix.directory }}/package-lock.json
+      - name: Audit locked dependencies
+        run: npm audit --package-lock-only --audit-level=high
+      - name: Test the locked WhatsApp Web bridge
+        if: matrix.directory == 'services/wa-web-bridge'
+        run: |
+          npm ci --ignore-scripts
+          npm test
+
+  independent-rust-compatibility:
+    name: Native compatibility (${{ matrix.component }})
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: Desktop
+            os: macos-15
+            command: cargo test --locked --manifest-path desktop/Cargo.toml --no-default-features
+          - component: Desktop Windows worker
+            os: windows-2022
+            command: cargo check --locked --manifest-path desktop/platforms/windows/worker/Cargo.toml
+          - component: LLM Relay
+            os: ubuntu-22.04
+            command: cargo test --locked --manifest-path llm-relay-server/Cargo.toml
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Test locked dependency compatibility
+        shell: bash
+        run: ${{ matrix.command }}

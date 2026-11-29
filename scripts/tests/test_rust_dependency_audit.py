@@ -78,7 +78,19 @@ class AuditReportTest(unittest.TestCase):
     def test_workflow_uses_official_pinned_cli_without_write_permissions_or_issue_tokens(self):
         text = (ROOT / ".github/workflows/security-audit.yml").read_text()
         self.assertIn("cargo install cargo-audit --version 0.22.2 --locked", text)
-        self.assertIn('cargo audit --json --file "$GITHUB_WORKSPACE/Cargo.lock"', text)
+        self.assertIn('cargo audit --json --file "$GITHUB_WORKSPACE/$lockfile"', text)
+        audit_loop = text.split("for lockfile in ", 1)[1].split("; do", 1)[0]
+        for lockfile in (
+            "Cargo.lock",
+            "desktop/Cargo.lock",
+            "desktop/platforms/windows/worker/Cargo.lock",
+            "desktop/scripts/identity/Cargo.lock",
+            "desktop/test-support/platform-check/Cargo.lock",
+            "llm-relay-server/Cargo.lock",
+        ):
+            self.assertIn(lockfile, audit_loop.split())
+        self.assertIn("directory: services/wa-web-bridge", text)
+        self.assertIn("npm audit --package-lock-only --audit-level=high", text)
         self.assertIn("working-directory: ${{ runner.temp }}", text)
         self.assertIn('audit_exit=$?', text)
         self.assertIn('--audit-exit-code "$audit_exit"', text)
