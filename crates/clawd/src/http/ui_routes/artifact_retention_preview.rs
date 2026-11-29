@@ -93,9 +93,21 @@ fn collect_artifact_retention_preview(
         };
         let path = artifact_root.join(namespace);
         // Only allow the usual owner namespace, with no aliases below the workspace.
-        if !crate::task_owned_cleanup::validate_owned_path(&root, &path)? {
-            result.push(bucket);
-            continue;
+        #[cfg(unix)]
+        let checked =
+            crate::secure_workspace_fs::open_workspace_directory_with_guard(&root, &path, |_| {
+                Ok(())
+            })
+            .map(drop);
+        #[cfg(not(unix))]
+        let checked = Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
+        match checked {
+            Ok(()) => (),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                result.push(bucket);
+                continue;
+            }
+            Err(error) => return Err(error.into()),
         }
         let cutoff = now
             .checked_sub(Duration::from_secs(days * 86_400))
