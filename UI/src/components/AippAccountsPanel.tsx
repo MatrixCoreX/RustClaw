@@ -7,7 +7,7 @@ import type { AippAccountControls, AippAccountSnapshot } from "../types/api";
 type Translate = (zh: string, en: string) => string;
 type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
 
-function platformLabel(platform: string, t: Translate) {
+export function platformLabel(platform: string, t: Translate) {
   return ({ douyin: t("抖音", "Douyin"), xiaohongshu: t("小红书", "Xiaohongshu"),
     kuaishou: t("快手", "Kuaishou"), toutiao: t("头条", "Toutiao"), weibo: t("微博", "Weibo"),
     tiktok: "TikTok", youtube: "YouTube", bilibili: t("哔哩哔哩", "Bilibili"),

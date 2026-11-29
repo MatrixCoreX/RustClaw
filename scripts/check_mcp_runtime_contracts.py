@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 REQUIRED_FILE_TOKENS = {
     "Cargo.toml": (
-        'rmcp = { version = "2.2.0"',
+        'rmcp = { version = "3.9.0"',
         'default-features = false',
         '"auth"',
         '"client"',

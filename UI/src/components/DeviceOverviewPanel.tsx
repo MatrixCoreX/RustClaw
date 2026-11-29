@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { accountStatusLabel, platformLabel } from "./AippAccountsPanel";
+import { invokeAccountControl } from "../lib/aipp-accounts";
 import { useRequestOwner } from "../hooks/useRequestOwner";
 import { readJsonApiResponse } from "../lib/api-response";
 import { formatBytes } from "../lib/display-format";
-import type { ApiResponse } from "../types/api";
+import type { AippAccountSnapshot, ApiResponse } from "../types/api";
 
 interface DeviceSummary {
   id: string;
@@ -29,6 +31,30 @@ export function DeviceOverviewPanel({ t, apiFetch, requestScope }: {
   const [rows, setRows] = useState<DeviceSummary[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const accountRequest = useRef<AbortController | null>(null);
+  const [accountBusy, setAccountBusy] = useState(false);
+  const [accountError, setAccountError] = useState(false);
+  const [platforms, setPlatforms] = useState<Pick<AippAccountSnapshot, "platform" | "status">[]>([]);
+  useEffect(() => () => accountRequest.current?.abort(), []);
+
+  async function checkPlatforms() {
+    if (!owns() || accountRequest.current) return;
+    const controller = new AbortController();
+    accountRequest.current = controller;
+    setAccountBusy(true);
+    setAccountError(false);
+    const timeout = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const result = await invokeAccountControl(fetchRef.current, "media_download", "status", controller.signal);
+      if (owns() && !controller.signal.aborted) setPlatforms(result.map(({ platform, status }) => ({ platform, status })));
+    } catch {
+      if (owns()) { setPlatforms([]); setAccountError(true); }
+    } finally {
+      clearTimeout(timeout);
+      if (accountRequest.current === controller) accountRequest.current = null;
+      if (owns()) setAccountBusy(false);
+    }
+  }
   useEffect(() => { fetchRef.current = apiFetch; }, [apiFetch]);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
@@ -87,8 +113,17 @@ export function DeviceOverviewPanel({ t, apiFetch, requestScope }: {
             <dt>{t("工作盘可用", "Workspace space")}</dt><dd>{disk(row.workspace_available_bytes)}</dd>
             <dt>{t("备份", "Backup")}</dt><dd>{backup}{row.backup_at != null && ` · ${date(row.backup_at)}`}</dd>
             <dt>{t("最后节点心跳", "Last node heartbeat")}</dt><dd>{row.last_heartbeat_at != null ? date(row.last_heartbeat_at) : unknown}</dd>
-            <dt>{t("应用接单", "App work")}</dt><dd>{media} · {t("平台登录与接单授权以应用服务为准", "Platform login and work authorization come from the app service")}</dd>
+            <dt>{t("应用接单", "App work")}</dt><dd>{media} · {t("接单授权由应用服务确认", "Work authorization is verified by the app service")}</dd>
+            {row.id !== "local" && <><dt>{t("平台登录", "Platform login")}</dt><dd>{unknown}</dd></>}
           </dl>
+          {row.id === "local" && <div className="space-y-2">
+            <button type="button" className="theme-secondary-btn px-3 py-1.5 text-sm" disabled={accountBusy || !requestScope}
+              onClick={() => void checkPlatforms()}>{accountBusy ? t("正在核对登录…", "Checking logins…") : t("核对本机媒体登录", "Check local media logins")}</button>
+            {accountError && <p role="alert">{t("暂时无法核对登录。请确认媒体下载应用已启用，再重试。", "Could not check logins. Confirm the media download app is enabled and retry.")}</p>}
+            {platforms.length > 0 && <ul className="list-disc pl-5">
+              {platforms.map(platform => <li key={platform.platform}>{platformLabel(platform.platform, t)} · {accountStatusLabel(platform.status, t)}</li>)}
+            </ul>}
+          </div>}
           <p className="text-xs opacity-65">{t("最后观测", "Last observed")} · {date(row.observed_at)}</p>
         </li>;
       })}
