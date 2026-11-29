@@ -497,6 +497,64 @@ fn task_activity_page_filters_channels_search_and_uses_stable_cursors() {
 }
 
 #[test]
+fn collection_download_view_requires_own_collection_and_projects_batch_failures() {
+    let db = task_activity_db();
+    for (task_id, skill) in [
+        ("collection-only", "fixture_collection"),
+        ("combined", "fixture_collection"),
+        ("other-app", "different_collection"),
+    ] {
+        insert_task_activity(
+            &db,
+            task_id,
+            "wechat",
+            "succeeded",
+            skill,
+            &format!("{skill}.run_once"),
+            false,
+        );
+    }
+    for id in ["combined", "other-app"] {
+        let evidence = json!({
+            "task_journal":{"trace":{"capability_results":[{"data":{"extra":{"collection_download":{
+                "schema_version":1,"items":[{"platform":"tiktok","status":"succeeded",
+                    "file_count":1,"share":"https://www.tiktok.com/@fixture/video/111"},
+                    {"platform":"tiktok","status":"failed","error_code":"media_not_found","file_count":0,
+                     "share":"https://www.tiktok.com/@fixture/video/222"}]
+            }}}}]}},
+            "artifacts":[{"id":"a_fixture","filename":"01-video.mp4","kind":"video","mime_type":"video/mp4",
+                "download_url":format!("/v1/tasks/{id}/artifacts/a_fixture/content")}],
+        });
+        db.execute(
+            "UPDATE tasks SET result_json=?1 WHERE task_id=?2",
+            rusqlite::params![evidence.to_string(), id],
+        )
+        .unwrap();
+    }
+    let page = read_aipp_task_activity_page(
+        &db,
+        "fixture_collection",
+        "all",
+        0,
+        &[],
+        &AippMediaQuery {
+            view: Some("downloads".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(page["total_item_count"], 1);
+    let item = &page["items"][0];
+    assert_eq!(item["task_id"], "combined");
+    assert_eq!(item["artifacts"][0]["filename"], "01-video.mp4");
+    assert_eq!(item["collection_download"]["succeeded"], 1);
+    assert_eq!(
+        item["collection_download"]["items"][1]["error_code"],
+        "media_not_found"
+    );
+}
+
+#[test]
 fn task_activity_clear_event_time_hides_only_older_view_records() {
     let db = task_activity_db();
     insert_task_activity(

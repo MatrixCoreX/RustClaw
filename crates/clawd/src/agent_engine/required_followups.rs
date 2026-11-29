@@ -13,6 +13,7 @@ pub(super) struct RequiredFollowup {
     pub(super) args: Value,
     pub(super) source_capability: String,
     pub(super) completion_requirement: String,
+    require_exact_args: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,6 +200,7 @@ fn required_action(
         capability,
         source_capability: source_capability.to_string(),
         completion_requirement: completion_requirement.to_string(),
+        require_exact_args: false,
     })
 }
 
@@ -339,23 +341,25 @@ pub(super) fn next_required_followup(
         if !activated {
             continue;
         }
-        if let Some(action) = steps
+        if let Some(mut action) = steps
             .iter()
             .find_map(|step| action_for_step(&source.capability, &requirement, step, later_results))
         {
+            action.require_exact_args =
+                policy.get("require_exact_args").and_then(Value::as_bool) == Some(true);
             return Some(action);
         }
     }
     None
 }
 
-fn action_calls_capability(action: &AgentAction, capability: &str) -> bool {
+fn action_calls_required_capability(action: &AgentAction, required: &RequiredFollowup) -> bool {
     matches!(
         action,
         AgentAction::CallCapability {
             capability: requested,
-            ..
-        } if requested == capability
+            args,
+        } if requested == &required.capability && (!required.require_exact_args || args == &required.args)
     )
 }
 
@@ -368,9 +372,10 @@ pub(super) fn enforce_required_followup(
     results: &[CapabilityResultEnvelope],
 ) -> Option<(Vec<AgentAction>, Value)> {
     let required = next_required_followup(results)?;
-    if actions
-        .iter()
-        .any(|action| action_calls_capability(action, &required.capability))
+    if (!required.require_exact_args || actions.len() == 1)
+        && actions
+            .iter()
+            .any(|action| action_calls_required_capability(action, &required))
     {
         return None;
     }

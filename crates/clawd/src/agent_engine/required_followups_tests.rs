@@ -110,6 +110,43 @@ fn plain_download_does_not_activate_conditional_text_conversion() {
 }
 
 #[test]
+fn required_collection_download_cannot_use_different_items_or_answer_early() {
+    let posts = json!([{"item_id": "fixture:123", "share": "https://example.invalid/post"}]);
+    let source = CapabilityResultEnvelope::ok(
+        "fixture.collect",
+        None,
+        json!({
+            "extra":{"content_bundle":{"followup_policy":{
+                "activation_requirement":"required","completion_requirement":"selected_components",
+                "require_exact_args":true,
+                "steps":[{"capability":"fixture.download","input_field":"posts","input_value":posts}]
+            }}}
+        }),
+    );
+    let wrong = AgentAction::CallCapability {
+        capability: "fixture.download".into(),
+        args: json!({"posts":[]}),
+    };
+    let (next, _) = enforce_required_followup(&[wrong], std::slice::from_ref(&source)).unwrap();
+    let [AgentAction::CallCapability { capability, args }] = next.as_slice() else {
+        panic!("must execute a single bound continuation");
+    };
+    assert_eq!(capability, "fixture.download");
+    assert_eq!(args["posts"], posts);
+
+    let extra = AgentAction::CallCapability {
+        capability: "fixture.other".into(),
+        args: json!({}),
+    };
+    assert!(
+        enforce_required_followup(&[extra, next[0].clone()], std::slice::from_ref(&source))
+            .is_some()
+    );
+    assert!(enforce_required_followup(&next, std::slice::from_ref(&source)).is_none());
+    assert!(next_required_followup(&[source, ok("fixture.download")]).is_none());
+}
+
+#[test]
 fn explicit_all_scope_activates_both_components_at_download_boundary() {
     let results = vec![bundle_result_with_activation(Some("required"))];
     let required = next_required_followup(&results).expect("first required component");

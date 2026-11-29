@@ -29,6 +29,7 @@ from download_failure import ERROR_PREFIX, read_error
 from download_output import validate_output_mode, select_download_output, OutputSelectionError
 from browser_authentication import DIRECTORY_ENV, SCOPE_ENV
 from account_sessions import account_status, logout as logout_account, read_task_use, session_lease, AccountSessionError
+from collection_batch import collection_posts, MAX_COLLECTION_POSTS
 
 AUTHENTICATION_METADATA_PREFIX = "__MEDIA_BROWSER_AUTHENTICATION__:"
 
@@ -46,6 +47,7 @@ SUPPORTED_ACTIONS = (
     "account_status",
     "account_logout",
     "download",
+    "download_collection",
     "resolve",
     "ocr",
     "prepare_x",
@@ -1935,6 +1937,7 @@ def _capabilities_extra() -> dict[str, Any]:
         "status": "ok",
         "action": "capabilities",
         "actions": list(SUPPORTED_ACTIONS),
+        "collection_download_max_posts": MAX_COLLECTION_POSTS,
         "supported_platforms": list(SUPPORTED_PLATFORMS),
         "public_content_only": True,
         "system_browser_cookies": False,
@@ -2003,6 +2006,70 @@ def _error(request_id: str, failure: SkillFailure) -> dict[str, Any]:
     }
 
 
+def _download_collection(
+    request: dict[str, Any], args: dict[str, Any], progress: ProgressReporter | None,
+) -> dict[str, Any]:
+    try:
+        posts = collection_posts(args.get("posts"))
+    except ValueError as error:
+        raise SkillFailure(
+            str(error), error_code="invalid_collection_posts",
+            message_key="media_download.error.invalid_collection_posts",
+        ) from error
+    root = _artifact_output_directory(request)
+    request_id = request["request_id"]
+    artifacts: list[dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
+    account_use: list[dict[str, Any]] = []
+    for index, post in enumerate(posts, 1):
+        if progress is not None:
+            progress.emit(
+                "media_download.download_collection.progress",
+                params={"platform": post["platform"]}, current=index - 1, total=len(posts),
+            )
+        child = {
+            **request,
+            "request_id": f"{request_id}-post-{index}",
+            "context": {**request["context"], "artifact_output_directory": str(root / f"post-{index:02d}")},
+            "args": {"action": "download", "share": post["share"], "platform": post["platform"],
+                     "profile_limit": 1, "image_archive_threshold": 1},
+        }
+        item = {**post, "status": "failed", "file_count": 0}
+        try:
+            result = respond(child, progress)["extra"]
+        except SkillFailure as error:
+            item.update(error_code=error.error_code, retryable=error.retryable)
+        else:
+            files = result.get("artifacts") or []
+            account_use.extend(result.get("account_use", []))
+            if files:
+                for file in files:
+                    filename = file.get("filename") or Path(file["path"]).name
+                    artifacts.append({**file, "filename": f"{index:02d}-{filename}"})
+                item.update(status="succeeded", file_count=len(files))
+            else:
+                item["error_code"] = "media_not_found"
+        items.append(item)
+    if progress is not None:
+        progress.emit("media_download.download_collection.completed", current=len(posts), total=len(posts))
+    completed = sum(item["status"] == "succeeded" for item in items)
+    extra = {
+        "collection_download": {"schema_version": 1, "requested": len(posts),
+                                "succeeded": completed, "failed": len(posts) - completed, "items": items},
+        "artifacts": artifacts,
+        "account_use": account_use,
+        "count": len(artifacts),
+        "delivery": {"intent": "artifact" if artifacts else "model_synthesis", "deliver_to_user": bool(artifacts)},
+    }
+    if not completed:
+        raise SkillFailure(
+            "No collected post produced a media file.",
+            error_code="collection_download_failed", message_key="media_download.error.collection_download_failed",
+            retryable=any(item.get("retryable") for item in items), details=extra,
+        )
+    return _success(request_id, "download_collection", f"Downloaded {completed} of {len(posts)} collected posts.", extra)
+
+
 def respond(
     request: dict[str, Any],
     progress: ProgressReporter | None = None,
@@ -2031,6 +2098,8 @@ def respond(
                 "Media download capabilities are available.",
                 _capabilities_extra(),
             )
+        if action == "download_collection":
+            return _download_collection(request, args, progress)
 
         if action in {"account_status", "account_logout"}:
             storage_directory = _skill_storage_directory(request)

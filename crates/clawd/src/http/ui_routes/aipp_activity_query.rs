@@ -7,6 +7,17 @@ fn aipp_task_activity_page_sql(oldest: bool) -> String {
                    tasks.task_id
               FROM tasks
             {AIPP_TASK_ACTIVITY_MATCH_SQL}
+               AND (:collection_downloads = 0 OR CASE WHEN json_valid(tasks.result_json) THEN
+                    json_extract(tasks.result_json, '$.extra.collection_download.schema_version') = 1
+                    OR EXISTS (
+                        SELECT 1
+                          FROM json_each(tasks.result_json, '$.task_journal.trace.capability_results') AS result
+                         WHERE CASE WHEN result.type = 'object' THEN
+                                   json_extract(result.value, '$.data.extra.collection_download.schema_version') = 1
+                                   OR json_extract(result.value, '$.data.output.extra.collection_download.schema_version') = 1
+                               ELSE 0 END
+                    )
+               ELSE 0 END)
         ), filtered AS MATERIALIZED (
             SELECT activity_sequence, task_id
               FROM eligible
@@ -67,4 +78,62 @@ fn aipp_task_activity_page_sql(oldest: bool) -> String {
          ORDER BY page_data.activity_sequence {order}
         "#
     )
+}
+
+fn aipp_collection_download(result: &Value) -> Option<Value> {
+    let batch = result.pointer("/extra/collection_download").or_else(|| {
+        result
+            .pointer("/task_journal/trace/capability_results")?
+            .as_array()?
+            .iter()
+            .rev()
+            .find_map(|entry| {
+                entry
+                    .pointer("/data/extra/collection_download")
+                    .or_else(|| entry.pointer("/data/output/extra/collection_download"))
+            })
+    })?;
+    if batch.get("schema_version")?.as_u64()? != 1 {
+        return None;
+    }
+    let items = batch
+        .get("items")?
+        .as_array()?
+        .iter()
+        .take(20)
+        .filter_map(|item| {
+            let status = item.get("status")?.as_str()?;
+            if !matches!(status, "succeeded" | "failed") {
+                return None;
+            }
+            let error_code = item
+                .get("error_code")
+                .and_then(Value::as_str)
+                .filter(|code| {
+                    code.len() <= 96
+                        && code
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                });
+            Some(json!({
+                "platform": bounded_aipp_text(item.get("platform"), 32),
+                "source_url": item.get("share").and_then(Value::as_str)
+                    .and_then(|share| task_activity_urls(share).into_iter().next()),
+                "status": status,
+                "file_count": item.get("file_count").and_then(Value::as_u64).unwrap_or(0).min(128),
+                "error_code": error_code,
+            }))
+        })
+        .collect::<Vec<_>>();
+    let succeeded = items
+        .iter()
+        .filter(|item| item["status"] == "succeeded")
+        .count();
+    Some(json!({
+        "schema_version": 1,
+        "requested": items.len(),
+        "succeeded": succeeded,
+        "failed": items.len().saturating_sub(succeeded),
+        "items": items,
+    }))
 }

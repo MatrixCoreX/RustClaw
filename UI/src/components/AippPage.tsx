@@ -56,7 +56,7 @@ import {
 import { fetchAippImage } from "../lib/aipp-image-download";
 import { fetchTaskArtifactBlob, saveTaskArtifactBlob } from "../lib/task-artifact-content";
 import { AippUsageGuide } from "./AippUsageGuide";
-import { AippAccountsPanel, AippAccountUse } from "./AippAccountsPanel";
+import { AippAccountsPanel, AippAccountUse, platformLabel } from "./AippAccountsPanel";
 import type {
   AippCatalogItem,
   AippCatalogResponse,
@@ -753,6 +753,24 @@ export function AippTaskActivityCard({
             </section>
           ) : null}
           {visibleError ? <p className="mt-3 break-words text-sm text-red-200">{visibleError}</p> : null}
+          {item.collection_download ? (
+            <details className="mt-3 min-w-0 text-sm text-white/75">
+              <summary className="cursor-pointer">
+                {t(`下载成功 ${item.collection_download.succeeded} / ${item.collection_download.requested} 条`,
+                  `Downloaded ${item.collection_download.succeeded} of ${item.collection_download.requested} posts`)}
+              </summary>
+              <ol className="mt-2 list-decimal space-y-1 pl-5">
+                {item.collection_download.items.map((post, index) => (
+                  <li key={`${post.source_url || post.platform}:${index}`}>
+                    {post.source_url ? <a className="underline" href={post.source_url} target="_blank" rel="noreferrer noopener">{platformLabel(post.platform, t)}</a> : platformLabel(post.platform, t)}
+                    {" · "}
+                    {post.status === "succeeded" ? t(`${post.file_count} 个文件`, `${post.file_count} files`) : t("下载失败", "Download failed")}
+                    {post.error_code ? <span className="ml-2 text-xs opacity-70">{post.error_code}</span> : null}
+                  </li>
+                ))}
+              </ol>
+            </details>
+          ) : null}
           {longContent ? (
             <button type="button" className="theme-secondary-btn mt-3 px-3 py-1.5 text-xs" onClick={() => setExpanded((current) => !current)}>
               {expanded ? t("收起", "Collapse") : t("展开全文", "Show all")}
@@ -1083,6 +1101,7 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
   );
   const [catalogLoading, setCatalogLoading] = useState(initialCatalog.current.length === 0);
   const [guideSkill, setGuideSkill] = useState<string | null>(null);
+  const [downloadSkill, setDownloadSkill] = useState<string | null>(null);
   const showGuide = guideSkill === selectedSkill;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1113,6 +1132,9 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
     () => catalog.find((app) => app.skill_name === selectedSkill && app.installed) || null,
     [catalog, selectedSkill],
   );
+  const collectionApp = selectedApp?.renderer === "collection_feed_v1";
+  const collectionDownloads = collectionApp && downloadSkill === selectedSkill;
+  const activityView = selectedApp?.renderer === "task_activity_v1" || collectionDownloads;
   const installedApps = catalog.filter((app) => app.installed);
   const availableApps = catalog.filter((app) => !app.installed);
   const activityChannels = selectedApp?.task_channel_scope === "communication"
@@ -1263,7 +1285,8 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
     }
     const params = new URLSearchParams({ limit: String(AIPP_PAGE_SIZE), sort_order: sortOrder });
     if (cursor != null) params.set("cursor_sequence", String(cursor));
-    if (selectedApp.renderer === "collection_feed_v1") {
+    if (collectionDownloads) params.set("view", "downloads");
+    if (!activityView) {
       if (kind !== "all") params.set("kind", kind);
       if (platform !== "all") params.set("platform", platform);
     } else {
@@ -1285,7 +1308,7 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
         throw new Error(body.error || `aipp_items_http_${response.status}`);
       }
       if (pageRequests.current.isCurrent(currentRequest)) {
-        if (selectedApp.renderer === "collection_feed_v1") {
+        if (!activityView) {
           const complete = await completeCollectionPage(body.data as AippMediaPageResponse, async nextCursor => {
             const nextParams = new URLSearchParams(params);
             nextParams.set("cursor_sequence", String(nextCursor));
@@ -1310,7 +1333,7 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
       if (pageRead.current === controller) pageRead.current = null;
       if (isCurrent() && pageRequests.current.finish(currentRequest)) setLoading(false);
     }
-  }, [activityChannel, activityStatus, cursor, isCurrent, kind, platform, searchQuery, selectedApp?.installed, selectedApp?.renderer, selectedSkill, sortOrder, showGuide]);
+  }, [activityChannel, activityStatus, activityView, collectionDownloads, cursor, isCurrent, kind, platform, searchQuery, selectedApp?.installed, selectedApp?.renderer, selectedSkill, sortOrder, showGuide]);
 
   const removeActivityItems = useCallback(async (taskIds: string[]) => {
     if (!isCurrent()) return;
@@ -1397,6 +1420,7 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
     else window.localStorage.removeItem(SELECTED_AIPP_STORAGE_KEY);
     setSelectedTaskIds([]);
     setSelectedCollectionSequences([]);
+    setDownloadSkill(null);
   }, [selectedSkill]);
 
   useEffect(() => {
@@ -1454,12 +1478,21 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
   const allCollectionPageSelected = collectionGroups.length > 0 && collectionPageSelectedCount === collectionGroups.length;
 
   const openNext = () => {
-    const next = selectedApp?.renderer === "task_activity_v1"
+    const next = activityView
       ? activityPage?.next_cursor_sequence
       : page?.next_cursor_sequence;
     if (next == null) return;
     setCursorHistory((current) => [...current, cursor]);
     setCursor(next);
+  };
+  const openResultView = (downloads: boolean) => {
+    setGuideSkill(null);
+    if (downloads === collectionDownloads) return;
+    setDownloadSkill(downloads ? selectedSkill : null);
+    setCursor(null);
+    setCursorHistory([]);
+    setActivityPage(null);
+    setPage(null);
   };
   const openPrevious = () => {
     setCursorHistory((current) => {
@@ -1566,7 +1599,10 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
       </header>
 
       <div role="tablist" aria-label={t("应用页面", "App pages")} className="flex gap-2 border-b border-[var(--theme-border)] pb-3">
-        <button type="button" role="tab" aria-selected={!showGuide} className={`${!showGuide ? "theme-accent-btn" : "theme-secondary-btn"} px-3 py-2 text-sm`} onClick={() => setGuideSkill(null)}><GalleryVerticalEnd className="h-4 w-4" />{t("查看结果", "Results")}</button>
+        <button type="button" role="tab" aria-selected={!showGuide && !collectionDownloads} className={`${!showGuide && !collectionDownloads ? "theme-accent-btn" : "theme-secondary-btn"} px-3 py-2 text-sm`} onClick={() => openResultView(false)}><GalleryVerticalEnd className="h-4 w-4" />{t("查看结果", "Results")}</button>
+        {collectionApp ? <button type="button" role="tab" aria-selected={!showGuide && collectionDownloads}
+          className={`${!showGuide && collectionDownloads ? "theme-accent-btn" : "theme-secondary-btn"} px-3 py-2 text-sm`}
+          onClick={() => openResultView(true)}><Download className="h-4 w-4" />{t("下载结果", "Downloads")}</button> : null}
         <button type="button" role="tab" aria-selected={showGuide} className={`${showGuide ? "theme-accent-btn" : "theme-secondary-btn"} px-3 py-2 text-sm`} onClick={() => setGuideSkill(selectedSkill)}><BookOpen className="h-4 w-4" />{t("使用说明", "Usage guide")}</button>
       </div>
       {showGuide ? <AippUsageGuide key={selectedSkill} app={selectedApp}
@@ -1587,7 +1623,7 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
         key={`${selectedSkill}:${requestScope}`} skill={selectedSkill} controls={selectedApp.account_controls}
         apiFetch={apiFetch} requestScope={requestScope} t={t} /> : null}
 
-      {selectedApp.renderer === "task_activity_v1" ? <>
+      {activityView ? <>
         <section className="theme-panel-soft p-3 sm:p-4">
           <div className="grid gap-2 sm:grid-cols-3 sm:gap-3">
             <div>
@@ -1645,7 +1681,7 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
 
         {error ? <div className="rounded-lg border border-red-400/20 bg-red-500/8 px-4 py-3 text-sm text-red-100">{error}</div> : null}
 
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        {!collectionDownloads ? <div className="flex min-w-0 flex-wrap items-center gap-2">
           <label className="theme-secondary-btn gap-2 px-3 py-2 text-sm">
             <input
               type="checkbox"
@@ -1674,7 +1710,7 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
               {t(`删除已选 ${selectedTaskIds.length} 条`, `Delete ${selectedTaskIds.length} selected`)}
             </button>
           ) : null}
-        </div>
+        </div> : null}
 
         <div className={AIPP_RESULT_GRID_CLASS} aria-busy={loading}>
           {activityItems.map((item) => (
@@ -1687,20 +1723,22 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
               lang={lang}
               selected={selectedTaskIds.includes(item.task_id)}
               deleting={removingTaskIds.includes(item.task_id)}
-              onToggleSelected={(taskId) => {
+              onToggleSelected={collectionDownloads ? undefined : (taskId) => {
                 setSelectedTaskIds((current) => (
                   current.includes(taskId)
                     ? current.filter((value) => value !== taskId)
                     : [...current, taskId]
                 ));
               }}
-              onDelete={(taskId) => void removeActivityItems([taskId])}
+              onDelete={collectionDownloads ? undefined : (taskId) => void removeActivityItems([taskId])}
             />
           ))}
           {!loading && activityItems.length === 0 ? (
             <div className="theme-panel-soft col-span-full flex min-h-40 flex-col items-center justify-center gap-2 p-5 text-center text-sm text-white/55">
               <Download className="h-7 w-7" />
-              <span>{t("还没有符合条件的媒体处理记录。", "No media processing records match these filters.")}</span>
+              <span>{collectionDownloads
+                ? t("还没有下载记录。在 Agent 中明确要求采集并下载后，结果会显示在这里。", "No downloads yet. Ask the Agent to collect and download posts to see results here.")
+                : t("还没有符合条件的媒体处理记录。", "No media processing records match these filters.")}</span>
             </div>
           ) : null}
         </div>
@@ -1712,7 +1750,7 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
         </div>
       </> : null}
 
-      {selectedApp.renderer !== "collection_feed_v1" ? null : <>
+      {!collectionApp || collectionDownloads ? null : <>
 
       <section className="theme-panel-soft p-3 sm:p-4">
         <div className="grid gap-2 sm:grid-cols-3 sm:gap-3">

@@ -86,13 +86,18 @@ jobs:
           bash component_start/common_tests.sh
           cargo test --locked -p clawd --bin clawd -- --list > "$RUNNER_TEMP/reliability-tests.txt"
           result=0
-          for suite in runtime::storage_pressure::tests runtime::worker_health::tests worker::runtime_support:: memory:: http::memory db_init:: retention_policy:: artifact_preview_preserves_linked_and_delivery_files delivery_attention_includes_only_current_owner_and_unresolved_failures device_overview_marks_old_peers_stale_and_hides_unspecified_capabilities answer_verifier:: terminal_seeded_loop_projection_materializes_async_artifact_without_model_token; do
+          for suite in runtime::storage_pressure::tests runtime::worker_health::tests worker::runtime_support:: memory:: http::memory db_init:: retention_policy:: artifact_preview_preserves_linked_and_delivery_files delivery_attention_includes_only_current_owner_and_unresolved_failures device_overview_marks_old_peers_stale_and_hides_unspecified_capabilities answer_verifier:: terminal_seeded_loop_projection_materializes_async_artifact_without_model_token required_followups::tests collection_download_view_requires_own_collection_and_projects_batch_failures; do
             grep -F "${suite}" "$RUNNER_TEMP/reliability-tests.txt"
             cargo test --locked -p clawd --bin clawd "$suite" -- --test-threads=3 || result=1
           done
           cargo test --locked -p claw-core --lib || result=1
           cargo test --locked -p webd memory_import_limits || result=1
           exit "$result"
+      - name: Test collected media downloads through the existing skill contracts
+        run: |
+          npm ci --ignore-scripts --prefix optional_skills/media_discovery
+          node --test optional_skills/media_discovery/test/collection_download.test.mjs
+          python3 -m unittest discover -s optional_skills/media_download/tests -p test_collection_download.py
       - name: Build verified local runtime without publishing any release
         if: runner.os == 'Linux'
         shell: bash

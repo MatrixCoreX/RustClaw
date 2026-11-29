@@ -80,6 +80,7 @@ struct AippItemsRemoveRequest {
 #[derive(Debug, Deserialize, Default)]
 struct AippMediaQuery {
     trigger: Option<String>,
+    view: Option<String>,
     limit: Option<usize>,
     before_sequence: Option<u64>,
     cursor_sequence: Option<u64>,
@@ -463,14 +464,14 @@ fn task_activity_urls(input: &str) -> Vec<String> {
     urls.into_iter().collect()
 }
 
-fn task_activity_artifacts(task_id: &str, result: &Value) -> Vec<Value> {
+fn task_activity_artifacts(task_id: &str, result: &Value, limit: usize) -> Vec<Value> {
     let route_prefix = format!("/v1/tasks/{task_id}/artifacts/");
     result
         .get("artifacts")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .take(AIPP_TASK_ACTIVITY_ARTIFACT_LIMIT)
+        .take(limit)
         .filter_map(|artifact| {
             let id = bounded_aipp_optional_text(artifact.get("id"), 256)?;
             let filename = bounded_aipp_optional_text(artifact.get("filename"), 512)?;
@@ -558,6 +559,7 @@ fn task_activity_item(
         .collect::<Vec<_>>();
     actions.sort_unstable();
     actions.dedup();
+    let collection = aipp_collection_download(&result);
     json!({
         "schema_version": 1,
         "sequence": sequence,
@@ -569,7 +571,8 @@ fn task_activity_item(
         "result_text": result_text,
         "error_text": projected_error,
         "source_urls": task_activity_urls(&input_text),
-        "artifacts": task_activity_artifacts(task_id, &result),
+        "artifacts": task_activity_artifacts(task_id, &result, if collection.is_some() { 128 } else { AIPP_TASK_ACTIVITY_ARTIFACT_LIMIT }),
+        "collection_download": collection,
         "account_use": task_account_use(&result),
         "created_at": created_at,
         "updated_at": updated_at,
@@ -741,6 +744,7 @@ fn read_aipp_task_activity_page(
             ":skill_name": skill_name,
             ":cleared_through_event_ms": cleared_through_event_ms as i64,
             ":communication_only": i64::from(communication_only),
+            ":collection_downloads": i64::from(query.view.as_deref() == Some("downloads")),
             ":channel": query.channel.as_deref(),
             ":status": query.status.as_deref(),
             ":needle": needle,
@@ -1160,7 +1164,12 @@ fn read_aipp_items(
             Err(_) => aipp_api_error(StatusCode::INTERNAL_SERVER_ERROR, "aipp_history_read_failed"),
         };
     }
-    if active.aipp.data_contract == "skill_task_activity_v1" {
+    let collection_downloads = query.view.as_deref() == Some("downloads")
+        && active.aipp.data_contract == "media_collection_v1";
+    if query.view.is_some() && !collection_downloads {
+        return aipp_api_error(StatusCode::BAD_REQUEST, "aipp_view_invalid");
+    }
+    if active.aipp.data_contract == "skill_task_activity_v1" || collection_downloads {
         let task_channel_scope = active
             .aipp
             .task_channel_scope

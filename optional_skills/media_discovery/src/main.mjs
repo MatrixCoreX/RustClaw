@@ -21,6 +21,7 @@ import { evaluateEngagementFilters, hasEngagementFilters, normalizeEngagementFil
 import { recordFilterDiagnostics, requestedMetricSupport } from "./engagement_availability.mjs";
 import { supportedEngagementMetrics } from "./browser_engagement.mjs";
 import { capturedRunResults, getRunResults, resultOwner } from "./results.mjs";
+import { COLLECTION_DOWNLOAD_LIMIT, collectionDownloadPolicy } from "./collection_download.mjs";
 import { parseSkillRequest } from "./request.mjs";
 import { accountStatus, logoutAccount } from "./account_sessions.mjs";
 import {
@@ -66,6 +67,7 @@ const ERROR_CODES = new Set([
   "background_worker_already_active",
   "collection_already_enabled",
   "collection_capacity_busy",
+  "collection_download_limit_exceeded",
   "partial_collection_failed",
   "run_lease_lost",
   "worker_lease_lost",
@@ -444,7 +446,14 @@ async function control(request, args, action) {
   });
 }
 
-async function runOnce(request, args, runtime = {}) {
+async function collectOnce(request, args, runtime = {}) {
+  if (args.download_originals === true) {
+    const count = args.max_items_per_run ?? DEFAULT_BATCH_ITEM_COUNT;
+    const total = count * Math.max(1, requestedPlatforms(args, true).length);
+    if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(total) || total > COLLECTION_DOWNLOAD_LIMIT) {
+      throw new Error("collection_download_limit_exceeded");
+    }
+  }
   const { platforms, collection_plan: collectionPlanResult } = collectionPlan(args, runtime.random);
   runtime = { ...runtime, notifyStart: createCollectionStartReporter({
     requestId: request.request_id, writeFrame: runtime.writeProgress, platforms,
@@ -492,6 +501,41 @@ async function runOnce(request, args, runtime = {}) {
   }
   return success("run_once", { ...extra, state: runs.some(run => run.status === "stopped_after_current_item")
     ? "stopped_after_current_item" : "completed_batch" });
+}
+
+async function runOnce(request, args, runtime = {}) {
+  if (args.download_originals === undefined || args.download_originals === false) {
+    return collectOnce(request, args, runtime);
+  }
+  if (args.download_originals !== true) throw new Error("invalid_args");
+  let result;
+  let collectionError;
+  try {
+    result = await collectOnce(request, args, runtime);
+  } catch (error) {
+    if (!error.extra?.run && !Array.isArray(error.extra?.runs)) throw error;
+    collectionError = error;
+  }
+  const extra = result?.extra ?? collectionError.extra;
+  const runs = extra.runs ?? (extra.run ? [extra.run] : []);
+  const policy = collectionDownloadPolicy(
+    await readRecords(storageRoot(request)),
+    runs.map(run => run.run_id).filter(Boolean),
+    resultOwner(request),
+  );
+  if (!policy && collectionError) throw collectionError;
+  const downloadRequest = {
+    schema_version: 1,
+    requested: true,
+    eligible_count: policy?.steps[0].input_value.length ?? 0,
+  };
+  return success("run_once", {
+    ...extra,
+    ...(collectionError ? { collection_error_code: collectionError.message } : {}),
+    download_request: downloadRequest,
+    ...(policy ? { content_bundle: { followup_policy: policy } } : {}),
+    model_observation: { ...extra.model_observation, download_request: downloadRequest },
+  });
 }
 
 async function runPlatformBatch(request, args, runtime = {}) {

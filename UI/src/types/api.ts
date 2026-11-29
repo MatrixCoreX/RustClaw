@@ -2337,6 +2337,19 @@ export interface AippTaskActivityArtifact {
 
 export interface AippTaskActivityItem {
   account_use?: AippAccountUse[];
+  collection_download?: {
+    schema_version: number;
+    requested: number;
+    succeeded: number;
+    failed: number;
+    items: Array<{
+      platform: string;
+      source_url: string | null;
+      status: "succeeded" | "failed";
+      file_count: number;
+      error_code: string | null;
+    }>;
+  } | null;
   schema_version: number;
   sequence: number;
   task_id: string;
