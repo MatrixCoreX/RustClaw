@@ -1181,7 +1181,7 @@ fn read_aipp_items(
             active.aipp.task_channel_scope.as_deref() == Some("communication"),
             collection,
         ) {
-            Ok(usage) => crate::api_ok(usage),
+            Ok(usage) => crate::api_ok(json!(usage)),
             Err(error) => {
                 tracing::warn!(%error, "aipp_download_storage_read_failed");
                 aipp_api_error(StatusCode::INTERNAL_SERVER_ERROR, "aipp_download_storage_unavailable")

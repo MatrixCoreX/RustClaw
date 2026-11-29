@@ -29,24 +29,27 @@ test("AiAPP polling cannot leave a slow foreground request permanently loading",
   const pending: Array<(response: Response) => void> = [];
   Object.defineProperty(globalThis, "window", { configurable: true, value: {
     localStorage: storage, sessionStorage: storage, setTimeout, clearTimeout,
-    setInterval: (callback: () => void) => { poll = callback; return 1; },
+    setInterval: (callback: () => void, delay: number) => { if (delay !== 30_000) poll = callback; return 1; },
     clearInterval: () => undefined,
   } });
   Object.defineProperty(globalThis, "document", { configurable: true, value: {
     visibilityState: "visible", addEventListener: () => undefined, removeEventListener: () => undefined,
   } });
   const response = (data: unknown) => new Response(JSON.stringify({ ok: true, data }));
+  const storageResponse = () => response({ schema_version: 1, used_bytes: 2048, file_count: 2, partial: false });
   let root: ReactTestRenderer | undefined;
   try {
     await act(async () => {
       root = create(<UiDialogProvider><AippPage requestScope="fixture" lang="en" t={(_zh, en) => en}
         apiFetch={(path) => path === "/v1/aipps"
           ? Promise.resolve(response({ apps: [app] }))
-          : new Promise(resolve => pending.push(resolve))}
+          : path.endsWith("?view=storage") ? Promise.resolve(storageResponse())
+            : new Promise(resolve => pending.push(resolve))}
         onOpenAgent={() => undefined} onOpenSkillStore={() => undefined} />
       </UiDialogProvider>);
     });
     assert.equal(pending.length, 1);
+    assert.match(JSON.stringify(root!.toJSON()), /2\.00 KB · 2 files/);
     await act(async () => { poll?.(); });
     assert.equal(pending.length, 1, "polling must not supersede the pending foreground request");
     await act(async () => { pending[0](response({
@@ -91,16 +94,18 @@ test("leaving a pending refresh releases the next view without letting its late 
   const visibility = { visibilityState: "visible", addEventListener: () => undefined, removeEventListener: () => undefined };
   Object.defineProperty(globalThis, "window", { configurable: true, value: {
     localStorage: storage, sessionStorage: storage, setTimeout, clearTimeout,
-    setInterval: (callback: () => void) => { poll = callback; return 1; }, clearInterval: () => undefined,
+    setInterval: (callback: () => void, delay: number) => { if (delay !== 30_000) poll = callback; return 1; }, clearInterval: () => undefined,
   } });
   Object.defineProperty(globalThis, "document", { configurable: true, value: visibility });
   const response = (data: unknown) => new Response(JSON.stringify({ ok: true, data }));
+  const storageResponse = () => response({ schema_version: 1, used_bytes: 2048, file_count: 2, partial: false });
   const emptyPage = () => response({ schema_version: 1, items: [], page_item_count: 0, total_item_count: 0,
     sort_order: "newest", next_cursor_sequence: null, updated_at_ms: null });
   let root: ReactTestRenderer | undefined;
   try {
     await act(async () => { root = create(<UiDialogProvider><AippPage requestScope="fixture" lang="en" t={(_zh, en) => en}
       apiFetch={(path, init) => path === "/v1/aipps" ? Promise.resolve(response({ apps: [app] }))
+        : path.endsWith("?view=storage") ? Promise.resolve(storageResponse())
         : new Promise(resolve => {
           assert.ok(init?.signal);
           pending.push({ signal: init.signal, resolve });

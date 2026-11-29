@@ -23,7 +23,7 @@ export function AippDownloadStorage({ skill, refresh, apiFetch, t }: Props) {
     const controller = new AbortController();
     let pending = false;
     const read = async () => {
-      if (pending) return;
+      if (pending || document.visibilityState === "hidden") return;
       pending = true;
       try {
         const response = await apiFetch(`/v1/aipps/${encodeURIComponent(skill)}/items?view=storage`, {
