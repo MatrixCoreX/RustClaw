@@ -83,6 +83,11 @@ pub(super) fn eligible_for_capability_result_synthesis(
     loop_state: &LoopState,
     agent_run_context: Option<&AgentRunContext>,
 ) -> bool {
+    if super::required_followups::bound_followup_requires_failure_report(
+        &loop_state.capability_results,
+    ) {
+        return true;
+    }
     if !terminal_model_synthesis_results(&loop_state.capability_results) {
         return false;
     }

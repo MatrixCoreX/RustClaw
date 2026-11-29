@@ -1589,7 +1589,11 @@ pub(super) async fn dispatch_round_action(
             Err(unresolved_capability_error(state, capability, args))
         }
         AgentAction::SynthesizeAnswer { evidence_refs } => {
-            if active_recipe_terminal_discussion_should_replan(actions, loop_state, policy, idx) {
+            if active_recipe_terminal_discussion_should_replan(actions, loop_state, policy, idx)
+                && !super::required_followups::bound_followup_requires_failure_report(
+                    &loop_state.capability_results,
+                )
+            {
                 record_active_recipe_terminal_discussion_replan(
                     state,
                     task,
