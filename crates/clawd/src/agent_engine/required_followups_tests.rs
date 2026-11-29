@@ -127,6 +127,9 @@ fn required_collection_download_cannot_use_different_items_or_answer_early() {
         capability: "fixture.download".into(),
         args: json!({"posts":[]}),
     };
+    let plan = next_bound_followup(std::slice::from_ref(&source)).unwrap();
+    assert_eq!(plan.capability, "fixture.download");
+    assert_eq!(plan.args["posts"], posts);
     let (next, _) = enforce_required_followup(&[wrong], std::slice::from_ref(&source)).unwrap();
     let [AgentAction::CallCapability { capability, args }] = next.as_slice() else {
         panic!("must execute a single bound continuation");

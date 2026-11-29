@@ -384,6 +384,12 @@ pub(super) async fn prepare_round_actions(
         .unwrap_or_else(|| goal.to_string());
     let plan_result = if let Some(initial_plan) = initial_plan {
         initial_plan.clone()
+    } else if let Some(followup) =
+        super::required_followups::next_bound_followup(&loop_state.capability_results)
+    {
+        // Machine-bound inputs are selected before requesting another model plan.
+        // The resulting direct plan still goes through the ordinary verifier.
+        super::direct_capability_plan(state, &followup.capability, followup.args)
     } else {
         super::planning::plan_round_actions(
             state,

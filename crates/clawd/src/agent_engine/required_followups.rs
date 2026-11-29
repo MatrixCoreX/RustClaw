@@ -353,6 +353,12 @@ pub(super) fn next_required_followup(
     None
 }
 
+pub(super) fn next_bound_followup(
+    results: &[CapabilityResultEnvelope],
+) -> Option<RequiredFollowup> {
+    next_required_followup(results).filter(|followup| followup.require_exact_args)
+}
+
 fn action_calls_required_capability(action: &AgentAction, required: &RequiredFollowup) -> bool {
     matches!(
         action,
