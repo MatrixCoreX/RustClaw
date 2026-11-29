@@ -680,7 +680,8 @@ test("lets the generic task activity renderer preview and download video artifac
 
 test("supports the generic task activity AiAPP renderer without skill-specific core UI branches", () => {
   const source = readFileSync(new URL("../components/AippPage.tsx", import.meta.url), "utf8");
-  assert.match(source, /selectedApp\.renderer === "task_activity_v1"/);
+  assert.match(source, /const activityView = selectedApp\?\.renderer === "task_activity_v1" \|\| collectionDownloads/);
+  assert.match(source, /if \(collectionDownloads\) params\.set\("view", "downloads"\)/);
   assert.match(source, /params\.set\("channel", activityChannel\)/);
   assert.match(source, /params\.set\("status", activityStatus\)/);
   assert.match(source, /搜索原始请求或处理结果/);
