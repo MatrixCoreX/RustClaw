@@ -3,7 +3,7 @@ schema_version = 2
 
 [package]
 name = "image_generate"
-version = "0.2.0"
+version = "0.2.1"
 description = "Generate images through provider-neutral adapters, or preview provider/model, planned outputs, and async job contracts without calling a provider or writing a file."
 protocol = "agent-jsonl-v1"
 supported_os = ["linux", "macos"]
@@ -74,3 +74,32 @@ output_fields = ["extra.artifacts"]
 [capability_request.evidence_contract]
 required = false
 selectors = []
+
+[aipp]
+schema_version = 1
+renderer = "workbench_v1"
+data_contract = "owned_workbench_jobs_v1"
+icon = "image"
+default_locale = "en"
+titles = { en = "AI creation gallery", zh = "AI 作品库" }
+descriptions = { en = "Create and revisit generated images, video, music, and voice files.", zh = "生成和回看图片、视频、音乐和配音作品。" }
+
+[aipp.workbench]
+schema_version = 1
+labels = { en = "Create a work", zh = "生成作品" }
+instructions = { en = "Execute only the selected media operation. Generate an image, edit the attached image, generate a video, generate music, or synthesize a voice track according to the mode. If the mode needs a missing attachment, ask for it. Report the provider and model actually used if available and return the generated file. Use the normal confirmation and credential checks.", zh = "按所选模式，只执行一种任务：生成图片、编辑所附图片、生成视频、生成音乐或合成配音。需要附件但未上传时，请说明。交付实际生成的文件，有可靠信息时注明服务商与模型。沿用系统确认和凭据检查。" }
+format = "gallery"
+attachment_extensions = ["jpg", "jpeg", "png", "webp"]
+
+[[aipp.workbench.fields]]
+name = "mode"
+labels = { en = "Media type", zh = "作品类型" }
+required = true
+default = "image"
+options = { image = { en = "Generate image", zh = "生成图片" }, image_edit = { en = "Edit image", zh = "编辑图片" }, video = { en = "Generate video", zh = "生成视频" }, music = { en = "Generate music", zh = "生成音乐" }, voice = { en = "Synthesize voice", zh = "合成配音" } }
+
+[[aipp.workbench.fields]]
+name = "prompt"
+labels = { en = "Prompt or script", zh = "作品描述或配音稿" }
+required = true
+multiline = true

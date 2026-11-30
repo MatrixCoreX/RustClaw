@@ -48,7 +48,8 @@ pub use installer::{
     InstallRequest, PrecompiledInstallRequest, SkillInstaller,
 };
 pub use manifest::{
-    validate_safe_name, AippAccountControls, AippSpec, ArchiveFormat, BuildAdapter,
+    validate_safe_name, AippAccountControls, AippSpec, AippWorkbench, AippWorkbenchField,
+    AippWorkbenchFormat, ArchiveFormat, BuildAdapter,
     BuildNetworkPolicy, ExecutionProfile, InstallResourceRequirements, InstallSpec, LauncherKind,
     PackageManifest, SandboxProfile, AGENT_JSONL_PROTOCOL, AIPP_SCHEMA_VERSION,
     LEGACY_SKILL_MANIFEST_SCHEMA_VERSION, SKILL_MANIFEST_SCHEMA_VERSION,

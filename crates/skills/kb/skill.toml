@@ -3,7 +3,7 @@ schema_version = 2
 
 [package]
 name = "kb"
-version = "0.2.0"
+version = "0.2.1"
 description = "Ingest local files into a namespace index and search or inspect indexed knowledge-base namespaces."
 protocol = "agent-jsonl-v1"
 supported_os = ["linux", "macos"]
@@ -74,3 +74,38 @@ output_fields = []
 [capability_request.evidence_contract]
 required = false
 selectors = []
+
+[aipp]
+schema_version = 1
+renderer = "workbench_v1"
+data_contract = "owned_workbench_jobs_v1"
+icon = "package"
+default_locale = "en"
+titles = { en = "Order and returns desk", zh = "订单售后工作台" }
+descriptions = { en = "Look up orders or tracking numbers and cite the returns policy.", zh = "按订单号或快递单号查询物流，并从知识库查找售后条款。" }
+
+[aipp.workbench]
+schema_version = 1
+labels = { en = "Look up order", zh = "查询订单和售后" }
+instructions = { en = "Use the configured read-only order MCP tools: get_order_status for an order number and get_order_by_tracking_code for a tracking number. Preserve identifier digits. Base logistics only on the tool results. When a returns question is supplied, retrieve the named or relevant returns knowledge base and cite the document and section. Distinguish the order details and policy in the result.", zh = "按查询方式使用已配置的只读订单 MCP，订单号用 get_order_status，快递单号用 get_order_by_tracking_code，保留原始数字。从工具结果确认物流。有售后问题时检索指定或相关售后知识库，注明文档名和章节。订单信息、物流和售后政策分开列出，缺少来源就说明。" }
+format = "table"
+
+[[aipp.workbench.fields]]
+name = "lookup"
+labels = { en = "Search by", zh = "查询方式" }
+required = true
+default = "order"
+options = { order = { en = "Order number", zh = "订单号" }, tracking = { en = "Tracking number", zh = "快递单号" } }
+
+[[aipp.workbench.fields]]
+name = "identifier"
+labels = { en = "Order or tracking number", zh = "订单号或快递单号" }
+required = true
+
+[[aipp.workbench.fields]]
+name = "knowledge_base"
+labels = { en = "Returns knowledge base (optional)", zh = "售后知识库（可留空）" }
+
+[[aipp.workbench.fields]]
+name = "question"
+labels = { en = "Returns question (optional)", zh = "售后问题（可留空）" }

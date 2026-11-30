@@ -2,6 +2,7 @@ import { AippDownloadStorage } from "./AippDownloadStorage";
 import { AippTranscriptFrame } from "./AippTranscriptFrame";
 import { AippEditionList } from "./AippEditionList";
 import { AippScheduledHistory } from "./AippScheduledHistory";
+import { AippWorkbench, workbenchCopy } from "./AippWorkbench";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -10,6 +11,7 @@ import {
   Bot,
   BookOpen,
   Bookmark,
+  Camera,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -23,10 +25,12 @@ import {
   Heart,
   Image as ImageIcon,
   LoaderCircle,
+  MapPin,
   MessageCircle,
   Music,
   PanelsTopLeft,
   PackagePlus,
+  Package,
   RefreshCw,
   Repeat2,
   Search,
@@ -204,6 +208,12 @@ function AippIcon({ icon, className }: { icon: string; className?: string }) {
   }
   if (icon === "audio_lines") return <AudioLines className={className} />;
   if (icon === "newspaper") return <Newspaper className={className} />;
+  if (icon === "camera") return <Camera className={className} />;
+  if (icon === "image") return <ImageIcon className={className} />;
+  if (icon === "package") return <Package className={className} />;
+  if (icon === "files") return <FileText className={className} />;
+  if (icon === "map_pin") return <MapPin className={className} />;
+  if (icon === "chart_no_axes_combined") return <Coins className={className} />;
   if (icon === "download") {
     return <Download className={className} />;
   }
@@ -1111,6 +1121,7 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
   );
   const [catalogLoading, setCatalogLoading] = useState(initialCatalog.current.length === 0);
   const [guideSkill, setGuideSkill] = useState<string | null>(null);
+  const [workbenchSkill, setWorkbenchSkill] = useState<string | null>(null);
   const [downloadSkill, setDownloadSkill] = useState<string | null>(null);
   const showGuide = guideSkill === selectedSkill;
   const [loading, setLoading] = useState(false);
@@ -1143,6 +1154,8 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
     [catalog, selectedSkill],
   );
   const collectionApp = selectedApp?.renderer === "collection_feed_v1";
+  const standaloneWorkbench = selectedApp?.renderer === "workbench_v1";
+  const showWorkbench = Boolean(selectedApp?.workbench && (standaloneWorkbench || workbenchSkill === selectedSkill));
   const hasDownloadStorage = collectionApp || selectedApp?.data_contract === "skill_task_activity_v1";
   const [storageRefresh, setStorageRefresh] = useState(0);
   const collectionDownloads = collectionApp && downloadSkill === selectedSkill;
@@ -1521,6 +1534,7 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
     setCursor(next);
   };
   const openResultView = (downloads: boolean) => {
+    setWorkbenchSkill(null);
     setGuideSkill(null);
     if (downloads === collectionDownloads) return;
     setDownloadSkill(downloads ? selectedSkill : null);
@@ -1643,7 +1657,13 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
       </header>
 
       <div role="tablist" aria-label={t("应用页面", "App pages")} className="flex gap-2 border-b border-[var(--theme-border)] pb-3">
-        <button type="button" role="tab" aria-selected={!showGuide && !collectionDownloads} className={`${!showGuide && !collectionDownloads ? "theme-accent-btn" : "theme-secondary-btn"} px-3 py-2 text-sm`} onClick={() => openResultView(false)}><GalleryVerticalEnd className="h-4 w-4" />{t("查看结果", "Results")}</button>
+        <button type="button" role="tab" aria-selected={!showGuide && !collectionDownloads && (!showWorkbench || standaloneWorkbench)} className={`${!showGuide && !collectionDownloads && (!showWorkbench || standaloneWorkbench) ? "theme-accent-btn" : "theme-secondary-btn"} px-3 py-2 text-sm`} onClick={() => openResultView(false)}><GalleryVerticalEnd className="h-4 w-4" />{standaloneWorkbench ? t("工作台", "Workspace") : t("查看结果", "Results")}</button>
+        {selectedApp.workbench && !standaloneWorkbench ? <button type="button" role="tab"
+          aria-selected={!showGuide && showWorkbench}
+          className={`${!showGuide && showWorkbench ? "theme-accent-btn" : "theme-secondary-btn"} px-3 py-2 text-sm`}
+          onClick={() => { setGuideSkill(null); setWorkbenchSkill(selectedSkill); }}>
+          <FileText className="h-4 w-4" />{workbenchCopy(selectedApp.workbench.labels, lang)}
+        </button> : null}
         {collectionApp ? <button type="button" role="tab" aria-selected={!showGuide && collectionDownloads}
           className={`${!showGuide && collectionDownloads ? "theme-accent-btn" : "theme-secondary-btn"} px-3 py-2 text-sm`}
           onClick={() => openResultView(true)}><Download className="h-4 w-4" />{t("下载结果", "Downloads")}</button> : null}
@@ -1652,7 +1672,11 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
       {showGuide ? <AippUsageGuide key={selectedSkill} app={selectedApp}
         title={localizedAippCopy(selectedApp.titles, lang, selectedApp.default_locale)}
         description={localizedAippCopy(selectedApp.descriptions, lang, selectedApp.default_locale)}
-        platforms={platforms} t={t} onOpenAgent={onOpenAgent} /> : <>
+        platforms={platforms} t={t} onOpenAgent={onOpenAgent} /> : showWorkbench ? (
+        <AippWorkbench key={JSON.stringify([requestScope, selectedSkill, selectedApp.package_version])}
+          app={selectedApp} scope={requestScope} apiFetch={apiFetch} lang={lang} t={t} sources={activityItems}
+          renderArtifacts={(item) => <AippTaskActivityCard item={item} apiFetch={apiFetch} lang={lang} t={t} />} />
+      ) : <>
       {selectedApp.renderer === "edition_list_v1" && <AippEditionList key={requestScope + selectedSkill} skill={selectedSkill} apiFetch={apiFetch} lang={lang} t={t} />}
       {selectedApp.renderer === "schedule_history_v1" && <AippScheduledHistory key={requestScope + selectedSkill} skill={selectedSkill} apiFetch={apiFetch} t={t} />}
       {selectedApp.renderer === "sandbox_bundle_v1" ? (

@@ -2236,8 +2236,8 @@ export type ChannelName = "telegram" | "whatsapp" | "ui" | "wechat" | "feishu" |
 export interface AippCatalogItem {
   skill_name: string;
   package_version: string;
-  renderer: "collection_feed_v1" | "task_activity_v1" | "schedule_history_v1" | "edition_list_v1" | "sandbox_bundle_v1";
-  data_contract: "media_collection_v1" | "skill_task_activity_v1" | "owned_schedule_runs_v1" | "owned_skill_editions_v1" | "capability_bridge_v1" | "owned_transcript_jobs_v1";
+  renderer: "collection_feed_v1" | "task_activity_v1" | "schedule_history_v1" | "edition_list_v1" | "sandbox_bundle_v1" | "workbench_v1";
+  data_contract: "media_collection_v1" | "skill_task_activity_v1" | "owned_schedule_runs_v1" | "owned_skill_editions_v1" | "capability_bridge_v1" | "owned_transcript_jobs_v1" | "owned_workbench_jobs_v1";
   icon: string;
   default_locale: string;
   titles: Record<string, string>;
@@ -2247,6 +2247,27 @@ export interface AippCatalogItem {
   bridge_capabilities: string[];
   task_channel_scope: "all" | "communication" | null;
   account_controls?: AippAccountControls | null;
+  workbench?: AippWorkbenchForm | null;
+}
+
+export interface AippWorkbenchField {
+  name: string;
+  labels: Record<string, string>;
+  multiline: boolean;
+  required: boolean;
+  remember: boolean;
+  options?: Record<string, Record<string, string>>;
+  default?: string;
+}
+
+export interface AippWorkbenchForm {
+  schema_version: 1;
+  labels: Record<string, string>;
+  format: "report" | "gallery" | "table" | "sections";
+  fields: AippWorkbenchField[];
+  attachment_extensions?: string[];
+  attachment_required: boolean;
+  use_text_artifacts: boolean;
 }
 
 export interface AippCatalogResponse {
