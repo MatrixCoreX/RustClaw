@@ -2040,6 +2040,7 @@ export default function App() {
       >
           {currentPage === "dashboard" ? (
             <DashboardPage
+              apiBase={apiBase}
               t={t}
               apiFetch={safeFetch}
               onboardingSteps={onboardingSteps}

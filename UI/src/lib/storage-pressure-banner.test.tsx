@@ -18,7 +18,7 @@ test("ignoring the disk warning survives a reload, is scoped to the server, and 
     },
   } });
   const firstServer = "https://first.example.test";
-  const banner = (apiBase = firstServer, state: "warning" | "critical" = "warning") => (
+  const banner = (apiBase = firstServer, state: "warning" | "critical" | "unavailable" = "warning") => (
     <StoragePressureBanner key={apiBase} apiBase={apiBase}
       pressure={{ state, write_admission: state === "warning", sampled_at_ts: 100, volumes: [] }}
       t={zh => zh} />
@@ -36,7 +36,12 @@ test("ignoring the disk warning survives a reload, is scoped to the server, and 
     assert.equal(current().toJSON(), null);
     await act(async () => { current().update(banner(firstServer, "critical")); });
     assert.match(JSON.stringify(current().toJSON()), /已暂停新的文件写入/);
-    assert.equal(current().root.findAllByType("button").length, 0);
+    await act(async () => { current().root.findByType("button").props.onClick(); });
+    assert.equal(current().toJSON(), null);
+    await act(async () => { current().unmount(); renderer = create(banner(firstServer, "unavailable")); });
+    assert.equal(current().toJSON(), null);
+    await act(async () => { current().update(banner("https://second.example.test", "critical")); });
+    assert.match(JSON.stringify(current().toJSON()), /已暂停新的文件写入/);
 
     await act(async () => { current().update(banner("https://second.example.test")); });
     assert.equal(current().root.findAllByType("button").length, 1);

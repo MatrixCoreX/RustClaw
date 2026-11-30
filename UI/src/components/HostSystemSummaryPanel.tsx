@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { useStorageNoticeDismissal } from "../hooks/useStorageNoticeDismissal";
 import { formatBytes, formatDuration } from "../lib/display-format";
 import {
   hostCapacityUsedPercent,
@@ -22,6 +23,7 @@ import type { HostCapacitySummary, HostSystemSummary } from "../types/api";
 type Translate = (zh: string, en: string) => string;
 
 interface HostSystemSummaryPanelProps {
+  apiBase: string;
   t: Translate;
   summary: HostSystemSummary | null;
   loading: boolean;
@@ -91,12 +93,14 @@ function hostErrorLabel(t: Translate, code: string): string {
 }
 
 export function HostSystemSummaryPanel({
+  apiBase,
   t,
   summary,
   loading,
   errorCode,
   onRefresh,
 }: HostSystemSummaryPanelProps) {
+  const { ignored, ignore } = useStorageNoticeDismissal(apiBase, "host-capacity");
   const stale = hostSummaryIsStale(summary);
   const partial = hostSummaryIsPartial(summary);
   const dataStorageLow = summary ? hostStorageNeedsAttention(summary.storage) : false;
@@ -237,10 +241,16 @@ export function HostSystemSummaryPanel({
         </div>
       ) : null}
 
-      {storageWarning ? (
-        <p role="status" className="mt-3 rounded-lg border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-xs leading-5 text-amber-100">
-          {storageWarning} {t("下载和更新可能失败。请先检查可清理缓存；对话、附件和模型不会自动删除。", "Downloads and updates may fail. Review disposable caches first. Conversations, attachments and models are not deleted automatically.")}
-        </p>
+      {storageWarning && !ignored ? (
+        <div className="theme-storage-warning mt-3 mb-0 flex-wrap text-xs leading-5">
+          <p role="status" className="min-w-0 flex-1 basis-52">
+            {storageWarning} {t("下载和更新可能失败。请先检查可清理缓存；对话、附件和模型不会自动删除。", "Downloads and updates may fail. Review disposable caches first. Conversations, attachments and models are not deleted automatically.")}
+          </p>
+          <button type="button" className="theme-storage-warning-dismiss" onClick={ignore}
+            title={t("忽略此提示 12 小时", "Ignore this notice for 12 hours")}>
+            {t("忽略", "Ignore")}
+          </button>
+        </div>
       ) : null}
 
       {errorCode && summary ? (

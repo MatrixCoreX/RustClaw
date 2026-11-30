@@ -96,6 +96,7 @@ export interface DashboardOnboardingStep {
 }
 
 export interface DashboardPageProps {
+  apiBase: string;
   t: Translate;
   apiFetch: GitRemoteSetupPanelProps["apiFetch"];
   onboardingSteps: DashboardOnboardingStep[];
@@ -179,6 +180,7 @@ export interface DashboardPageProps {
 }
 
 export function DashboardPage({
+  apiBase,
   t,
   apiFetch,
   onboardingSteps,
@@ -572,6 +574,7 @@ export function DashboardPage({
             </div>
           </section>
           <HostSystemSummaryPanel
+            apiBase={apiBase}
             t={t}
             summary={hostSystemSummary}
             loading={hostSystemLoading}
