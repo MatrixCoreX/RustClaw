@@ -141,14 +141,14 @@ def build(output: Path):
     page = Template((SOURCE / "page.html").read_text(encoding="utf-8"))
     pages = [
         (
-            "en.html", "en", "", None, f"{brand} | Self-Hosted AI Agent by {owner}",
-            f"{intro_names['en']} is a self-hosted AI agent by {owner} for Raspberry Pi, Ubuntu, and macOS. Connect MCP tools, search with RAG, and review media in AiAPP.",
+            "en.html", "en", "", None, f"{brand} Official Website | Self-Hosted AI Agent",
+            f"Official website for {intro_names['en']}, the self-hosted AI agent by {owner} for Raspberry Pi, Ubuntu, and macOS. Explore skills, MCP, RAG, and AiAPP.",
             f"The {brand} mascot beside an Agent chat about camping gear and the two posts it found, shown in AiAPP’s Media Discovery results.",
             "project-overview.jpg",
         ),
         (
-            "zh.html", "zh-CN", "zh/", None, f"{brand} | 自托管 AI Agent · {owner}",
-            f"{intro_names['zh']} 是 {owner} 开发的自托管 AI 智能体，支持树莓派、Ubuntu 和 macOS，可接入 MCP 工具、检索 RAG 知识库，并在 AiAPP 查看媒体结果。",
+            "zh.html", "zh-CN", "zh/", None, f"{brand} 官方网站 | 自托管 AI 智能体",
+            f"{intro_names['zh']} 官方网站。{owner} 开发的自托管 AI 智能体支持树莓派、Ubuntu 和 macOS。查看安装指南，了解 Agent 技能、MCP 工具、RAG 知识库和 AiAPP。",
             f"{brand} 吉祥物旁，Agent 聊天页展示采集露营装备帖子的请求，AiAPP「媒体发现」页展示对应的两条结果。",
             "project-overview.jpg",
         ),

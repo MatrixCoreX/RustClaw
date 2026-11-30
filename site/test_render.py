@@ -154,6 +154,7 @@ class ProjectSiteTest(unittest.TestCase):
                     nodes = {node["@type"]: node for node in metadata["@graph"]}
                     web_page = nodes["WebPage"]
                     self.assertEqual(web_page["url"], canonical)
+                    self.assertEqual(web_page["name"], page.title)
                     self.assertEqual(web_page["description"], page.description)
                     self.assertEqual(web_page["about"], {"@id": base + "#source-code"})
                     self.assertEqual(web_page["inLanguage"], locale)
@@ -229,8 +230,10 @@ class ProjectSiteTest(unittest.TestCase):
                         self.assertIn('df -h "$HOME"', source)
                         self.assertEqual(page.section_assets["console"], [example_path + "pi-first-task.png"])
                     elif not topic:
-                        self.assertTrue(page.title.startswith(brand))
-                        self.assertIn(owner, page.title)
+                        official_label = "Official Website" if locale == "en" else "官方网站"
+                        self.assertTrue(page.title.startswith(f"{brand} {official_label} | "))
+                        self.assertIn(f'<p class="byline">{official_label} · ', source)
+                        self.assertIn(official_label.casefold(), page.description.casefold())
                         self.assertIn(owner, page.description)
                         self.assertLessEqual(
                             {"skills", "mcp", "rag", "media", "aipp", *skill_examples},
