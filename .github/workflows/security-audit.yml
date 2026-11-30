@@ -9,6 +9,7 @@ name: Security Audit
       - "optional_skills/**/Cargo.toml"
       - UI/package.json
       - UI/package-lock.json
+      - UI/test/mermaid-rendering.browser.mjs
       - desktop/package.json
       - desktop/package-lock.json
       - "desktop/**/Cargo.toml"
@@ -30,6 +31,7 @@ name: Security Audit
       - "optional_skills/**/Cargo.toml"
       - UI/package.json
       - UI/package-lock.json
+      - UI/test/mermaid-rendering.browser.mjs
       - desktop/package.json
       - desktop/package-lock.json
       - "desktop/**/Cargo.toml"
@@ -133,7 +135,27 @@ jobs:
       - name: Verify locked dependency installation
         run: npm ci --ignore-scripts
       - name: Audit locked dependencies
+        if: matrix.component != 'UI'
         run: npm audit --package-lock-only --audit-level=high
+      - name: Audit UI dependencies at every severity
+        if: matrix.component == 'UI'
+        run: npm audit --package-lock-only --audit-level=low
+      - name: Set up Python for UI build fixtures
+        if: matrix.component == 'UI'
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - name: Test and build UI with locked dependencies
+        if: matrix.component == 'UI'
+        run: |
+          npm test
+          npm run lint
+          npm run build
+      - name: Verify Mermaid and KaTeX rendering in Chromium
+        if: matrix.component == 'UI'
+        run: |
+          node node_modules/playwright/cli.js install --with-deps chromium
+          node test/mermaid-rendering.browser.mjs
       - name: Test the locked WhatsApp Web bridge
         if: matrix.directory == 'services/wa-web-bridge'
         run: npm test
