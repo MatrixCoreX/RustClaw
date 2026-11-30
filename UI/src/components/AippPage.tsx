@@ -349,7 +349,8 @@ export function AippCatalogGrid({ apps, lang, onOpen, onInstall, orderScope }: {
               {sorting ? (
                 <button type="button"
                   aria-label={text(`移动 ${titleFor(app)}`, `Move ${titleFor(app)}`)}
-                  className="absolute inset-0 w-full touch-none select-none rounded-xl cursor-grab active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--theme-focus-ring)]"
+                  style={{ touchAction: "none" }}
+                  className="absolute inset-0 w-full select-none rounded-xl cursor-grab active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--theme-focus-ring)]"
                   onPointerDown={(event) => {
                     if (!event.isPrimary || event.button !== 0) return;
                     event.currentTarget.setPointerCapture(event.pointerId);

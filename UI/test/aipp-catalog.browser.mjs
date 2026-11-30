@@ -83,7 +83,9 @@ try {
   await guardFixtureRequests(phone, base);
   await phone.goto(`${base}/test/fixtures/aipp-catalog.html?lang=zh`);
   await phone.getByRole("button", { name: "排序" }).tap();
-  const source = await phone.getByRole("button", { name: "移动 媒体采集" }).boundingBox();
+  const touchHandle = phone.getByRole("button", { name: "移动 媒体采集" });
+  assert.equal(await touchHandle.evaluate((button) => getComputedStyle(button).touchAction), "none");
+  const source = await touchHandle.boundingBox();
   const target = await phone.getByRole("button", { name: "移动 我的资料" }).boundingBox();
   assert.ok(source && target);
   const point = (rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
