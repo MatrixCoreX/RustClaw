@@ -187,9 +187,9 @@ async fn channel_access_is_required_and_bindings_stay_with_their_owner() {
 async fn scanned_channel_binding_completes_through_authenticated_adapter() {
     let (state, _root, headers) = test_state();
     let owner = create_auth_key(&state, "user").unwrap();
-    let db = state.core.db.get().unwrap();
+    let mut db = state.core.db.get().unwrap();
     let expires_at = (current_unix_ts() + 120).to_string();
-    let session = create_pending_channel_bind_session(&db, "feishu", &owner, &expires_at).unwrap();
+    let session = create_pending_channel_bind_session(&mut db, "feishu", &owner, &expires_at).unwrap();
     drop(db);
     let detected = |actor: &str| DetectFeishuBindSessionRequest {
         bind_token: Some(session.bind_token.clone()),
