@@ -12,6 +12,21 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LEGACY_LITERAL = re.compile(r"rustclaw", re.IGNORECASE)
 PUBLIC_SITE_LINK = re.compile(r"(?<=\]\()https://rustclaw\.matrixai\.one/(?:[a-z0-9-]+/)*(?=\))")
+EN_HOMEPAGE_LINK = "[RustClaw official website](https://rustclaw.matrixai.one/)"
+ZH_HOMEPAGE_LINK = "[RustClaw 官方网页（中文）](https://rustclaw.matrixai.one/zh/)"
+README_HOME_LINKS = {
+    "README.md": (
+        EN_HOMEPAGE_LINK,
+        ZH_HOMEPAGE_LINK,
+        "[GitHub Pages mirror](https://matrixcorex.github.io/RustClaw/)",
+    ),
+    "README.zh-CN.md": (
+        ZH_HOMEPAGE_LINK,
+        EN_HOMEPAGE_LINK,
+        "[GitHub Pages 展示页](https://matrixcorex.github.io/RustClaw/zh/)",
+    ),
+    "README_cn.md": (ZH_HOMEPAGE_LINK,),
+}
 COUPLED_SYMBOL = re.compile(
     r"\b(?:fn|struct|enum|type|mod|let|static|const)\s+[A-Za-z0-9_]*rustclaw",
     re.IGNORECASE,
@@ -71,6 +86,9 @@ def is_code_file(relative: Path) -> bool:
 
 
 def classify(relative: str, line: str) -> str | None:
+    # Match the complete label and destination for each public README entry.
+    for link in README_HOME_LINKS.get(relative, ()):
+        line = line.replace(link, "")
     if relative in {"README.md", "README.zh-CN.md"}:
         # These are public repository entry points for the MatrixCoreX project.
         if line == "# RustClaw by MatrixCoreX":
@@ -149,6 +167,13 @@ def self_test() -> int:
     assert classify("README.zh-CN.md", official_link) is None
     assert classify("README.md", official_link + " rustclaw-service") == "unclassified"
     assert classify("docs/setup.md", official_link) == "unclassified"
+    for path, links in README_HOME_LINKS.items():
+        for link in links:
+            assert classify(path, link) is None
+            assert classify(path, link + " rustclaw-service") == "unclassified"
+            assert classify("docs/setup.md", link) == "unclassified"
+    assert classify("README.md", EN_HOMEPAGE_LINK.replace(".one/", ".org/")) == "unclassified"
+    assert classify("README_cn.md", EN_HOMEPAGE_LINK) == "unclassified"
     assert classify("crates/demo/src/main.rs", "fn rustclaw_start() {}") == "unclassified"
     assert (
         classify(

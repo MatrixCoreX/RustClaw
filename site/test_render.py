@@ -168,14 +168,21 @@ class ProjectSiteTest(unittest.TestCase):
                         self.assertEqual([item["position"] for item in trail], [1, 2])
                         self.assertEqual(trail[0]["name"], brand)
                         self.assertEqual(trail[0]["item"], base + ("zh/" if locale == "zh-CN" else ""))
+                        home_label = f"{brand} official website" if locale == "en" else f"{brand} 中文官网"
+                        self.assertIn(f'<a href="{trail[0]["item"]}">{home_label}</a>', source)
                         self.assertTrue(trail[1]["name"])
                         self.assertEqual(trail[1]["item"], canonical)
                     else:
                         repository = f"https://github.com/{owner}/{repo}"
                         self.assertEqual(set(nodes), {"WebPage", "WebSite", "SoftwareSourceCode"})
                         alias = identity.get("alternate_name")
-                        for entity in ("WebSite", "SoftwareSourceCode"):
-                            self.assertEqual(nodes[entity].get("alternateName"), alias)
+                        self.assertEqual(nodes["SoftwareSourceCode"].get("alternateName"), alias)
+                        site_names = [alias] if alias else []
+                        if identity.get("public_site_url"):
+                            site_names.append(urlsplit(base).hostname)
+                        self.assertEqual(nodes["WebSite"].get("alternateName", []), site_names)
+                        self.assertIn(f'<a href="{canonical}">{canonical}</a>', source)
+                        self.assertIn(f'<a href="{repository}">{owner}/{repo}</a>', source)
                         intro_name = brand
                         if alias:
                             intro_name = f"{brand} ({alias})" if locale == "en" else f"{brand}（{alias}）"

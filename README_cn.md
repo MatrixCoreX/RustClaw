@@ -2,7 +2,7 @@
 
 <img src="./app-illustration.png" width="420" alt="应用示意图" />
 
-这是一个简体中文入口索引页，方便快速找到当前最重要的文档。
+第一次使用时，可以先在 [RustClaw 官方网页（中文）](https://rustclaw.matrixai.one/zh/) 了解功能和安装方式。本页收录 MatrixCoreX 仓库中的中文文档。
 
 完整版中文总览：
 

@@ -1,12 +1,14 @@
 # RustClaw by MatrixCoreX
 
-Also known as Rust Claw, this self-hosted AI agent platform is written in Rust for Raspberry Pi, Ubuntu, and macOS. Use the web console or a connected messaging app to ask questions, work with files, and follow tasks as they run.
+MatrixCoreX develops this self-hosted AI agent platform in Rust for Raspberry Pi, Ubuntu, and macOS. The project name is also written as Rust Claw. Use the web console or a connected messaging app to ask questions, work with files, and follow tasks as they run.
+
+[RustClaw official website](https://rustclaw.matrixai.one/) · [RustClaw 官方网页（中文）](https://rustclaw.matrixai.one/zh/) · [GitHub Pages mirror](https://matrixcorex.github.io/RustClaw/) · [简体中文 README](README.zh-CN.md)
 
 Connect external tools through the Model Context Protocol (MCP) and import your own documents into a retrieval-augmented generation (RAG) knowledge base. The agent can use a connected tool to look up a current order or cite your support handbook when answering a policy question.
 
-[Official website](https://rustclaw.matrixai.one/) · [Installation guides](https://rustclaw.matrixai.one/installation/) · [Raspberry Pi installation](https://rustclaw.matrixai.one/raspberry-pi-install/) · [MCP setup](https://rustclaw.matrixai.one/mcp/) · [RAG guide](https://rustclaw.matrixai.one/rag/) · [Order support example](https://rustclaw.matrixai.one/order-support/)
+[Installation guides](https://rustclaw.matrixai.one/installation/) · [Raspberry Pi installation](https://rustclaw.matrixai.one/raspberry-pi-install/) · [MCP setup](https://rustclaw.matrixai.one/mcp/) · [RAG guide](https://rustclaw.matrixai.one/rag/) · [Order support example](https://rustclaw.matrixai.one/order-support/)
 
-[Quick start](#quick-start) · [Knowledge base setup](#knowledge-base-design-flow) · [简体中文](README.zh-CN.md)
+[Quick start](#quick-start) · [Knowledge base setup](#knowledge-base-design-flow)
 
 Use the [signed Release installation guide](docs/release_installation.md) to select a package for a 64-bit Raspberry Pi, Ubuntu x86_64, or an Apple silicon or Intel Mac. The source is available under a [non-commercial license](LICENSE). Commercial use requires prior written permission from the copyright holders.
 

@@ -11,7 +11,7 @@ import re
 import shutil
 from string import Template
 import subprocess
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 from xml.etree.ElementTree import Element, SubElement, ElementTree, register_namespace
 
 
@@ -52,6 +52,10 @@ def structured_data(page: dict[str, str], breadcrumb: str | None) -> str:
         web_page["mainEntity"] = {"@id": source_id}
         maintainer = {"@id": page["profile"], "name": page["owner"], "url": page["profile"]}
         alias = {"alternateName": page["alternate_name"]} if page["alternate_name"] else {}
+        site_names = [page["alternate_name"]] if page["alternate_name"] else []
+        site_url = urlsplit(page["site"])
+        if site_url.path == "/" and site_url.hostname:
+            site_names.append(site_url.hostname)
         source = {
             **alias,
             "@type": "SoftwareSourceCode",
@@ -65,7 +69,7 @@ def structured_data(page: dict[str, str], breadcrumb: str | None) -> str:
         }
         graph.extend((
             {
-                **alias,
+                **({"alternateName": site_names} if site_names else {}),
                 "@type": "WebSite",
                 "@id": website_id,
                 "name": page["brand"],

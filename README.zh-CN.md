@@ -1,12 +1,14 @@
 # RustClaw by MatrixCoreX
 
-项目名也写作 Rust Claw。这是一个用 Rust 编写的自托管 AI Agent 平台，可以部署在树莓派（Raspberry Pi）、Ubuntu 和 macOS 上。你可以在浏览器控制台或已绑定的消息应用里提问、发送文件、安排任务，并查看进度和结果。
+这个自托管 AI Agent 平台由 MatrixCoreX 用 Rust 开发，项目名也写作 Rust Claw。你可以将它部署在树莓派（Raspberry Pi）、Ubuntu 和 macOS 上。你可以在浏览器控制台或已绑定的消息应用里提问、发送文件、安排任务，并查看进度和结果。
+
+[RustClaw 官方网页（中文）](https://rustclaw.matrixai.one/zh/) · [RustClaw official website](https://rustclaw.matrixai.one/) · [GitHub Pages 展示页](https://matrixcorex.github.io/RustClaw/zh/) · [English README](README.md)
 
 通过 MCP（模型上下文协议）接入外部工具，通过 RAG（检索增强生成）让 Agent 查阅你导入的知识库。比如，Agent 可以调用工具查订单状态，也可以从售后手册里找规则并给出出处。
 
-[项目官网](https://rustclaw.matrixai.one/zh/) · [安装指南](https://rustclaw.matrixai.one/zh/installation/) · [树莓派安装指南](https://rustclaw.matrixai.one/zh/raspberry-pi-install/) · [MCP 接入指南](https://rustclaw.matrixai.one/zh/mcp/) · [RAG 知识库指南](https://rustclaw.matrixai.one/zh/rag/) · [订单售后案例](https://rustclaw.matrixai.one/zh/order-support/)
+[安装指南](https://rustclaw.matrixai.one/zh/installation/) · [树莓派安装指南](https://rustclaw.matrixai.one/zh/raspberry-pi-install/) · [MCP 接入指南](https://rustclaw.matrixai.one/zh/mcp/) · [RAG 知识库指南](https://rustclaw.matrixai.one/zh/rag/) · [订单售后案例](https://rustclaw.matrixai.one/zh/order-support/)
 
-[快速开始](#快速开始) · [知识库使用步骤](#知识库设计流程) · [English](README.md)
+[快速开始](#快速开始) · [知识库使用步骤](#知识库设计流程)
 
 按[签名发布包安装说明](docs/release_installation.zh-CN.md)选择与设备匹配的安装包，支持 64 位树莓派、Ubuntu x86_64，以及配备 Apple 芯片或 Intel 处理器的 Mac。项目采用[非商业源码可用许可](LICENSE)，商业使用须事先取得版权所有者的书面许可。
 
