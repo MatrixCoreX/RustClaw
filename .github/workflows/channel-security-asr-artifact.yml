@@ -1,0 +1,90 @@
+name: Verified local speech recognition security package
+
+"on":
+  push:
+    branches: ["ci/build-channel-security-local-asr-20261130"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  package:
+    runs-on: ubuntu-22.04
+    env:
+      SOURCE_SHA: e703d4112af5dc6b841d3d47fdffc7604a3bbdf4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e703d4112af5dc6b841d3d47fdffc7604a3bbdf4
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13.16"
+      - name: Stage the signed exact-source skill installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          host="$RUNNER_TEMP/channel-host"
+          gh run download 46332723316 --name verified-linux-channel-security-host --dir "$host"
+          ssh-keygen -Y verify -f configs/release_allowed_signers -I release -n agent-runtime-release -s "$host/SHA256SUMS.sig" < "$host/SHA256SUMS"
+          (cd "$host" && sha256sum -c SHA256SUMS)
+          tar -xzf "$host/host-$SOURCE_SHA.tar.gz" -C "$host" runtime/bin/skillctl runtime/source-commit
+          test "$(cat "$host/runtime/source-commit")" = "$SOURCE_SHA"
+      - name: Prepare verified wheels and admission-tested skill package
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential ffmpeg bubblewrap
+          stage="$RUNNER_TEMP/asr-source"
+          mkdir -p "$stage/optional_skills" "$stage/configs"
+          cp -R optional_skills/local_asr "$stage/optional_skills/"
+          cp configs/product_identity.toml "$stage/configs/"
+          export APP_PRODUCT_IDENTITY_CONFIG="$stage/configs/product_identity.toml"
+          export APP_PYTHON_BIN="$(command -v python3)"
+          PYTHONPATH="$PWD/scripts" python3 - "$stage" <<'PY'
+          from pathlib import Path
+          import sys
+          from prepare_release_python_wheels import add_wheel_hashes, prepare_wheels
+          lock = Path(sys.argv[1]) / "optional_skills/local_asr/requirements.lock"
+          prepare_wheels(lock, "x86_64-unknown-linux-gnu")
+          add_wheel_hashes(lock, lock.parent / "release-wheels")
+          PY
+          output="$RUNNER_TEMP/asr-artifact"
+          mkdir -p "$output/runtime"
+          "$RUNNER_TEMP/channel-host/runtime/bin/skillctl" install-local "$stage/optional_skills/local_asr/skill.toml" "$stage" "$output/runtime/skill-packages" --no-source-build --target x86_64-unknown-linux-gnu
+          python3 - "$output" <<'PY'
+          from pathlib import Path
+          import json, subprocess, sys
+          root = Path(sys.argv[1]) / "runtime/skill-packages/local_asr"
+          current = json.loads((root / "current.json").read_text())
+          runtime = root / "versions" / Path(current["install_dir"]).name / "runtime/venv/bin/python"
+          check = 'from importlib.metadata import version; assert version("certifi") == "2026.11.20"; assert version("torch") == "2.13.0+cpu"; import torch, torchaudio, hydra; print("ASR runtime imports passed")'
+          subprocess.run([str(runtime), "-B", "-c", check], check=True)
+          PY
+          printf '%s\n' "$SOURCE_SHA" > "$output/runtime/source-commit"
+          tar -czf "$output/local-asr-$SOURCE_SHA.tar.gz" -C "$output" runtime
+          (cd "$output" && sha256sum "local-asr-$SOURCE_SHA.tar.gz" > SHA256SUMS)
+      - name: Sign the precompiled package
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_SIGNING_KEY"
+          key="$RUNNER_TEMP/asr-signing-key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key")
+          sums="$RUNNER_TEMP/asr-artifact/SHA256SUMS"
+          ssh-keygen -Y sign -f "$key" -n agent-runtime-release "$sums"
+          ssh-keygen -Y verify -f configs/release_allowed_signers -I release -n agent-runtime-release -s "$sums.sig" < "$sums"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-local-asr-security-package
+          path: |
+            ${{ runner.temp }}/asr-artifact/local-asr-*.tar.gz
+            ${{ runner.temp }}/asr-artifact/SHA256SUMS
+            ${{ runner.temp }}/asr-artifact/SHA256SUMS.sig
+          if-no-files-found: error
+          retention-days: 7
