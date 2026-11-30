@@ -44,7 +44,7 @@ jobs:
           npm ci --ignore-scripts --prefix UI
           npm run lint --prefix UI
           npm run build --prefix UI
-          cargo build --locked --release -p clawd --bin clawd -p webd --bin webd -p skill-runner --bin skill-runner -p agent-skill-sdk --bin skillctl -p telegramd -p wechatd -p feishud -p larkd -p whatsappd -p whatsapp_webd
+          cargo build --locked --release -p clawd --bin clawd -p webd --bin webd -p skill-runner --bin skill-runner -p agent-skill-sdk --bin skillctl -p telegramd --bin telegramd -p wechatd --bin wechatd -p feishud --bin feishud -p larkd --bin larkd -p whatsappd --bin whatsappd -p whatsapp_webd --bin whatsapp_webd
       - name: Sign compact Linux host artifact
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
