@@ -31,7 +31,7 @@ createRoot(document.getElementById("root")!).render(
       <p className="text-xs text-[var(--theme-text-muted)]">AiAPP</p>
       <h1 className="mt-1 text-xl font-semibold text-[var(--theme-text-strong)]">{lang === "zh" ? "应用" : "Apps"}</h1>
     </header>
-    <AippCatalogGrid apps={apps} lang={lang}
+    <AippCatalogGrid apps={apps} lang={lang} orderScope={params.get("account") ?? "fixture"}
       onOpen={(app) => { document.documentElement.dataset.openedApp = app.skill_name; }}
       onInstall={(app) => { document.documentElement.dataset.installedApp = app.skill_name; }} />
   </main>,

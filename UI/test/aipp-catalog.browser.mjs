@@ -53,6 +53,50 @@ try {
       console.log(`PASS ${width}px ${theme} ${lang}: only installed icons, no overflow, open, keyboard, localized labels`);
     }
   }
+  const grid = page.getByTestId("aipp-catalog-grid");
+  const order = () => grid.locator("[data-aipp-sort-target]").evaluateAll((tiles) =>
+    tiles.map((tile) => tile.dataset.aippSortTarget));
+  await page.goto(`${base}/test/fixtures/aipp-catalog.html?lang=en&account=first`);
+  await grid.waitFor();
+  const initial = await order();
+  await page.getByRole("button", { name: "Reorder" }).click();
+  const first = page.getByRole("button", { name: "Move Media Collection" });
+  const third = page.getByRole("button", { name: "Move My Library" });
+  await first.dragTo(third);
+  assert.deepEqual(await order(), [initial[1], initial[2], initial[0], ...initial.slice(3)]);
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.openedApp), undefined);
+  await first.focus();
+  await page.keyboard.press("ArrowLeft");
+  const saved = [initial[1], initial[0], ...initial.slice(2)];
+  assert.deepEqual(await order(), saved);
+  await page.getByRole("button", { name: "Done" }).click();
+  await page.reload();
+  await grid.waitFor();
+  assert.deepEqual(await order(), saved);
+  await page.goto(`${base}/test/fixtures/aipp-catalog.html?lang=en&account=other`);
+  await grid.waitFor();
+  assert.deepEqual(await order(), initial);
+  console.log("PASS mouse drag, keyboard, persisted order and separate accounts");
+
+  const touch = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 850 } });
+  const phone = await touch.newPage();
+  await guardFixtureRequests(phone, base);
+  await phone.goto(`${base}/test/fixtures/aipp-catalog.html?lang=zh`);
+  await phone.getByRole("button", { name: "排序" }).tap();
+  const source = await phone.getByRole("button", { name: "移动 媒体采集" }).boundingBox();
+  const target = await phone.getByRole("button", { name: "移动 我的资料" }).boundingBox();
+  assert.ok(source && target);
+  const point = (rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
+  const cdp = await touch.newCDPSession(phone);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point(source)] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point(target)] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await phone.getByRole("button", { name: "完成" }).tap();
+  const moved = await phone.getByTestId("aipp-catalog-grid").locator("[data-aipp-sort-target]").nth(2).getAttribute("data-aipp-sort-target");
+  assert.equal(moved, initial[0]);
+  assert.equal(await phone.evaluate(() => document.documentElement.dataset.openedApp), undefined);
+  await touch.close();
+  console.log("PASS mobile touch drag");
   assert.deepEqual(errors, []);
   assert.deepEqual(requests, []);
 } finally {

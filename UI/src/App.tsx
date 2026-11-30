@@ -2679,6 +2679,7 @@ export default function App() {
               canManage={isAdminIdentity}
               key={activeUiRequestScope}
               requestScope={activeUiRequestScope}
+              orderScope={activeConversationHistoryScope}
               lang={lang}
               t={t}
               apiFetch={apiFetch}

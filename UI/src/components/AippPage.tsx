@@ -3,7 +3,7 @@ import { AippTranscriptFrame } from "./AippTranscriptFrame";
 import { AippEditionList } from "./AippEditionList";
 import { AippScheduledHistory } from "./AippScheduledHistory";
 import { AippWorkbench, workbenchCopy } from "./AippWorkbench";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import {
   ArrowLeft,
   AudioLines,
@@ -22,6 +22,7 @@ import {
   ExternalLink,
   FileText,
   GalleryVerticalEnd,
+  Grip,
   Heart,
   Image as ImageIcon,
   LoaderCircle,
@@ -186,6 +187,7 @@ export function writeCachedAippCatalog(
 export interface AippPageProps {
   canManage?: boolean;
   requestScope: string;
+  orderScope?: string;
   lang: "zh" | "en";
   t: Translate;
   apiFetch: ApiFetch;
@@ -225,11 +227,13 @@ export function AippCatalogCard({
   lang,
   onOpen,
   onInstall,
+  disabled = false,
 }: {
   app: AippCatalogItem;
   lang: "zh" | "en";
   onOpen: () => void;
   onInstall: () => void;
+  disabled?: boolean;
 }) {
   const title = localizedAippCopy(app.titles, lang, app.default_locale);
   const description = localizedAippCopy(app.descriptions, lang, app.default_locale);
@@ -240,6 +244,7 @@ export function AippCatalogCard({
         className="group flex w-full min-w-0 flex-col items-center rounded-xl text-center focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--theme-focus-ring)]"
         aria-label={`${app.installed ? (lang === "zh" ? "打开" : "Open") : (lang === "zh" ? "安装 Ai APP" : "Install Ai APP")}：${title}`}
         title={description || title}
+        disabled={disabled}
         onClick={app.installed ? onOpen : onInstall}
       >
         <span
@@ -263,17 +268,124 @@ export function AippCatalogCard({
   );
 }
 
-export function AippCatalogGrid({ apps, lang, onOpen, onInstall }: {
+function readAppOrder(key?: string): string[] {
+  if (!key) return [];
+  try {
+    const value: unknown = JSON.parse(window.localStorage.getItem(key) ?? "null");
+    return Array.isArray(value) && value.length <= 256
+      ? value.filter((item): item is string => typeof item === "string" && item.length <= 128)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function AippCatalogGrid({ apps, lang, onOpen, onInstall, orderScope }: {
   apps: AippCatalogItem[];
   lang: "zh" | "en";
   onOpen: (app: AippCatalogItem) => void;
   onInstall: (app: AippCatalogItem) => void;
+  orderScope?: string;
 }) {
+  const storageKey = orderScope ? appStorageKey(`monitor.aipp.order.v1:${orderScope}`) : undefined;
+  const [savedOrder, setSavedOrder] = useState(() => readAppOrder(storageKey));
+  const [sorting, setSorting] = useState(false);
+  const [drag, setDrag] = useState<{ source: string; target: string } | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+  const pointer = useRef<{ id: number; source: string } | null>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const installed = new Map(apps.filter((app) => app.installed).map((app) => [app.skill_name, app]));
+  const positions = [...new Set([...savedOrder, ...installed.keys()])]
+    .filter((name) => installed.has(name));
+  const text = (zh: string, en: string) => lang === "zh" ? zh : en;
+  const titleFor = (app: AippCatalogItem) => localizedAippCopy(app.titles, lang, app.default_locale);
+
+  const move = (source: string, target: string) => {
+    const from = positions.indexOf(source);
+    const to = positions.indexOf(target);
+    if (from < 0 || to < 0 || from === to) return;
+    const next = [...positions];
+    next.splice(from, 1);
+    next.splice(to, 0, source);
+    setSavedOrder(next);
+    if (storageKey) {
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // The current grid can still be sorted if browser storage is unavailable.
+      }
+    }
+    const title = titleFor(installed.get(source)!);
+    setAnnouncement(text(`${title}已移到第 ${to + 1} 位`, `${title} moved to position ${to + 1}`));
+  };
+  const targetAt = (event: PointerEvent) => {
+    const tile = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-aipp-sort-target]");
+    return tile && grid.current?.contains(tile) ? tile.dataset.aippSortTarget : undefined;
+  };
+  const movementKeys: Record<string, number> = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
+  const cancelDrag = () => {
+    pointer.current = null;
+    setDrag(null);
+  };
+
   return (
-    <div data-testid="aipp-catalog-grid" className="grid grid-cols-3 items-start gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fill,112px)] sm:gap-x-6">
-      {apps.filter((app) => app.installed).map((app) => (
-        <AippCatalogCard key={app.skill_name} app={app} lang={lang} onOpen={() => onOpen(app)} onInstall={() => onInstall(app)} />
-      ))}
+    <div className="space-y-3">
+      {positions.length > 1 ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="button" className="theme-secondary-btn px-3 py-2 text-sm" aria-pressed={sorting}
+            onClick={() => { cancelDrag(); setSorting(!sorting); }}>
+            <Grip className="h-4 w-4" />{sorting ? text("完成", "Done") : text("排序", "Reorder")}
+          </button>
+          {sorting ? <p className="text-sm text-[var(--theme-text-muted)]">{text("拖动应用调整顺序，也可以使用方向键。", "Drag an app to reorder it, or use the arrow keys.")}</p> : null}
+        </div>
+      ) : null}
+      <div ref={grid} data-testid="aipp-catalog-grid" className="grid grid-cols-3 items-start gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fill,112px)] sm:gap-x-6">
+        {positions.map((name, index) => {
+          const app = installed.get(name)!;
+          return (
+            <div key={name} data-aipp-sort-target={name}
+              className={`relative min-w-0 rounded-xl ${drag?.source === name ? "opacity-55" : ""} ${drag?.target === name && drag.source !== name ? "outline-2 outline-offset-4 outline-[var(--theme-focus-ring)]" : ""}`}>
+              <AippCatalogCard app={app} lang={lang} disabled={sorting} onOpen={() => onOpen(app)} onInstall={() => onInstall(app)} />
+              {sorting ? (
+                <button type="button"
+                  aria-label={text(`移动 ${titleFor(app)}`, `Move ${titleFor(app)}`)}
+                  className="absolute inset-0 w-full touch-none select-none rounded-xl cursor-grab active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--theme-focus-ring)]"
+                  onPointerDown={(event) => {
+                    if (!event.isPrimary || event.button !== 0) return;
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    pointer.current = { id: event.pointerId, source: name };
+                    setDrag({ source: name, target: name });
+                  }}
+                  onPointerMove={(event) => {
+                    if (pointer.current?.id !== event.pointerId) return;
+                    setDrag({ source: name, target: targetAt(event) ?? name });
+                  }}
+                  onPointerUp={(event) => {
+                    if (pointer.current?.id !== event.pointerId) return;
+                    const target = targetAt(event);
+                    if (target) move(pointer.current.source, target);
+                    cancelDrag();
+                  }}
+                  onPointerCancel={cancelDrag}
+                  onLostPointerCapture={cancelDrag}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") { cancelDrag(); return; }
+                    const direction = movementKeys[event.key];
+                    if (!direction) return;
+                    event.preventDefault();
+                    const target = positions[index + direction];
+                    if (target) move(name, target);
+                  }}>
+                  <span className="pointer-events-none absolute right-0 top-0 flex h-7 w-7 items-center justify-center rounded-full border border-[var(--theme-border-strong)] bg-[var(--theme-card)] text-[var(--theme-text-body)]" aria-hidden="true">
+                    <Grip className="h-4 w-4" />
+                  </span>
+                </button>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+      <p className="sr-only" aria-live="polite">{announcement}</p>
     </div>
   );
 }
@@ -1107,7 +1219,7 @@ export function AippMediaItemCard({
   );
 }
 
-export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, onOpenAgent, onOpenSkillStore, onSkillsChanged }: AippPageProps) {
+export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, orderScope, onOpenAgent, onOpenSkillStore, onSkillsChanged }: AippPageProps) {
   const isCurrent = useRequestOwner(requestScope);
   const { confirm, choose } = useUiDialog();
   const initialCatalog = useRef(
@@ -1596,7 +1708,9 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, on
         {error ? <p role="alert" className="text-sm text-red-200">{error}</p> : null}
         {installedApps.length === 0 ? <p className="text-sm text-[var(--theme-text-muted)]">{t("尚未安装应用。", "No apps installed.")}</p> : null}
         <AippCatalogGrid
+          key={orderScope}
           apps={installedApps}
+          orderScope={orderScope}
           lang={lang}
           onOpen={(app) => setSelectedSkill(app.skill_name)}
           onInstall={(app) => void updateAippInstallState(app, true)}
