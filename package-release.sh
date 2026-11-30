@@ -59,6 +59,15 @@ if [[ -z "$HOST_RUST_TARGET" ]]; then
 fi
 APP_PACKAGE_TARGET="${APP_PACKAGE_TARGET:-$HOST_RUST_TARGET}"
 INSTALL_ALL_BUNDLED_SKILLS="${APP_RELEASE_INSTALL_ALL_BUNDLED_SKILLS:-0}"
+COMPACT_UPDATE="${APP_RELEASE_COMPACT_UPDATE:-0}"
+MANIFEST_SCOPE=all-runners
+if [[ "$COMPACT_UPDATE" == "1" ]]; then
+  [[ "$APP_PACKAGE_TARGET" == "aarch64-unknown-linux-gnu" && "$INSTALL_ALL_BUNDLED_SKILLS" == "0" ]] || {
+    echo "Compact runtime updates require the Pi aarch64 release profile." >&2
+    exit 1
+  }
+  MANIFEST_SCOPE=update-runners
+fi
 RELEASE_PYTHON_RUNTIME_ROOT="${APP_RELEASE_PYTHON_RUNTIME_ROOT:-}"
 RELEASE_NODE_RUNTIME_ROOT="${APP_RELEASE_NODE_RUNTIME_ROOT:-}"
 RELEASE_HOST_TOOLS_ROOT="${APP_RELEASE_HOST_TOOLS_ROOT:-}"
@@ -324,10 +333,15 @@ while IFS= read -r manifest_path; do
   cp -R "$manifest_path" "$STAGE_PROJECT_DIR/$manifest_rel"
 done < <(
   python3 "$SCRIPT_DIR/scripts/skill_store_packages.py" \
-    --scope all-runners --target "$APP_PACKAGE_TARGET" --format manifests
+    --scope "$MANIFEST_SCOPE" --target "$APP_PACKAGE_TARGET" --format manifests
 )
 if [[ "$INSTALL_ALL_BUNDLED_SKILLS" == "1" ]]; then
   echo "Full bundled-skill Release uses verified precompiled packages; source/wheel installers are omitted."
+elif [[ "$COMPACT_UPDATE" == "1" ]]; then
+  python3 "$SCRIPT_DIR/scripts/stage_release_skill_sources.py" \
+    --target "$APP_PACKAGE_TARGET" --destination "$STAGE_PROJECT_DIR" --compact-update
+  printf '%s\n' '{"schema_version":1,"profile":"compact_update"}' \
+    > "$STAGE_PROJECT_DIR/scripts/security/release-compact-update.json"
 else
   python3 "$SCRIPT_DIR/scripts/stage_release_skill_sources.py" \
     --target "$APP_PACKAGE_TARGET" --destination "$STAGE_PROJECT_DIR"
@@ -474,8 +488,6 @@ mkdir -p "$BUNDLE_DIR"
 TS="$(date +%Y%m%d-%H%M%S)"
 PACKAGE_BASENAME="${APP_PACKAGE_BASENAME:-${APP_RELEASE_ARTIFACT_ID}-runtime-release-${TS}.tar.gz}"
 OUT="$BUNDLE_DIR/$PACKAGE_BASENAME"
-remove_macos_archive_metadata "$STAGE_ROOT"
-tar -czf "$OUT" -C "$STAGE_ROOT" "$APP_RELEASE_ARTIFACT_ID"
 RELEASE_COMMIT="${APP_RELEASE_COMMIT:-}"
 if [[ -z "$RELEASE_COMMIT" ]]; then
   RELEASE_COMMIT="$(git rev-parse --verify HEAD 2>/dev/null || true)"
@@ -485,6 +497,9 @@ fi
   exit 1
 }
 RELEASE_COMMIT_LOWER="$(printf '%s' "$RELEASE_COMMIT" | tr '[:upper:]' '[:lower:]')"
+printf '%s\n' "$RELEASE_COMMIT_LOWER" > "$STAGE_PROJECT_DIR/UI/dist/.agent-ui-source-commit"
+remove_macos_archive_metadata "$STAGE_ROOT"
+tar -czf "$OUT" -C "$STAGE_ROOT" "$APP_RELEASE_ARTIFACT_ID"
 RELEASE_SBOM="$OUT.spdx.json"
 python3 "$SCRIPT_DIR/scripts/security/generate_release_sbom.py" \
   --root "$SCRIPT_DIR" \

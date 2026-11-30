@@ -10,37 +10,51 @@ use claw_core::{
     types::{AuthIdentity, ChannelKind},
 };
 use rusqlite::OptionalExtension;
-use tracing::{debug, warn};
+use tracing::debug;
 
 use super::prepare_creator_task;
+use crate::worker::runtime_support::{
+    background_tick_succeeded, run_blocking_tick, spawn_background_loop,
+};
 use crate::{repo::conversation_inputs::ConversationInputTaskClaimOutcome, AppState};
 
 const RECOVERY_BATCH_SIZE: u32 = 16;
 const RECOVERY_FALLBACK_INTERVAL: Duration = Duration::from_secs(5);
 
 pub(crate) fn spawn_task_creation_recovery_worker(state: AppState) {
-    tokio::spawn(async move {
-        let mut receiver = state
-            .metrics
-            .conversation_input_event_notifier
-            .subscribe(crate::conversation_input_event_transport::GLOBAL_CONVERSATION_EVENT_KEY);
-        loop {
-            if let Err(error) = recover_task_creations_once(&state).await {
-                warn!(%error, "conversation_input_task_recovery_scan_failed");
+    let worker_state = state.clone();
+    spawn_background_loop(
+        &state,
+        "conversation_input_recovery".into(),
+        Duration::ZERO,
+        move || {
+            let state = worker_state.clone();
+            async move {
+                let mut receiver = state.metrics.conversation_input_event_notifier.subscribe(
+                    crate::conversation_input_event_transport::GLOBAL_CONVERSATION_EVENT_KEY,
+                );
+                recover_task_creations_once(&state).await?;
+                background_tick_succeeded();
+                tokio::select! {
+                    _ = tokio::time::sleep(RECOVERY_FALLBACK_INTERVAL) => {}
+                    _ = receiver.recv() => {}
+                }
+                Ok(true)
             }
-            tokio::select! {
-                _ = tokio::time::sleep(RECOVERY_FALLBACK_INTERVAL) => {}
-                _ = receiver.recv() => {}
-            }
-        }
-    });
+        },
+    );
 }
 
 pub(super) async fn recover_task_creations_once(state: &AppState) -> anyhow::Result<usize> {
-    let candidates = crate::repo::conversation_inputs::list_recoverable_conversation_input_tasks(
-        &state.core.db,
-        RECOVERY_BATCH_SIZE,
-    )?;
+    let db = state.core.db.clone();
+    let candidates = run_blocking_tick("conversation_input_recovery_scan", move || {
+        crate::repo::conversation_inputs::list_recoverable_conversation_input_tasks(
+            &db,
+            RECOVERY_BATCH_SIZE,
+        )
+        .map_err(anyhow::Error::from)
+    })
+    .await?;
     let mut settled = 0;
     for candidate in candidates {
         let input_id = candidate.record.receipt.input_id;

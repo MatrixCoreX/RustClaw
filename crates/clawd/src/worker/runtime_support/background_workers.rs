@@ -203,7 +203,7 @@ async fn task_heartbeat_tick(
     .await
 }
 
-pub(super) async fn run_blocking_tick<T: Send + 'static>(
+pub(crate) async fn run_blocking_tick<T: Send + 'static>(
     stage: &'static str,
     work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
 ) -> anyhow::Result<T> {
@@ -728,7 +728,8 @@ fn cleanup_once(state: &AppState) -> anyhow::Result<()> {
         ),
         rusqlite::params![
             state.policy.maintenance.tasks_max_rows as i64,
-            MAINTENANCE_DELETE_BATCH_SIZE, edition_refs
+            MAINTENANCE_DELETE_BATCH_SIZE,
+            edition_refs
         ],
     )?;
     db.execute(
@@ -830,7 +831,9 @@ fn cleanup_once(state: &AppState) -> anyhow::Result<()> {
         }
         match crate::event_json_chunks::repack::batch(&mut db) {
             Ok(report) if report.saved_bytes > 0 => info!(
-                rows = report.rows, saved_bytes = report.saved_bytes, "event_cold_chunks_repacked"
+                rows = report.rows,
+                saved_bytes = report.saved_bytes,
+                "event_cold_chunks_repacked"
             ),
             Ok(_) => {}
             Err(error) => warn!(%error, "event_cold_chunk_repack_failed"),

@@ -78,7 +78,7 @@ jobs:
           cargo test --locked -p clawd --bin task-event-maintenance -- --test-threads=3
           python3 -m unittest discover -s scripts/tests -p test_large_db_memory_probe.py
           cargo test --locked -p clawd --bin clawd -- --list > "$RUNNER_TEMP/reliability-tests.txt"
-          for suite in event_json_storage::tests task_event_storage_maintenance::tests task_event_transport::tests http::task_events::tests task_result_retention::tests repo::distributed_task_cleanup::tests http::ui_routes::aipp_tests worker::runtime_support::background_workers::tests; do
+          for suite in event_json_storage::tests event_json_chunks::tests task_event_storage_maintenance::tests task_event_transport::tests http::task_events::tests task_result_retention::tests repo::distributed_task_cleanup::tests http::ui_routes::aipp_tests worker::runtime_support::background_workers::tests; do
             grep -F "${suite}::" "$RUNNER_TEMP/reliability-tests.txt"
             cargo test --locked -p clawd --bin clawd "$suite" -- --test-threads=3 --nocapture
           done
@@ -94,7 +94,7 @@ jobs:
           install -m 755 target/release/clawd "$artifact_root/runtime/clawd"
           install -m 755 target/release/task-event-maintenance "$artifact_root/runtime/task-event-maintenance"
           printf '%s\n' "$GITHUB_SHA" > "$artifact_root/runtime/source-commit"
-          printf '%s\n' 'lossless-event-storage replay skill-history retention interrupted-migration sqlite-vacuum product-identity-two-brand-ui' > "$artifact_root/runtime/verified-gates"
+          printf '%s\n' 'lossless-event-storage cold-payload-sidecar replay skill-history retention interrupted-migration sqlite-vacuum product-identity-two-brand-ui' > "$artifact_root/runtime/verified-gates"
           (cd "$artifact_root/runtime" && sha256sum clawd task-event-maintenance source-commit verified-gates > SHA256SUMS)
           tar -czf "$artifact_root/runtime-${GITHUB_SHA}.tar.gz" -C "$artifact_root" runtime
           (cd "$artifact_root" && sha256sum "runtime-${GITHUB_SHA}.tar.gz" > "runtime-${GITHUB_SHA}.tar.gz.sha256")

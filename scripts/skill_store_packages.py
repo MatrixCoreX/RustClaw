@@ -220,6 +220,10 @@ def on_demand_pairs(registry_path: Path) -> list[tuple[str, str]]:
     return [(spec.package, spec.runner) for spec in on_demand_specs(registry_path)]
 
 
+def needs_python_release_payload(spec: SkillBuildSpec) -> bool:
+    return spec.install_mode == "on_demand" and spec.adapter == "python"
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -242,6 +246,7 @@ def parse_args() -> argparse.Namespace:
             "platform-precompiled",
             "platform-on-demand",
             "all-runners",
+            "update-runners",
             "selected",
         ),
         default="on-demand",
@@ -297,6 +302,8 @@ def select_specs(args: argparse.Namespace) -> list[SkillBuildSpec]:
         ]
     if args.scope == "all-runners":
         return specs
+    if args.scope == "update-runners":
+        return [spec for spec in specs if not needs_python_release_payload(spec)]
 
     requested = args.skill.strip()
     if not requested:

@@ -31,7 +31,16 @@ def database_paths(root):
         if value and value != ':memory:':
             path=Path(value);path=path if path.is_absolute() else root/path
             path=path.resolve();path.relative_to(root)
-            if path.is_file():paths.append(path)
+            if path.is_file():
+                paths.append(path)
+                if key == 'sqlite_path':
+                    with contextlib.closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=5)) as db:
+                        epoch = db.execute('PRAGMA user_version').fetchone()[0]
+                    if epoch == 1:
+                        sidecar = path.with_name(path.name+'.cold-events.sqlite3')
+                        if not sidecar.is_file() or sidecar.is_symlink():
+                            raise RuntimeError('checkpoint_event_sidecar_missing')
+                        paths.append(sidecar)
     private=Path(config.get('skill_data_root','data/skills'))
     private=private if private.is_absolute() else root/private
     private.resolve().relative_to(root)

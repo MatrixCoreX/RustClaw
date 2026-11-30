@@ -26,11 +26,14 @@ pub(crate) fn decode(
     let reference = blob.context("event_chunk_reference_missing")?;
     ensure!(reference.len() == 68, "event_chunk_reference_invalid");
     let index = u32::from_le_bytes(reference[32..36].try_into()?) as usize;
-    let (raw, version, packed): (String, i64, Option<Vec<u8>>) = db.query_row(
+    let (mut raw, mut version, mut packed): (String, i64, Option<Vec<u8>>) = db.query_row(
         "SELECT payload_json,storage_version,storage_blob FROM task_event_chunks WHERE chunk_id=?1",
         [&reference[..32]],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
+    if version == sidecar::EXTERNAL_CODEC {
+        (raw, version, packed) = sidecar::read(db, &reference[..32])?;
+    }
     ensure!(matches!(version, 1 | 2), "event_chunk_codec_invalid");
     let mut key = Sha256::new();
     key.update(&reference[..32]);
@@ -163,6 +166,9 @@ pub(crate) fn compact_batch(db: &mut Connection, batch: usize) -> anyhow::Result
 
 #[path = "event_json_cold_repack.rs"]
 pub(crate) mod repack;
+
+#[path = "event_json_chunk_sidecar.rs"]
+pub(crate) mod sidecar;
 
 #[path = "event_json_chunk_lifecycle.rs"]
 mod lifecycle;

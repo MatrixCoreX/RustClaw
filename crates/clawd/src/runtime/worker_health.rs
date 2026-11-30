@@ -19,6 +19,7 @@ pub(crate) struct WorkerMonitor {
     pub(crate) blocking_operations: AtomicUsize,
     pub(crate) last_error_code: Mutex<Option<String>>,
     last_pulse: Mutex<Instant>,
+    last_success: Mutex<Option<Instant>>,
     tick_started: Mutex<Instant>,
     task: Mutex<Option<(String, Instant)>>,
 }
@@ -37,6 +38,7 @@ impl WorkerMonitor {
             blocking_operations: AtomicUsize::new(0),
             last_error_code: Mutex::new(None),
             last_pulse: Mutex::new(Instant::now()),
+            last_success: Mutex::new(None),
             tick_started: Mutex::new(Instant::now()),
             task: Mutex::new(None),
         })
@@ -56,6 +58,11 @@ impl WorkerMonitor {
 
     pub(crate) fn execution_heartbeat(&self) {
         *locked(&self.tick_started) = Instant::now();
+    }
+
+    pub(crate) fn record_success(&self) {
+        *locked(&self.last_success) = Some(Instant::now());
+        *locked(&self.last_error_code) = None;
     }
 
     pub(crate) fn attach_task(&self, task_id: &str) {
@@ -190,6 +197,9 @@ impl WorkerSupervision {
                     stalled: monitor.stalled.load(Ordering::Acquire),
                     restart_count: monitor.restarts.load(Ordering::Acquire),
                     heartbeat_age_seconds: monitor.heartbeat_age().as_secs(),
+                    last_success_age_seconds: locked(&monitor.last_success)
+                        .as_ref()
+                        .map(|time| time.elapsed().as_secs()),
                     in_flight_blocking_operations: monitor
                         .blocking_operations
                         .load(Ordering::Acquire),

@@ -182,6 +182,7 @@ jobs:
         run: gh run download "$GITHUB_RUN_ID" --pattern "release-wheels-${RUST_TARGET}-*" --dir release-wheel-bundles
 
       - name: Package runtime
+        id: package
         shell: bash
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
@@ -202,11 +203,28 @@ jobs:
             APP_SKIP_LOCAL_PACKAGE_COPY=1 \
             ./package-release.sh
           (cd dist-release && sha256sum "${{ steps.meta.outputs.package_name }}" > "${{ steps.meta.outputs.package_name }}.sha256")
+          source scripts/product_identity.sh
+          package_name="${{ steps.meta.outputs.package_name }}"
+          update_name="${APP_RELEASE_ARTIFACT_ID}-update-${package_name#"${APP_RELEASE_ARTIFACT_ID}-"}"
+          APP_RELEASE_BIN_DIR="$PWD/target/${RUST_TARGET}/release" \
+            APP_PACKAGE_TARGET="${RUST_TARGET}" \
+            APP_RELEASE_COMMIT="${GITHUB_SHA}" \
+            APP_RELEASE_SIGNING_KEY="${signing_key}" \
+            APP_BUNDLE_DIR="$PWD/dist-release" \
+            APP_PACKAGE_BASENAME="${update_name}" \
+            APP_RELEASE_COMPACT_UPDATE=1 \
+            APP_SKIP_LOCAL_PACKAGE_COPY=1 \
+            ./package-release.sh
+          (cd dist-release && sha256sum "${update_name}" > "${update_name}.sha256")
+          test "$(stat -c '%s' "dist-release/${update_name}")" -lt "$(stat -c '%s' "dist-release/${package_name}")"
+          printf 'update_name=%s\n' "${update_name}" >> "$GITHUB_OUTPUT"
 
       - name: Attest release provenance
         uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661 # v3
         with:
-          subject-path: dist-release/${{ steps.meta.outputs.package_name }}
+          subject-path: |
+            dist-release/${{ steps.meta.outputs.package_name }}
+            dist-release/${{ steps.package.outputs.update_name }}
 
       - name: Verify projected aarch64 skill receipts
         shell: bash
@@ -248,8 +266,16 @@ jobs:
             printf 'Target: %s\n' "${RUST_TARGET}"
             printf 'Commit: %s\n' "${GITHUB_SHA}"
             printf '\n'
-            printf '%s\n' "This package contains prebuilt Rust binaries, platform-matched Skill Store packages, and UI/dist assets. On Pi, keep existing runtime configs/data, replace the packaged runtime files, then restart ${APP_DISPLAY_NAME}."
+            printf '%s\n' "The full package includes prebuilt runtime binaries, the UI, and offline Skill Store dependencies."
+            printf '%s\n' "Existing Pi installations can use the compact update, which keeps their optional Python packages. Use --full when installing or updating those optional packages."
           } > release-notes.md
+
+      - name: Upload compact update artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: agent-runtime-pi-aarch64-update
+          path: dist-release/${{ steps.package.outputs.update_name }}*
+          if-no-files-found: error
 
       - name: Publish GitHub Release
         if: ${{ (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.publish_release) }}
@@ -258,6 +284,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
           PACKAGE_NAME: ${{ steps.meta.outputs.package_name }}
+          UPDATE_NAME: ${{ steps.package.outputs.update_name }}
           PRERELEASE: ${{ steps.meta.outputs.prerelease }}
         run: |
           set -euo pipefail
@@ -265,6 +292,11 @@ jobs:
           if [[ "${PRERELEASE}" == "true" ]]; then
             release_flags+=(--prerelease)
           fi
+          update_files=(
+            "dist-release/${UPDATE_NAME}" "dist-release/${UPDATE_NAME}.sha256"
+            "dist-release/${UPDATE_NAME}.spdx.json" "dist-release/${UPDATE_NAME}.manifest.json"
+            "dist-release/${UPDATE_NAME}.manifest.json.sig"
+          )
 
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
             gh release upload "${RELEASE_TAG}" \
@@ -273,6 +305,7 @@ jobs:
               "dist-release/${PACKAGE_NAME}.spdx.json" \
               "dist-release/${PACKAGE_NAME}.manifest.json" \
               "dist-release/${PACKAGE_NAME}.manifest.json.sig" \
+              "${update_files[@]}" \
               --clobber
           else
             gh release create "${RELEASE_TAG}" \
@@ -281,6 +314,7 @@ jobs:
               "dist-release/${PACKAGE_NAME}.spdx.json" \
               "dist-release/${PACKAGE_NAME}.manifest.json" \
               "dist-release/${PACKAGE_NAME}.manifest.json.sig" \
+              "${update_files[@]}" \
             --title "Agent runtime Pi aarch64 ${RELEASE_TAG}" \
               --target "${GITHUB_SHA}" \
               --notes-file release-notes.md \

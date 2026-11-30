@@ -27,6 +27,8 @@ pub struct BackgroundWorkerHealth {
     pub stalled: bool,
     pub restart_count: u64,
     pub heartbeat_age_seconds: u64,
+    #[serde(default)]
+    pub last_success_age_seconds: Option<u64>,
     pub in_flight_blocking_operations: usize,
     pub last_error_code: Option<String>,
 }

@@ -26,9 +26,9 @@ fn main() {
 
 fn run() -> anyhow::Result<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let action = args
-        .first()
-        .context("action_required: prepare|verify|pack|prune|vacuum")?;
+    let action = args.first().context(
+        "action_required: prepare|verify|pack|prune|vacuum|externalize-chunks|inline-chunks|prune-sidecar",
+    )?;
     let argument = |key: &str| args.windows(2).find(|w| w[0] == key).map(|w| w[1].clone());
     let path = PathBuf::from(argument("--database").context("database_required")?);
     let flags = if action == "verify" {
@@ -90,6 +90,45 @@ fn run() -> anyhow::Result<()> {
                 "{}",
                 json!({"ok":true,"action":action,"total_rows":total,"complete":true})
             );
+        }
+        "externalize-chunks" | "inline-chunks" => {
+            ensure!(
+                args.iter().any(|arg| arg == "--offline"),
+                "event_maintenance_offline_required"
+            );
+            task_event_storage_maintenance::ensure_schema(&db)?;
+            db.pragma_update(None, "synchronous", "FULL")?;
+            db.pragma_update(None, "wal_autocheckpoint", 256)?;
+            let mut cursor = 0;
+            let mut total_rows = 0;
+            let mut total_bytes = 0;
+            loop {
+                let (last, rows, bytes) = event_json_chunks::sidecar::transfer(
+                    &mut db,
+                    action == "externalize-chunks",
+                    cursor,
+                    batch,
+                )?;
+                if rows == 0 {
+                    break;
+                }
+                cursor = last;
+                total_rows += rows;
+                total_bytes += bytes;
+            }
+            checkpoint(&db)?;
+            println!(
+                "{}",
+                json!({"ok":true,"action":action,"total_rows":total_rows,"payload_bytes":total_bytes})
+            );
+        }
+        "prune-sidecar" => {
+            ensure!(
+                args.iter().any(|arg| arg == "--offline"),
+                "event_maintenance_offline_required"
+            );
+            let rows = event_json_chunks::sidecar::prune(&mut db)?;
+            println!("{}", json!({"ok":true,"action":action,"total_rows":rows}));
         }
         "pack" => {
             task_event_storage_maintenance::ensure_schema(&db)?;
@@ -162,6 +201,7 @@ fn run() -> anyhow::Result<()> {
             let destination = PathBuf::from(argument("--output").context("output_required")?);
             ensure!(!destination.exists(), "vacuum_output_already_exists");
             checkpoint(&db)?;
+            event_json_chunks::sidecar::copy_for_vacuum(&db, &destination)?;
             db.execute(
                 "VACUUM INTO ?1",
                 [destination.to_str().context("output_path_invalid")?],

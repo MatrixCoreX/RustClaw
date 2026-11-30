@@ -3,12 +3,13 @@ mod background_workers;
 #[path = "runtime_support/worker_supervision.rs"]
 mod worker_supervision;
 pub(crate) use background_workers::{
-    spawn_channel_terminal_delivery_worker, spawn_cleanup_worker,
+    run_blocking_tick, spawn_channel_terminal_delivery_worker, spawn_cleanup_worker,
     spawn_conversation_reply_delivery_worker, spawn_schedule_worker, spawn_worker,
     trigger_scheduled_run, ManualScheduledRun,
 };
 pub(crate) use worker_supervision::{
-    background_execution_heartbeat, spawn_background_loop, ActiveTaskGuard,
+    background_execution_heartbeat, background_tick_succeeded, spawn_background_loop,
+    ActiveTaskGuard,
 };
 
 #[path = "runtime_support/dispatch_result.rs"]

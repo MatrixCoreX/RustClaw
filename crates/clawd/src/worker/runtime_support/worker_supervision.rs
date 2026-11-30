@@ -110,10 +110,7 @@ where
             match result {
                 Ok(Ok(())) => {
                     failures = 0;
-                    *monitor
-                        .last_error_code
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                    monitor.record_success();
                 }
                 Ok(Err(error)) => {
                     failures = failures.saturating_add(1);
@@ -184,6 +181,12 @@ pub(crate) fn background_execution_heartbeat() {
     }
 }
 
+pub(crate) fn background_tick_succeeded() {
+    if let Some(monitor) = current_monitor() {
+        monitor.record_success();
+    }
+}
+
 pub(super) struct BlockingOperation(Option<Arc<WorkerMonitor>>);
 impl BlockingOperation {
     pub(super) fn start() -> Self {
@@ -222,7 +225,9 @@ where
         move || {
             let future = work();
             async move {
-                if !future.await? {
+                let worked = future.await?;
+                background_tick_succeeded();
+                if !worked {
                     tokio::time::sleep(idle).await;
                 }
                 Ok(())

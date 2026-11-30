@@ -875,6 +875,10 @@ if [[ -n "$DO_DEPLOY" ]]; then
     echo "Copied UI to $NGINX_ROOT (sudo)."
   fi
   ensure_deployed_ui_readable "$NGINX_ROOT"
+  cmp -s "$DIST_DIR/index.html" "$NGINX_ROOT/index.html" || {
+    echo "Error: deployed UI index does not match the release." >&2
+    exit 1
+  }
   PROXY_UPSTREAM="$(resolve_webd_proxy_upstream)"
   NGINX_MAIN_CONF="$(nginx_main_conf_path)"
   NGINX_INCLUDE_DIR="$(nginx_include_dir_for_conf "$NGINX_CONF" "$NGINX_SITE_LINK")"

@@ -40,17 +40,24 @@ fn nni_verify_work_poll_challenge(
 }
 
 fn spawn_nni_work_poll_worker(state: AppState) {
-    tokio::spawn(async move {
-        nni_resume_work_worker(state.clone());
-        let mut failures = 0_u32;
-        loop {
+    use crate::worker::runtime_support::{background_tick_succeeded, spawn_background_loop};
+    use std::sync::atomic::AtomicU32;
+
+    nni_resume_work_worker(state.clone());
+    let failures = Arc::new(AtomicU32::new(0));
+    let worker_state = state.clone();
+    spawn_background_loop(&state, "nni_work_poll".into(), Duration::ZERO, move || {
+        let failures = failures.clone();
+        let state = worker_state.clone();
+        async move {
             // Do not abandon an issued signing challenge when a local job
             // finishes. Active-lease exchanges return immediately; the local
             // notification interrupts only the wait between renewals.
             let result = nni_work_poll_tick(&state).await;
-            let delay = match result {
+            let delay = match &result {
                 Ok(true) => {
-                    failures = 0;
+                    failures.store(0, Ordering::Relaxed);
+                    background_tick_succeeded();
                     read_nni_local_work_state(&state)
                         .ok()
                         .flatten()
@@ -58,18 +65,19 @@ fn spawn_nni_work_poll_worker(state: AppState) {
                         .map(|_| Duration::from_secs(20))
                 }
                 Ok(false) => {
-                    failures = 0;
+                    failures.store(0, Ordering::Relaxed);
+                    background_tick_succeeded();
                     Some(Duration::from_secs(5))
                 }
                 Err(error) => {
-                    failures = failures.saturating_add(1);
+                    let failure_count = failures.fetch_add(1, Ordering::Relaxed).saturating_add(1);
                     append_nni_log_event_best_effort(
                         &state,
                         "distributed_work_transport_error",
                         json!({"error_code": error.code, "network": error.network}),
                     );
                     let jitter = u64::from(uuid::Uuid::new_v4().as_bytes()[0]);
-                    Some(nni_work_poll_retry_delay(failures) + Duration::from_millis(jitter))
+                    Some(nni_work_poll_retry_delay(failure_count) + Duration::from_millis(jitter))
                 }
             };
             if let Some(delay) = delay {
@@ -78,6 +86,7 @@ fn spawn_nni_work_poll_worker(state: AppState) {
                     _ = nni_work_poll_notify().notified() => {}
                 }
             }
+            result.map(|_| true).map_err(anyhow::Error::from)
         }
     });
 }

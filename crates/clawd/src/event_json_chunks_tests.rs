@@ -1,4 +1,53 @@
 use super::*;
+
+#[test]
+fn cold_sidecar_roundtrips_and_can_reinline_for_rollback() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("runtime.db");
+    let mut db = Connection::open(&database).unwrap();
+    db.execute_batch("CREATE TABLE task_event_archive(event_json TEXT,storage_version INTEGER,storage_blob BLOB);").unwrap();
+    ensure_schema(&db).unwrap();
+    let original = serde_json::json!({"kind":"test","payload":"history".repeat(500)}).to_string();
+    db.execute(
+        "INSERT INTO task_event_archive VALUES(?1,1,NULL)",
+        [&original],
+    )
+    .unwrap();
+    assert_eq!(compact_batch(&mut db, 128).unwrap(), 1);
+    let (projection, version, reference): (String, i64, Vec<u8>) = db
+        .query_row(
+            "SELECT event_json,storage_version,storage_blob FROM task_event_archive",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    let (_, moved, bytes) = sidecar::transfer(&mut db, true, 0, 8).unwrap();
+    assert_eq!(moved, 1);
+    assert!(bytes > 0);
+    assert_eq!(sidecar::transfer(&mut db, true, 0, 8).unwrap().1, 0);
+    assert_eq!(
+        decode(&db, &projection, version, Some(&reference)).unwrap(),
+        original
+    );
+    sidecar::verify_startup(&db).unwrap();
+    let companion = sidecar::companion_path(&database);
+    let hidden = directory.path().join("missing.sqlite3");
+    std::fs::rename(&companion, &hidden).unwrap();
+    assert!(sidecar::verify_startup(&db).is_err());
+    assert!(decode(&db, &projection, version, Some(&reference)).is_err());
+    std::fs::rename(&hidden, &companion).unwrap();
+    let (cursor, inlined, _) = sidecar::transfer(&mut db, false, 0, 8).unwrap();
+    assert_eq!(inlined, 1);
+    assert_eq!(sidecar::transfer(&mut db, false, cursor, 8).unwrap().1, 0);
+    assert_eq!(sidecar::prune(&mut db).unwrap(), 1);
+    std::fs::remove_file(companion).unwrap();
+    sidecar::verify_startup(&db).unwrap();
+    assert_eq!(
+        decode(&db, &projection, version, Some(&reference)).unwrap(),
+        original
+    );
+}
+
 #[test]
 fn chunks_preserve_original_json_and_detect_tampering_and_missing_references() {
     let mut db = Connection::open_in_memory().unwrap();

@@ -36,7 +36,7 @@ pub(crate) fn batch(db: &mut Connection) -> anyhow::Result<Report> {
     let rows = tx
         .prepare(
             "SELECT rowid,length(payload_json) + COALESCE(length(storage_blob),0)
-             FROM task_event_chunks WHERE rowid>?1 ORDER BY rowid LIMIT ?2",
+             FROM task_event_chunks WHERE rowid>?1 AND storage_version IN (1,2) ORDER BY rowid LIMIT ?2",
         )?
         .query_map(params![start, ROWS_PER_BATCH], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, usize>(1)?))

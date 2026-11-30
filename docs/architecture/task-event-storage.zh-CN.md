@@ -75,3 +75,18 @@ WAL checkpoint 成功，先保存可恢复的数据库备份与对应旧程序�
 维护工具 `verify` 返回 `fingerprint_version=2`：任务结果使用完整还原、排序后的 JSON
 计算逻辑摘要，事件归档和其他列保持原有字节与摘要规则。必须在可恢复备份和停机栅栏下
 核对迁移前后结果。回滚旧宿主时需配套恢复迁移前数据库，不能只回滚二进制。
+
+## 将冷事件正文移出主数据库
+
+在已核对、可恢复的数据库副本上，先运行 `verify`，再运行
+`externalize-chunks --offline --database PATH`。正文进入同目录的
+`PATH.cold-events.sqlite3`，主库保留摘要、索引和引用。每批先将正文写入外置库
+并校验，再提交主库引用。重复执行会跳过已完成的批次。运行时不会自动开启迁移。
+
+外置后再次运行 `verify`。所有逻辑摘要应与迁移前一致。需要归还主库空闲页时，
+使用 `vacuum --database PATH --output NEW_PATH` 生成配套的两份数据库，然后
+重新校验。运行和恢复时必须使用同一代的主库与外置库。检查点会纳入两份文件。
+
+离线执行 `prune-sidecar --offline --database PATH` 可清除无主库引用的正文。
+回退旧程序前，可在同一副本执行 `inline-chunks --offline --database PATH`，
+并通过 `verify` 确认正文已完整返回主库，数据库兼容版本恢复为 0。

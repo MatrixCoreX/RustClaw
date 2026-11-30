@@ -32,17 +32,24 @@ fn nni_heartbeat_worker_sleep_seconds(next_due_at_ts: Option<u64>, now: u64) -> 
 }
 
 pub(crate) fn spawn_nni_heartbeat_worker(state: AppState) {
+    use crate::worker::runtime_support::{background_tick_succeeded, spawn_background_loop};
+
     spawn_nni_work_poll_worker(state.clone());
-    tokio::spawn(async move {
-        loop {
+    let worker_state = state.clone();
+    spawn_background_loop(&state, "nni_heartbeat".into(), Duration::ZERO, move || {
+        let state = worker_state.clone();
+        async move {
             let force_immediate =
                 nni_heartbeat_immediate_request_flag().swap(false, Ordering::AcqRel);
-            if let Err(err) = nni_heartbeat_tick(&state, force_immediate).await {
+            let result = nni_heartbeat_tick(&state, force_immediate).await;
+            if let Err(err) = &result {
                 append_nni_log_event_best_effort(
                     &state,
                     "heartbeat_tick_error",
                     json!({"error": err.to_string()}),
                 );
+            } else {
+                background_tick_succeeded();
             }
             let now = u64::try_from(current_unix_ts()).unwrap_or_default();
             let next_due_at_ts = read_nni_config(&state)
@@ -55,6 +62,7 @@ pub(crate) fn spawn_nni_heartbeat_worker(state: AppState) {
                 ))) => {}
                 _ = nni_heartbeat_worker_notify().notified() => {}
             }
+            result.map(|()| true)
         }
     });
 }

@@ -17,6 +17,7 @@ RESTART_MODE="auto"
 CHECK_ONLY=0
 FORCE=0
 PACKAGE_MODE=0
+FULL_RELEASE=0
 LOCAL_RELEASE_DIR=""
 KEEP_BACKUPS=1
 SYSTEMD_UNIT="${APP_SERVICE_NAME}.service"
@@ -33,6 +34,8 @@ PACKAGE_MODE_ORIGINAL_MOVED=0
 PACKAGE_MODE_COMMITTED=0
 RESTART_ATTEMPTED=0
 RUNTIME_WAS_ACTIVE=0
+READINESS_TOOL=""
+DATABASE_EPOCH=""
 MANAGED_PATHS_FILE=""
 EXISTING_PATHS_FILE=""
 NEW_CONFIG_PATHS_FILE=""
@@ -63,6 +66,8 @@ Options:
   --package-mode
       Atomically replace a source checkout with the verified Release package.
       Persistent runtime state is preserved and the source tree is backed up.
+  --full
+      Select the full Pi release, including optional offline Python packages.
   --local-release-dir DIR
       Install from one signed Release bundle already present in DIR. This is
       used by the macOS desktop package and performs no Release download.
@@ -145,6 +150,11 @@ while [[ $# -gt 0 ]]; do
       ;;
     --package-mode)
       PACKAGE_MODE=1
+      FORCE=1
+      shift
+      ;;
+    --full)
+      FULL_RELEASE=1
       FORCE=1
       shift
       ;;
@@ -442,6 +452,7 @@ restart_runtime() {
 
 rollback_deployment() {
   [[ "$DEPLOY_STARTED" -eq 1 && "$DEPLOY_COMMITTED" -eq 0 ]] || return 0
+  rollback_database_compatible || return 0
   printf 'release_deploy_rollback=%s\n' "${BACKUP_DIR:-unavailable}" >&2
   set +e
   if [[ -n "$MANAGED_PATHS_FILE" && -f "$MANAGED_PATHS_FILE" ]]; then
@@ -459,6 +470,7 @@ rollback_deployment() {
       rm -f "$ROOT_DIR/$relative"
     done < "$NEW_CONFIG_PATHS_FILE"
   fi
+  restore_deployed_ui
   if [[ "$RESTART_ATTEMPTED" -eq 1 ]]; then
     restart_runtime >/dev/null 2>&1 || true
   fi
@@ -467,13 +479,40 @@ rollback_deployment() {
 
 rollback_package_mode() {
   [[ "$PACKAGE_MODE_ORIGINAL_MOVED" -eq 1 && "$PACKAGE_MODE_COMMITTED" -eq 0 ]] || return 0
+  rollback_database_compatible || return 0
   printf 'release_package_rollback=%s\n' "${BACKUP_DIR:-unavailable}" >&2
   set +e
   rm -rf "$ROOT_DIR"
   if [[ -n "$BACKUP_DIR" && -d "$BACKUP_DIR" ]]; then
     mv "$BACKUP_DIR" "$ROOT_DIR"
   fi
+  restore_deployed_ui
+  if [[ "$RESTART_ATTEMPTED" -eq 1 ]]; then
+    restart_runtime >/dev/null 2>&1 || true
+  fi
   set -e
+}
+
+restore_deployed_ui() {
+  if [[ -x "$ROOT_DIR/build-ui-nginx.sh" && -f "$ROOT_DIR/UI/dist/index.html" ]]; then
+    "$ROOT_DIR/build-ui-nginx.sh" --copy-if-configured ||
+      printf 'release_rollback_warning=ui_restore_failed\n' >&2
+  fi
+}
+
+rollback_database_compatible() {
+  [[ -n "$READINESS_TOOL" && -n "$DATABASE_EPOCH" && -d "$ROOT_DIR" ]] || return 0
+  if ! python3 "$READINESS_TOOL" schema --root "$ROOT_DIR" --epoch "$DATABASE_EPOCH"; then
+    printf 'release_rollback_blocked=database_epoch_unverified\n' >&2
+    return 1
+  fi
+}
+
+verify_restarted_release() {
+  if [[ -n "$READINESS_TOOL" ]]; then
+    python3 "$READINESS_TOOL" verify --root "$ROOT_DIR" --commit "$MANIFEST_COMMIT" \
+      --epoch "$DATABASE_EPOCH" || die "release_readiness_failed"
+  fi
 }
 
 cleanup() {
@@ -505,31 +544,39 @@ printf 'release_repo=%s\n' "$REPOSITORY"
 printf 'release_platform=%s\n' "$PLATFORM"
 
 RELEASE_META="$WORK_DIR/release-meta.json"
+PREFER_COMPACT=0
+if [[ "$PLATFORM" == "pi-aarch64" && "$PACKAGE_MODE" -eq 0 && "$FULL_RELEASE" -eq 0 && \
+      -f "$ROOT_DIR/.release-manifest-digest" ]]; then
+  PREFER_COMPACT=1
+fi
 if [[ -n "$LOCAL_RELEASE_DIR" ]]; then
   python3 - \
     "$LOCAL_RELEASE_DIR" \
     "$RELEASE_PREFIX" \
     "$ASSET_PREFIX" \
     "$REQUESTED_TAG" \
-    "$APP_RELEASE_ARTIFACT_ID" > "$RELEASE_META" <<'PY'
+    "$APP_RELEASE_ARTIFACT_ID" \
+    "$PREFER_COMPACT" > "$RELEASE_META" <<'PY'
 import json
 from pathlib import Path
 import re
 import sys
 
-source, release_prefix, asset_prefix, requested_tag, app_id = sys.argv[1:]
+source, release_prefix, asset_prefix, requested_tag, app_id, compact = sys.argv[1:]
 root = Path(source).resolve(strict=True)
+update_prefix = f"{app_id}-update-{release_prefix}"
 archives = sorted(
     path for path in root.iterdir()
     if path.is_file()
     and not path.is_symlink()
-    and path.name.startswith(asset_prefix)
+    and (path.name.startswith(asset_prefix) or compact == "1" and path.name.startswith(update_prefix))
     and path.name.endswith(".tar.gz")
 )
 if len(archives) != 1:
     raise SystemExit(f"local release directory must contain one {asset_prefix}*.tar.gz archive")
 archive = archives[0]
-derived_tag = archive.name[len(app_id) + 1 : -len(".tar.gz")]
+prefix = f"{app_id}-update-" if archive.name.startswith(update_prefix) else f"{app_id}-"
+derived_tag = archive.name[len(prefix) : -len(".tar.gz")]
 if requested_tag and requested_tag != derived_tag:
     raise SystemExit("requested local release tag does not match the archive")
 tag = requested_tag or derived_tag
@@ -567,12 +614,13 @@ else
     "$RELEASE_PREFIX" \
     "$ASSET_PREFIX" \
     "$REQUESTED_TAG" \
-    "$APP_RELEASE_ARTIFACT_ID" > "$RELEASE_META" <<'PY'
+    "$APP_RELEASE_ARTIFACT_ID" \
+    "$PREFER_COMPACT" > "$RELEASE_META" <<'PY'
 import json
 from pathlib import Path
 import sys
 
-source, release_prefix, asset_prefix, requested_tag, app_id = sys.argv[1:]
+source, release_prefix, asset_prefix, requested_tag, app_id, compact = sys.argv[1:]
 releases = json.loads(Path(source).read_text(encoding="utf-8"))
 if not isinstance(releases, list):
     raise SystemExit("release metadata is not a list")
@@ -626,6 +674,12 @@ for release in releases:
         )
     }
     archive_names = set(direct_archives) | set(part_manifests)
+    update = f"{app_id}-update-{tag}.tar.gz"
+    if compact == "1" and all(update + suffix in assets_by_name for suffix in (
+        "", ".sha256", ".manifest.json", ".manifest.json.sig", ".spdx.json",
+    )):
+        archive_names = {update}
+        direct_archives[update] = assets_by_name[update]
     if len(archive_names) != 1:
         continue
     archive_name = next(iter(archive_names))
@@ -823,6 +877,7 @@ import sys
 print(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))["release"]["version"])
 PY
 )"
+MANIFEST_COMMIT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["release"]["commit"])' "$MANIFEST_RECORD")"
 
 EXPECTED_HASH="$(awk 'NR == 1 {print tolower($1)}' "$CHECKSUM_PATH")"
 [[ "$EXPECTED_HASH" =~ ^[0-9a-f]{64}$ ]] || die "invalid_release_checksum_file"
@@ -894,12 +949,26 @@ if [[ -d "$EXTRACT_DIR/$APP_RELEASE_ARTIFACT_ID" ]]; then
 else
   die "release_package_root_missing:$APP_RELEASE_ARTIFACT_ID"
 fi
+if [[ -f "$PACKAGE_DIR/scripts/security/release-compact-update.json" ]]; then
+  [[ "$PREFER_COMPACT" -eq 1 && "$ARCHIVE_NAME" == "$APP_RELEASE_ARTIFACT_ID-update-$TAG.tar.gz" ]] ||
+    die "compact_release_requires_existing_pi_installation"
+  printf 'release_profile=compact_update\n'
+elif [[ "$ARCHIVE_NAME" == "$APP_RELEASE_ARTIFACT_ID-update-$TAG.tar.gz" ]]; then
+  die "compact_release_manifest_missing"
+fi
 [[ "$(head -n 1 "$PACKAGE_DIR/VERSION" | tr -d '\r\n')" == "$MANIFEST_VERSION" ]] ||
   die "release_package_version_manifest_mismatch"
 [[ -x "$PACKAGE_DIR/target/release/clawd" ]] ||
   die "release_package_missing_clawd"
 python3 "$SCRIPT_DIR/scripts/verify_release_binary.py" \
   "$PACKAGE_DIR/target/release/clawd" "$RUST_TARGET"
+
+if [[ -f "$PACKAGE_DIR/scripts/security/release-db-compatibility.json" ]]; then
+  READINESS_TOOL="$PACKAGE_DIR/scripts/release_readiness.py"
+  [[ -f "$READINESS_TOOL" ]] || die "release_readiness_tool_missing"
+  DATABASE_EPOCH="$(python3 "$READINESS_TOOL" preflight --root "$ROOT_DIR" \
+    --package "$PACKAGE_DIR" --commit "$MANIFEST_COMMIT")" || die "release_readiness_preflight_failed"
+fi
 
 # Drop only our download after admission, before backup and atomic-copy peaks.
 # A caller-supplied signed bundle remains available for reuse and recovery.
@@ -1381,6 +1450,7 @@ PY
     printf 'runtime_restart=deferred\n'
   elif [[ "$RUNTIME_WAS_ACTIVE" -eq 1 || "$RESTART_MODE" == "always" ]]; then
     restart_runtime
+    verify_restarted_release
   else
     printf 'runtime_restart=skipped_inactive\n'
   fi
@@ -1627,6 +1697,7 @@ if [[ "$RESTART_MODE" == "none" ]]; then
   printf 'runtime_restart=deferred\n'
 elif [[ "$RUNTIME_WAS_ACTIVE" -eq 1 || "$RESTART_MODE" == "always" ]]; then
   restart_runtime
+  verify_restarted_release
 else
   printf 'runtime_restart=skipped_inactive\n'
 fi
