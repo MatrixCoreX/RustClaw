@@ -364,19 +364,16 @@ async fn nni_rewards(
     headers: HeaderMap,
     Query(query): Query<NniRequestRecordsQuery>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    let identity = match require_ui_admin(&state, &headers) {
-        Ok(identity) => identity,
-        Err((status, Json(resp))) => {
-            return (
-                status,
-                Json(ApiResponse {
-                    ok: resp.ok,
-                    data: None,
-                    error: resp.error,
-                }),
-            );
-        }
-    };
+    if let Err((status, Json(resp))) = require_ui_admin(&state, &headers) {
+        return (
+            status,
+            Json(ApiResponse {
+                ok: resp.ok,
+                data: None,
+                error: resp.error,
+            }),
+        );
+    }
     let config = match read_nni_config(&state) {
         Ok(config) => config,
         Err(err) => {
@@ -407,7 +404,6 @@ async fn nni_rewards(
                 &state,
                 node_url,
                 &device_pubkey,
-                &identity.user_key,
                 page,
                 per_page,
             )
@@ -444,7 +440,6 @@ async fn query_nni_rewards_for_node(
     state: &AppState,
     node_url: &str,
     device_pubkey: &str,
-    user_key: &str,
     page: usize,
     per_page: usize,
 ) -> Result<Value, Value> {
@@ -456,7 +451,7 @@ async fn query_nni_rewards_for_node(
         .timeout(nni_remote_api_timeout())
         .json(&NniRemoteRewardQueryRequest {
             device_pubkey: device_pubkey.to_string(),
-            client_user_key: user_key.to_string(),
+            client_user_key: NNI_CONTROL_CLIENT_ID.to_string(),
         })
         .send()
         .await

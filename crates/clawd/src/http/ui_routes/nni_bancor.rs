@@ -730,19 +730,16 @@ async fn nni_financial_account(
     query: NniRequestRecordsQuery,
     scope: NniFinancialNodeScope,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    let identity = match require_ui_admin(&state, &headers) {
-        Ok(identity) => identity,
-        Err((status, Json(resp))) => {
-            return (
-                status,
-                Json(ApiResponse {
-                    ok: resp.ok,
-                    data: None,
-                    error: resp.error,
-                }),
-            )
-        }
-    };
+    if let Err((status, Json(resp))) = require_ui_admin(&state, &headers) {
+        return (
+            status,
+            Json(ApiResponse {
+                ok: resp.ok,
+                data: None,
+                error: resp.error,
+            }),
+        )
+    }
     let config = match read_nni_config(&state) {
         Ok(config) => config,
         Err(err) => {
@@ -766,7 +763,6 @@ async fn nni_financial_account(
                 &state,
                 node_url,
                 &device_pubkey,
-                &identity.user_key,
                 page,
                 per_page,
             )
@@ -800,7 +796,6 @@ async fn query_nni_bancor_account_for_node(
     state: &AppState,
     node_url: &str,
     device_pubkey: &str,
-    user_key: &str,
     page: usize,
     per_page: usize,
 ) -> Result<Value, Value> {
@@ -809,7 +804,7 @@ async fn query_nni_bancor_account_for_node(
         .timeout(nni_remote_api_timeout())
         .json(&NniBancorAuthenticatedRequest {
             device_pubkey: device_pubkey.to_string(),
-            client_user_key: user_key.to_string(),
+            client_user_key: NNI_CONTROL_CLIENT_ID.to_string(),
         }).send().await
         .map_err(|err| json!({"node_url": node_url, "error_code": "nni_bancor_account_request_network_failed", "detail": err.to_string(), "retryable": true}))?;
     let status = request_response.status();
@@ -867,19 +862,16 @@ async fn nni_bancor_trade(
     headers: HeaderMap,
     Json(mut request): Json<NniBancorTradeRequest>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    let identity = match require_ui_admin(&state, &headers) {
-        Ok(identity) => identity,
-        Err((status, Json(resp))) => {
-            return (
-                status,
-                Json(ApiResponse {
-                    ok: resp.ok,
-                    data: None,
-                    error: resp.error,
-                }),
-            )
-        }
-    };
+    if let Err((status, Json(resp))) = require_ui_admin(&state, &headers) {
+        return (
+            status,
+            Json(ApiResponse {
+                ok: resp.ok,
+                data: None,
+                error: resp.error,
+            }),
+        )
+    }
     request.side = match normalize_bancor_side(&request.side) {
         Ok(side) => side.to_string(),
         Err(error) => {
@@ -1109,7 +1101,7 @@ async fn nni_bancor_trade(
             device_pubkey: device_pubkey.clone(),
             asset_owner_pubkey: asset_owner_pubkey.clone(),
             authorization_mode: authorization_mode.to_string(),
-            client_user_key: identity.user_key.clone(),
+            client_user_key: NNI_CONTROL_CLIENT_ID.to_string(),
             side: request.side.clone(),
             input_amount: request.input_amount.clone(),
             slippage_bps,

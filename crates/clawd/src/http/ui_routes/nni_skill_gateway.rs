@@ -409,7 +409,6 @@ fn nni_skill_remote_error_code(response: &ApiResponse<Value>) -> String {
 
 async fn nni_skill_rewards_data(
     state: &AppState,
-    user_key: &str,
     limit: usize,
 ) -> Result<Value, NniSkillDomainError> {
     let config = read_nni_config(state).map_err(|error| {
@@ -433,7 +432,7 @@ async fn nni_skill_rewards_data(
         .map_err(|(status, error, data)| NniSkillDomainError::new(status, error, false, data))?;
     let mut attempts = Vec::new();
     for node_url in nni_selected_remote_nodes(&config) {
-        match query_nni_rewards_for_node(state, node_url, &device_pubkey, user_key, 1, limit).await {
+        match query_nni_rewards_for_node(state, node_url, &device_pubkey, 1, limit).await {
             Ok(mut data) => {
                 if let Some(object) = data.as_object_mut() {
                     object.insert("node_url".to_string(), Value::String(node_url.clone()));
@@ -711,7 +710,6 @@ fn nni_skill_reward_apr_projection(
 
 async fn nni_skill_bancor_account_data(
     state: &AppState,
-    user_key: &str,
     limit: usize,
 ) -> Result<Value, NniSkillDomainError> {
     let config = read_nni_config(state).map_err(|error| {
@@ -739,7 +737,6 @@ async fn nni_skill_bancor_account_data(
             state,
             node_url,
             &device_pubkey,
-            user_key,
             1,
             limit,
         )
@@ -1255,13 +1252,9 @@ async fn nni_skill_heartbeat_now(state: &AppState) -> Result<Value, NniSkillDoma
 
 async fn execute_internal_nni_action(
     state: &AppState,
-    token_ctx: &InternalSkillTokenContext,
+    _token_ctx: &InternalSkillTokenContext,
     request: &InternalNniActionRequest,
 ) -> Result<Value, NniSkillDomainError> {
-    let user_key = token_ctx
-        .user_key
-        .clone()
-        .unwrap_or_else(|| format!("nni-task:{}", token_ctx.task_id));
     match request.action {
         InternalNniAction::Status => {
             let device = nni_device_snapshot(state, false).await;
@@ -1301,7 +1294,6 @@ async fn execute_internal_nni_action(
             nni_skill_require_signer(&device)?;
             nni_skill_rewards_data(
                 state,
-                &user_key,
                 nni_skill_limit(request.limit, 20, 100)?,
             )
             .await
@@ -1319,7 +1311,7 @@ async fn execute_internal_nni_action(
                 .pre_dispatch(Some("replan_arguments"))
             })?;
             let (rewards, market) = tokio::try_join!(
-                nni_skill_rewards_data(state, &user_key, 1),
+                nni_skill_rewards_data(state, 1),
                 nni_skill_public_node_data(state, "bancor/market", None),
             )?;
             validate_bancor_market_response(&market).map_err(|error| {
@@ -1354,7 +1346,6 @@ async fn execute_internal_nni_action(
             nni_skill_require_signer(&device)?;
             nni_skill_bancor_account_data(
                 state,
-                &user_key,
                 nni_skill_limit(request.limit, 20, 100)?,
             )
             .await

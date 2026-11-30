@@ -2,6 +2,7 @@ const NNI_HEARTBEAT_INTERVAL_SECONDS: u64 = 9 * 60 + 50;
 const NNI_HEARTBEAT_POLL_SECONDS: u64 = 60;
 const NNI_HEARTBEAT_NETWORK_RETRY_LIMIT: usize = 3;
 const NNI_HEARTBEAT_NETWORK_RETRY_DELAY_SECONDS: u64 = 2;
+const NNI_CONTROL_CLIENT_ID: &str = "agent-nni-control";
 const NNI_HEARTBEAT_USER_KEY: &str = "clawd-nni-heartbeat";
 const NNI_HEARTBEAT_ERROR_HISTORY_LIMIT: usize = 200;
 const NNI_RUNTIME_CONFIG_SCHEMA_VERSION: u32 = 2;
@@ -405,23 +406,19 @@ async fn nni_join_request(
     headers: HeaderMap,
     Json(req): Json<NniLocalJoinRequest>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    let identity = match require_ui_admin(&state, &headers) {
-        Ok(identity) => identity,
-        Err((status, Json(resp))) => {
-            return (
-                status,
-                Json(ApiResponse {
-                    ok: resp.ok,
-                    data: None,
-                    error: resp.error,
-                }),
-            );
-        }
-    };
+    if let Err((status, Json(resp))) = require_ui_admin(&state, &headers) {
+        return (
+            status,
+            Json(ApiResponse {
+                ok: resp.ok,
+                data: None,
+                error: resp.error,
+            }),
+        );
+    }
 
     let node_url = if req.node_url.trim().is_empty() {
         let mut record = nni_request_record("nni_join", "failed");
-        record.user_key = Some(identity.user_key.clone());
         record.error_code = Some("nni_remote_node_required".to_string());
         record.created_at_ts = Some(u64::try_from(current_unix_ts()).unwrap_or_default());
         record_nni_request_event(&state, record);
@@ -435,7 +432,6 @@ async fn nni_join_request(
             Ok(url) => url,
             Err(err) => {
                 let mut record = nni_request_record("nni_join", "failed");
-                record.user_key = Some(identity.user_key.clone());
                 record.error_code = Some(err.to_string());
                 record.created_at_ts =
                     Some(u64::try_from(current_unix_ts()).unwrap_or_default());
@@ -492,7 +488,6 @@ async fn nni_join_request(
         Ok(pubkey) => pubkey,
         Err((status, error, data)) => {
             let mut record = nni_request_record("nni_join", "failed");
-            record.user_key = Some(identity.user_key.clone());
             record.compliant = Some(false);
             record.error_code = Some(error.to_string());
             record.created_at_ts = Some(u64::try_from(current_unix_ts()).unwrap_or_default());
@@ -511,7 +506,7 @@ async fn nni_join_request(
             .timeout(nni_remote_api_timeout())
             .json(&NniRemoteJoinRequest {
                 device_pubkey: device_pubkey.clone(),
-                client_user_key: identity.user_key.clone(),
+                client_user_key: NNI_CONTROL_CLIENT_ID.to_string(),
                 asset_owner_pubkey: asset_owner_pubkey.clone(),
                 replace_existing_owner: req.replace_existing_owner,
             })
@@ -535,7 +530,6 @@ async fn nni_join_request(
                             .and_then(|data| data.get("task_id"))
                             .and_then(Value::as_str)
                             .map(str::to_string);
-                        record.user_key = Some(identity.user_key.clone());
                         record.device_pubkey = Some(device_pubkey.clone());
                         record.node_url = Some(node_url.clone());
                         record.created_at_ts =
@@ -567,7 +561,6 @@ async fn nni_join_request(
                             .and_then(|data| data.get("task_id"))
                             .and_then(Value::as_str)
                             .map(str::to_string);
-                        record.user_key = Some(identity.user_key.clone());
                         record.device_pubkey = Some(device_pubkey.clone());
                         record.node_url = Some(node_url.clone());
                         record.compliant = Some(false);
@@ -628,7 +621,6 @@ async fn nni_join_request(
                     }
                     Err(err) => {
                         let mut record = nni_request_record("nni_join", "failed");
-                        record.user_key = Some(identity.user_key.clone());
                         record.device_pubkey = Some(device_pubkey.clone());
                         record.node_url = Some(node_url.clone());
                         record.compliant = Some(false);
@@ -646,7 +638,6 @@ async fn nni_join_request(
             }
             Err(err) => {
                 let mut record = nni_request_record("nni_join", "failed");
-                record.user_key = Some(identity.user_key.clone());
                 record.device_pubkey = Some(device_pubkey.clone());
                 record.node_url = Some(node_url.clone());
                 record.compliant = Some(false);
@@ -676,26 +667,22 @@ async fn nni_join_verify(
     headers: HeaderMap,
     Json(req): Json<NniLocalJoinVerifyRequest>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    let identity = match require_ui_admin(&state, &headers) {
-        Ok(identity) => identity,
-        Err((status, Json(resp))) => {
-            return (
-                status,
-                Json(ApiResponse {
-                    ok: resp.ok,
-                    data: None,
-                    error: resp.error,
-                }),
-            );
-        }
-    };
+    if let Err((status, Json(resp))) = require_ui_admin(&state, &headers) {
+        return (
+            status,
+            Json(ApiResponse {
+                ok: resp.ok,
+                data: None,
+                error: resp.error,
+            }),
+        );
+    }
 
     let node_url = match normalize_nni_node_url(&req.node_url) {
         Ok(url) => url,
         Err(err) => {
             let mut record = nni_request_record("nni_join", "failed");
             record.task_id = Some(req.task_id.trim().to_string()).filter(|value| !value.is_empty());
-            record.user_key = Some(identity.user_key.clone());
             record.error_code = Some(err.to_string());
             record.created_at_ts = Some(u64::try_from(current_unix_ts()).unwrap_or_default());
             record.signature_present = !req.signature.trim().is_empty();
@@ -822,7 +809,6 @@ async fn nni_join_verify(
                         .or_else(|| {
                             Some(req.task_id.trim().to_string()).filter(|value| !value.is_empty())
                         });
-                    record.user_key = Some(identity.user_key.clone());
                     record.device_pubkey = data_ref
                         .and_then(|data| data.get("device_pubkey"))
                         .and_then(Value::as_str)
@@ -853,7 +839,6 @@ async fn nni_join_verify(
                     let mut record = nni_request_record("nni_join", "failed");
                     record.task_id =
                         Some(req.task_id.trim().to_string()).filter(|value| !value.is_empty());
-                    record.user_key = Some(identity.user_key.clone());
                     record.node_url = Some(node_url);
                     record.compliant = Some(false);
                     record.error_code = Some("nni_remote_bad_response".to_string());
@@ -873,7 +858,6 @@ async fn nni_join_verify(
         Err(err) => {
             let mut record = nni_request_record("nni_join", "failed");
             record.task_id = Some(req.task_id.trim().to_string()).filter(|value| !value.is_empty());
-            record.user_key = Some(identity.user_key);
             record.node_url = Some(node_url);
             record.compliant = Some(false);
             record.error_code = Some("nni_remote_request_failed".to_string());
@@ -895,19 +879,16 @@ async fn nni_owner_recover(
     headers: HeaderMap,
     Json(req): Json<NniOwnerRecoveryRequest>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    let identity = match require_ui_admin(&state, &headers) {
-        Ok(identity) => identity,
-        Err((status, Json(resp))) => {
-            return (
-                status,
-                Json(ApiResponse {
-                    ok: resp.ok,
-                    data: None,
-                    error: resp.error,
-                }),
-            );
-        }
-    };
+    if let Err((status, Json(resp))) = require_ui_admin(&state, &headers) {
+        return (
+            status,
+            Json(ApiResponse {
+                ok: resp.ok,
+                data: None,
+                error: resp.error,
+            }),
+        );
+    }
     let node_url = match normalize_nni_node_url(&req.node_url) {
         Ok(value) => value,
         Err(error) => {
@@ -1055,7 +1036,7 @@ async fn nni_owner_recover(
         .json(&NniRemoteOwnerRecoveryRequest {
             asset_owner_pubkey: owner_pubkey.clone(),
             new_device_pubkey: device_pubkey.clone(),
-            client_user_key: identity.user_key,
+            client_user_key: NNI_CONTROL_CLIENT_ID.to_string(),
         })
         .send()
         .await
@@ -1191,19 +1172,16 @@ async fn nni_owner_unbind_request(
     headers: HeaderMap,
     Json(req): Json<NniOwnerUnbindRequest>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    let identity = match require_ui_admin(&state, &headers) {
-        Ok(identity) => identity,
-        Err((status, Json(resp))) => {
-            return (
-                status,
-                Json(ApiResponse {
-                    ok: resp.ok,
-                    data: None,
-                    error: resp.error,
-                }),
-            );
-        }
-    };
+    if let Err((status, Json(resp))) = require_ui_admin(&state, &headers) {
+        return (
+            status,
+            Json(ApiResponse {
+                ok: resp.ok,
+                data: None,
+                error: resp.error,
+            }),
+        );
+    }
     if let Err(error) = clear_nni_asset_owner_binding(&state) {
         return nni_join_error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1235,7 +1213,7 @@ async fn nni_owner_unbind_request(
         .timeout(nni_remote_api_timeout())
         .json(&NniRemoteOwnerUnbindRequest {
             device_pubkey,
-            client_user_key: identity.user_key,
+            client_user_key: NNI_CONTROL_CLIENT_ID.to_string(),
         })
         .send()
         .await

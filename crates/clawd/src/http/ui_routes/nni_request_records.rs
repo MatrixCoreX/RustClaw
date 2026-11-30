@@ -7,7 +7,7 @@ struct NniRequestRecord {
     request_kind: String,
     #[serde(default)]
     task_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_nni_request_client_label")]
     user_key: Option<String>,
     #[serde(default)]
     device_pubkey: Option<String>,
@@ -24,6 +24,14 @@ struct NniRequestRecord {
     signature_present: bool,
     #[serde(default)]
     challenge_present: bool,
+}
+
+fn deserialize_nni_request_client_label<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?
+        .filter(|value| matches!(value.as_str(), NNI_HEARTBEAT_USER_KEY | NNI_CONTROL_CLIENT_ID)))
 }
 
 fn nni_request_record(request_kind: &str, status: &str) -> NniRequestRecord {
@@ -58,6 +66,9 @@ fn write_nni_request_record(state: &AppState, mut record: NniRequestRecord) -> a
     if record.created_at_ts.is_none() {
         record.created_at_ts = Some(u64::try_from(current_unix_ts()).unwrap_or_default());
     }
+    record.user_key = record
+        .user_key
+        .filter(|value| matches!(value.as_str(), NNI_HEARTBEAT_USER_KEY | NNI_CONTROL_CLIENT_ID));
     append_nni_log_event(state, "request_record", serde_json::to_value(record)?)
 }
 

@@ -922,6 +922,29 @@ fn nni_unbind_wire_contract_uses_only_the_device_signature() {
 }
 
 #[test]
+fn nni_request_history_redacts_local_credentials() {
+    let workspace = NniRuntimeStateTestWorkspace::new("history-redaction");
+    let state = workspace.state();
+    let secret = "fixture-local-admin-credential";
+    let mut legacy = nni_request_record("nni_join", "accepted");
+    legacy.user_key = Some(secret.to_string());
+    append_nni_log_event(&state, "request_record", serde_json::to_value(&legacy).unwrap()).unwrap();
+    let from_disk = read_nni_request_records(&state).unwrap();
+    assert_eq!(from_disk.len(), 1);
+    assert!(from_disk[0].user_key.is_none());
+    assert_ne!(serde_json::to_value(&from_disk[0]).unwrap()["user_key"], secret);
+
+    clear_nni_request_records(&state).unwrap();
+    write_nni_request_record(&state, legacy).unwrap();
+    let raw = std::fs::read_to_string(nni_log_path(&state)).unwrap();
+    assert!(!raw.contains(secret));
+    let mut heartbeat = nni_request_record("nni_heartbeat", "accepted");
+    heartbeat.user_key = Some(NNI_HEARTBEAT_USER_KEY.to_string());
+    write_nni_request_record(&state, heartbeat).unwrap();
+    assert!(std::fs::read_to_string(nni_log_path(&state)).unwrap().contains(NNI_HEARTBEAT_USER_KEY));
+}
+
+#[test]
 fn nni_history_clear_operations_do_not_mutate_config() {
     let workspace = NniRuntimeStateTestWorkspace::new("history-clear");
     let config = concat!(

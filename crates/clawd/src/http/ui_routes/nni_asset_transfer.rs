@@ -540,19 +540,16 @@ async fn nni_asset_transfer(
     headers: HeaderMap,
     Json(request): Json<NniAssetTransferRequest>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    let identity = match require_ui_admin(&state, &headers) {
-        Ok(identity) => identity,
-        Err((status, Json(resp))) => {
-            return (
-                status,
-                Json(ApiResponse {
-                    ok: resp.ok,
-                    data: None,
-                    error: resp.error,
-                }),
-            )
-        }
-    };
+    if let Err((status, Json(resp))) = require_ui_admin(&state, &headers) {
+        return (
+            status,
+            Json(ApiResponse {
+                ok: resp.ok,
+                data: None,
+                error: resp.error,
+            }),
+        )
+    }
     let asset = match normalize_asset_transfer_asset(&request.asset) {
         Ok(value) => value,
         Err(error) => {
@@ -796,7 +793,7 @@ async fn nni_asset_transfer(
                 .then(|| from_owner_pubkey.clone()),
             to_asset_owner_pubkey: to_owner_pubkey.clone(),
             authorization_mode: authorization_mode.to_string(),
-            client_user_key: identity.user_key.clone(),
+            client_user_key: NNI_CONTROL_CLIENT_ID.to_string(),
             asset: asset.to_string(),
             amount: amount.clone(),
             signing_payload_schema_version: NNI_ASSET_TRANSFER_SIGNING_SCHEMA_VERSION,
