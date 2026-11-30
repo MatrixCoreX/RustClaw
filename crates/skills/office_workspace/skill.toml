@@ -3,7 +3,7 @@ schema_version = 2
 
 [package]
 name = "office_workspace"
-version = "0.2.0"
+version = "0.2.1"
 description = "Authoritatively inspect and validate DOCX, XLSX, and PPTX package structure and integrity, including unavailable inputs that require structured Office failures; also read, create, preview, and transactionally edit Office artifacts."
 protocol = "agent-jsonl-v1"
 supported_os = ["linux", "macos"]
@@ -73,3 +73,32 @@ output_fields = []
 [capability_request.evidence_contract]
 required = false
 selectors = []
+
+[aipp]
+schema_version = 1
+renderer = "workbench_v1"
+data_contract = "owned_workbench_jobs_v1"
+icon = "files"
+default_locale = "en"
+titles = { en = "Document workspace", zh = "文档工作台" }
+descriptions = { en = "Read document sections and tables or produce a reviewed Office revision.", zh = "查看文档章节和表格，也可生成 Office 文件修订版。" }
+
+[aipp.workbench]
+schema_version = 1
+labels = { en = "Process document", zh = "处理文档" }
+instructions = { en = "Work on the uploaded document only. For PDF or content extraction use doc_parse, and for Word, Excel or PowerPoint inspection and edits use office_workspace. Read mode returns bounded sections/tables; edit mode needs an explicit change request, and must use a reviewed copy through normal confirmation. If creating a revision, deliver the new file and report the completed changes.", zh = "仅处理本次上传的文件。PDF 或正文提取用文档解析，Word、Excel、PPT 的结构检查和编辑用 Office 工作区。查看模式给出章节或表格。修订需要明确的修改要求，按正常确认流程生成副本，交付文件时说明实际改动。" }
+format = "report"
+attachment_extensions = ["pdf", "docx", "xlsx", "pptx", "txt", "md"]
+attachment_required = true
+
+[[aipp.workbench.fields]]
+name = "mode"
+labels = { en = "Operation", zh = "操作" }
+required = true
+default = "read"
+options = { read = { en = "Read sections or tables", zh = "查看章节或表格" }, edit = { en = "Create a revised copy", zh = "生成修订副本" } }
+
+[[aipp.workbench.fields]]
+name = "request"
+labels = { en = "What to inspect or change", zh = "要查看或修改的内容" }
+multiline = true

@@ -239,6 +239,7 @@ pub(crate) fn build_ui_router() -> Router<AppState> {
             get(get_aipp_bundle_asset),
         )
         .route("/aipps/:skill_name/items", get(get_aipp_items))
+        .route("/aipps/:skill_name/workbench", get(list_aipp_workbench_jobs).post(submit_aipp_workbench_job))
         .route("/aipps/:skill_name/transcripts", get(list_aipp_transcripts).post(submit_aipp_transcript))
         .route("/aipps/:skill_name/transcripts/:task_id", get(read_aipp_transcript))
         .route("/aipps/:skill_name/transcripts/frame", post(issue_aipp_transcript_frame))
@@ -591,6 +592,7 @@ include!("ui_routes/aipp_editions.rs");
 #[path = "ui_routes/aipp_editions_tests.rs"]
 mod edition_tests;
 include!("ui_routes/aipp.rs");
+include!("ui_routes/aipp_workbench.rs");
 include!("ui_routes/aipp_transcripts.rs");
 include!("ui_routes/aipp_transcript_history.rs");
 include!("ui_routes/aipp_transcript_frame.rs");

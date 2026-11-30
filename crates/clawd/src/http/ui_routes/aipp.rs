@@ -109,6 +109,8 @@ struct AippCatalogItem {
     bridge_capabilities: Vec<String>,
     task_channel_scope: Option<String>,
     account_controls: Option<skill_sdk::AippAccountControls>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workbench: Option<skill_sdk::AippWorkbench>,
 }
 
 struct ActiveAippPackage {
@@ -205,6 +207,9 @@ fn active_aipp_package_in_view(
     let Some(aipp) = manifest.aipp.clone() else {
         return Ok(None);
     };
+    if aipp.workbench.is_some() && !reviewed_aipp_workbench(&state.skill_rt.workspace_root, &manifest) {
+        return Err("aipp_workbench_requires_release_approval".to_string());
+    }
     Ok(Some(ActiveAippPackage {
         manifest,
         aipp,
@@ -258,7 +263,7 @@ fn read_aipp_catalog(
     let view = state.get_skill_views_snapshot();
     let mut apps = project_aipp_catalog(state, &view);
     if !actor.role.eq_ignore_ascii_case("admin") {
-        apps.retain(|app| app.installed && matches!(app.data_contract.as_str(), "owned_schedule_runs_v1" | "owned_skill_editions_v1" | "owned_transcript_jobs_v1"));
+        apps.retain(|app| app.installed && matches!(app.data_contract.as_str(), "owned_schedule_runs_v1" | "owned_skill_editions_v1" | "owned_transcript_jobs_v1" | "owned_workbench_jobs_v1"));
     }
     crate::api_ok(json!({ "schema_version": 1, "apps": apps }))
 
@@ -294,6 +299,7 @@ fn project_aipp_catalog(
                     entrypoint: aipp.entrypoint,
                     bridge_capabilities: aipp.bridge_capabilities,
                     account_controls: aipp.account_controls,
+                    workbench: aipp.workbench,
                     task_channel_scope: aipp.task_channel_scope,
                 })
             }

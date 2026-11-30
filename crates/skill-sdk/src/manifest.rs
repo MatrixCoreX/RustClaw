@@ -17,6 +17,10 @@ pub const SKILL_MANIFEST_SCHEMA_VERSION: u32 = 2;
 pub const AGENT_JSONL_PROTOCOL: &str = "agent-jsonl-v1";
 pub const AIPP_SCHEMA_VERSION: u32 = 1;
 
+#[path = "aipp_workbench.rs"]
+mod aipp_workbench;
+pub use aipp_workbench::{AippWorkbench, AippWorkbenchField, AippWorkbenchFormat};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BuildAdapter {
@@ -148,6 +152,8 @@ pub struct AippSpec {
     pub edition_action_refs: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_controls: Option<AippAccountControls>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workbench: Option<AippWorkbench>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -379,6 +385,14 @@ impl AippSpec {
                 "edition views require a bounded set of action references"));
         }
         match (self.renderer.as_str(), self.data_contract.as_str()) {
+            ("workbench_v1", "owned_workbench_jobs_v1") => {
+                if self.workbench.is_none() || self.asset_root.is_some() || self.entrypoint.is_some()
+                    || !self.bridge_capabilities.is_empty() || self.task_channel_scope.is_some()
+                    || self.account_controls.is_some()
+                {
+                    return Err(SkillSdkError::new("manifest_aipp_workbench_invalid", "workbench requires a host form"));
+                }
+            }
             ("collection_feed_v1", "media_collection_v1") | ("schedule_history_v1", "owned_schedule_runs_v1") | ("edition_list_v1", "owned_skill_editions_v1") => {
                 if self.asset_root.is_some()
                     || self.entrypoint.is_some()
@@ -478,6 +492,12 @@ impl AippSpec {
                     ),
                 ));
             }
+        }
+        if let Some(workbench) = &self.workbench {
+            if !matches!(self.data_contract.as_str(), "owned_workbench_jobs_v1" | "skill_task_activity_v1") {
+                return Err(SkillSdkError::new("manifest_aipp_workbench_invalid", "unsupported workbench parent"));
+            }
+            workbench.validate()?;
         }
         validate_safe_name(&self.icon, "aipp.icon")?;
         validate_locale_token(&self.default_locale, "aipp.default_locale")?;
