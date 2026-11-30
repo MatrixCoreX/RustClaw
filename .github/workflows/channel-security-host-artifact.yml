@@ -1,0 +1,78 @@
+name: Verified Linux channel security components
+
+"on":
+  push:
+    branches: ["ci/build-nni-credential-host-20261130"]
+
+permissions:
+  contents: read
+
+jobs:
+  linux-cohort:
+    runs-on: ubuntu-22.04
+    env:
+      CARGO_BUILD_JOBS: "3"
+      SOURCE_COMMIT: d4445ea020d68495fecff2bfecf4b0db19751cbe
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: d4445ea020d68495fecff2bfecf4b0db19751cbe
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: UI/package-lock.json
+      - name: Prepare native dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config clang libclang-dev protobuf-compiler ripgrep
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: release-x86_64-unknown-linux-gnu
+          prefix-key: v1-rust-cargo-profiles
+          cache-targets: "false"
+          cache-directories: |
+            target/debug
+            target/release
+          cache-bin: "false"
+          save-if: "false"
+      - name: Build exact-revision host and UI
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          npm ci --ignore-scripts --prefix UI
+          npm run lint --prefix UI
+          npm run build --prefix UI
+          cargo build --locked --release -p clawd --bin clawd -p webd --bin webd -p skill-runner --bin skill-runner -p agent-skill-sdk --bin skillctl -p telegramd --bin telegramd -p wechatd --bin wechatd -p feishud --bin feishud -p larkd --bin larkd -p whatsappd --bin whatsappd -p whatsapp_webd --bin whatsapp_webd
+      - name: Sign compact Linux host artifact
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_SIGNING_KEY"
+          signing_key="$RUNNER_TEMP/cohort-signing-key"
+          trap 'unlink "$signing_key"' EXIT
+          (umask 077; printf '%s\n' "$RELEASE_SIGNING_KEY" > "$signing_key")
+          stage="$RUNNER_TEMP/cohort"
+          mkdir -p "$stage/runtime/bin" "$stage/runtime/UI"
+          for component in clawd webd skill-runner skillctl telegramd wechatd feishud larkd whatsappd whatsapp_webd; do
+            install -m 755 "target/release/$component" "$stage/runtime/bin/$component"
+            python3 scripts/verify_release_binary.py "$stage/runtime/bin/$component" x86_64-unknown-linux-gnu
+          done
+          cp -a UI/dist "$stage/runtime/UI/dist"
+          printf '%s\n' "$SOURCE_COMMIT" > "$stage/runtime/source-commit"
+          archive="host-$SOURCE_COMMIT.tar.gz"
+          tar -czf "$stage/$archive" -C "$stage" runtime
+          (cd "$stage" && sha256sum "$archive" > SHA256SUMS)
+          ssh-keygen -Y sign -f "$signing_key" -n agent-runtime-release "$stage/SHA256SUMS"
+          ssh-keygen -Y verify -f configs/release_allowed_signers -I release -n agent-runtime-release -s "$stage/SHA256SUMS.sig" < "$stage/SHA256SUMS"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-linux-channel-security-host
+          path: |
+            ${{ runner.temp }}/cohort/host-*.tar.gz
+            ${{ runner.temp }}/cohort/SHA256SUMS
+            ${{ runner.temp }}/cohort/SHA256SUMS.sig
+          if-no-files-found: error
+          retention-days: 7
