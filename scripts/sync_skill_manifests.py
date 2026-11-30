@@ -380,12 +380,14 @@ def sync_manifests(skills: dict[str, CargoSkill], entries: list[dict[str, object
                 raise ValueError(f"Cargo runner skill has no Cargo source: {name}")
             continue
         path = skill.source_dir / "skill.toml"
-        version = str(entry.get("package_version") or workspace_version)
-        expected = render_manifest(skill, entry, str(version))
         current = path.read_text(encoding="utf-8") if path.is_file() else None
+        declared = tomllib.loads(current) if current is not None else {}
+        # A released package may move independently from the workspace version.
+        version = entry.get("package_version") or declared.get("package", {}).get("version") or workspace_version
+        expected = render_manifest(skill, entry, str(version))
         # Runtime assets are package-owned declarations, not a second host skill list.
         if current is not None:
-            runtime_files = tomllib.loads(current).get("build", {}).get("runtime_files", [])
+            runtime_files = declared.get("build", {}).get("runtime_files", [])
             if runtime_files:
                 expected = expected.replace(
                     "lifecycle_scripts = false",
@@ -394,9 +396,11 @@ def sync_manifests(skills: dict[str, CargoSkill], entries: list[dict[str, object
                 )
         # The application belongs to the skill, including its localized tables.
         if current is not None:
-            sections = re.findall(r"(?ms)^\[aipp(?:\.[^\]\n]+)?\]\s*\n.*?(?=^\[|\Z)", current)
+            sections = re.findall(r"(?ms)^\[\[?aipp(?:\.[^\]\n]+)?\]\]?[ \t]*\n.*?(?=^\[|\Z)", current)
             if sections:
                 expected = expected.rstrip() + "\n\n" + "\n\n".join(s.strip() for s in sections) + "\n"
+            if tomllib.loads(expected).get("aipp") != declared.get("aipp"):
+                raise ValueError(f"refusing to change package-owned AiAPP declarations: {path}")
         if current is not None and MARKER not in current:
             raise ValueError(f"refusing to overwrite unmanaged manifest: {path}")
         if current != expected:

@@ -27,13 +27,19 @@ class RuntimeFilesTests(unittest.TestCase):
             source.mkdir()
             skill = sync.CargoSkill("fixture", source, "fixture", "fixture")
             entry = {"name": "fixture", "kind": "runner"}
-            rendered = sync.MARKER + '\n[build]\nlifecycle_scripts = false\n'
+            def render(_skill, _entry, version):
+                return sync.MARKER + f'\n[package]\nversion = "{version}"\n\n[build]\nlifecycle_scripts = false\n'
+
+            app = '\n[aipp.workbench]\nschema_version = 1\n\n[[aipp.workbench.fields]]\nkey = "input"\n'
             files = [{"source": "helper.js", "destination": "runtime/assets/helper.js"}]
             path = source / "skill.toml"
-            path.write_text(rendered + "runtime_files = " + sync.toml_literal(files) + "\n")
-            with patch.object(sync, "ROOT", root), patch.object(sync, "render_manifest", return_value=rendered):
+            path.write_text(render(skill, entry, "1.0.1") + "runtime_files = " + sync.toml_literal(files) + "\n" + app)
+            with patch.object(sync, "ROOT", root), patch.object(sync, "render_manifest", side_effect=render):
                 sync.sync_manifests({"fixture": skill}, [entry], check=False)
-                self.assertEqual(tomllib.loads(path.read_text())["build"]["runtime_files"], files)
+                package = tomllib.loads(path.read_text())
+                self.assertEqual(package["build"]["runtime_files"], files)
+                self.assertEqual(package["package"]["version"], "1.0.1")
+                self.assertEqual(package["aipp"], tomllib.loads(app)["aipp"])
                 self.assertEqual(sync.sync_manifests({"fixture": skill}, [entry], check=True), 0)
 
 

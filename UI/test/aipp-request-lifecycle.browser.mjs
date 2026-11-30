@@ -23,14 +23,20 @@ try {
       page.on("pageerror", error => errors.push(error.message));
       await page.addInitScript(() => {
         window.fixtureItemReads = [];
+        // Drive refresh through visibility changes in this fixture. The real
+        // interval can otherwise run while CI is waiting on a locator.
+        const setInterval = window.setInterval.bind(window);
+        window.setInterval = (handler, delay, ...args) =>
+          setInterval(handler, delay === 10_000 ? 600_000 : delay, ...args);
         const original = window.fetch;
         window.fetch = function(input, init) {
           const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
           if (url.includes("/v1/aipps/example_collection/items?")) {
             const signal = init?.signal;
-            const request = { hasSignal: !!signal, aborted: !!signal?.aborted };
+            const request = { hasSignal: !!signal, aborted: !!signal?.aborted, finished: false };
             window.fixtureItemReads.push(request);
             signal?.addEventListener("abort", () => { request.aborted = true; });
+            return original.call(this, input, init).finally(() => { request.finished = true; });
           }
           return original.call(this, input, init);
         };
@@ -61,6 +67,7 @@ try {
         return route.abort();
       });
       await page.goto(`${server.base}/test/fixtures/aipp-collection.html?lang=en&theme=${theme}`);
+      await page.waitForFunction(() => window.fixtureItemReads[0]?.finished);
       const accounts = page.getByRole("button", { name: "Platform accounts", exact: true });
       await accounts.waitFor();
       assert.equal(accountStarts, 0, "collapsed panels must not submit tasks");
@@ -70,14 +77,18 @@ try {
       assert.equal(accountStarts, 1, "reopening preserves the first result without a new task");
       await accounts.click();
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-      await page.waitForFunction(() => window.fixtureItemReads.length === 2);
-      await page.getByRole("tab", { name: "Usage guide", exact: true }).click();
-      await page.waitForFunction(() => window.fixtureItemReads[1].aborted);
-      await page.getByRole("tab", { name: "Results", exact: true }).click();
-      await page.waitForFunction(() => window.fixtureItemReads.length === 3);
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.waitForFunction(() => window.fixtureItemReads.length >= 2);
+      const guide = page.getByRole("tab", { name: "Usage guide", exact: true });
+      const results = page.getByRole("tab", { name: "Results", exact: true });
+      await guide.click();
+      await page.waitForFunction(() => window.fixtureItemReads[1]?.aborted);
+      await results.click();
+      assert.equal(await results.getAttribute("aria-selected"), "true");
+      await page.waitForFunction(() => window.fixtureItemReads.slice(2).some(read => read.finished && !read.aborted));
+      await page.locator('button[title="Refresh content"] svg:not(.animate-spin)').waitFor();
+      const beforeRefresh = await page.evaluate(() => window.fixtureItemReads.length);
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-      await page.waitForFunction(() => window.fixtureItemReads.length === 4);
+      await page.waitForFunction(count => window.fixtureItemReads.length > count, beforeRefresh);
       assert.equal(accountStarts, 1, "the new collapsed view must remain lazy");
       assert.ok((await page.evaluate(() => window.fixtureItemReads)).every(read => read.hasSignal));
       assert.deepEqual(errors, []);
