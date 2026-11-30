@@ -8,13 +8,13 @@ jobs:
   web-ui:
     runs-on: ubuntu-22.04
     env:
-      UI_SOURCE_COMMIT: a00bab0cba435142132bd74025035eaaf6fd3ee3
+      UI_SOURCE_COMMIT: cdecf5207745bcdb74049988662cc4335a6f2918
       UI_BASE_COMMIT: 0e73ecf4cade6217b60fe967c33a3aad2dafe3c9
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: a00bab0cba435142132bd74025035eaaf6fd3ee3
-          fetch-depth: 2
+          ref: cdecf5207745bcdb74049988662cc4335a6f2918
+          fetch-depth: 5
           persist-credentials: false
       - name: Verify the exact frontend-only source
         run: |
