@@ -16,7 +16,6 @@ async fn get_auth_keys(
                 .map(|row| {
                     json!({
                         "key_id": row.key_id,
-                        "user_key": row.user_key,
                         "user_key_masked": row.user_key_masked,
                         "role": row.role,
                         "enabled": row.enabled != 0,
@@ -825,6 +824,13 @@ async fn detect_channel_bind_session(
         );
     }
 
+    if matches!(session.status.as_str(), "detected" | "bound")
+        && (session.external_user_id.as_deref() != Some(external_user_id)
+            || session.external_chat_id.as_deref() != Some(external_chat_id))
+    {
+        return crate::api_err(StatusCode::CONFLICT, "channel_binding_owner_conflict");
+    }
+
     let session = if session.status == "bound" {
         session
     } else {
@@ -953,21 +959,29 @@ async fn get_lark_bind_session_handler(
 
 async fn detect_feishu_bind_session_handler(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<DetectFeishuBindSessionRequest>,
 ) -> (
     StatusCode,
     Json<ApiResponse<DetectFeishuBindSessionResponse>>,
 ) {
+    if !has_channel_access(&state, &headers) {
+        return crate::api_err(StatusCode::FORBIDDEN, "internal_channel_access_denied");
+    }
     detect_channel_bind_session(state, req, AgentAppChannel::Feishu).await
 }
 
 async fn detect_lark_bind_session_handler(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<DetectFeishuBindSessionRequest>,
 ) -> (
     StatusCode,
     Json<ApiResponse<DetectFeishuBindSessionResponse>>,
 ) {
+    if !has_channel_access(&state, &headers) {
+        return crate::api_err(StatusCode::FORBIDDEN, "internal_channel_access_denied");
+    }
     detect_channel_bind_session(state, req, AgentAppChannel::Lark).await
 }
 
@@ -1356,16 +1370,26 @@ async fn admin_upsert_webd_account(
     }
 }
 
+fn public_auth_identity(identity: AuthIdentity) -> claw_core::types::PublicAuthIdentity {
+    claw_core::types::PublicAuthIdentity {
+        masked_user_key: mask_secret(&identity.user_key),
+        principal_id: identity.principal_id,
+        role: identity.role,
+        user_id: identity.user_id,
+        chat_id: identity.chat_id,
+    }
+}
+
 async fn verify_ui_key(
     State(state): State<AppState>,
     Json(req): Json<UiKeyVerifyRequest>,
-) -> (StatusCode, Json<ApiResponse<AuthIdentity>>) {
+) -> (StatusCode, Json<ApiResponse<claw_core::types::PublicAuthIdentity>>) {
     match resolve_auth_identity_by_key(&state, &req.user_key) {
         Ok(Some(identity)) => (
             StatusCode::OK,
             Json(ApiResponse {
                 ok: true,
-                data: Some(identity),
+                data: Some(public_auth_identity(identity)),
                 error: None,
             }),
         ),
@@ -1380,13 +1404,13 @@ async fn verify_ui_key(
 async fn auth_me(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> (StatusCode, Json<ApiResponse<AuthIdentity>>) {
+) -> (StatusCode, Json<ApiResponse<claw_core::types::PublicAuthIdentity>>) {
     match require_ui_identity(&state, &headers) {
         Ok(identity) => (
             StatusCode::OK,
             Json(ApiResponse {
                 ok: true,
-                data: Some(identity),
+                data: Some(public_auth_identity(identity)),
                 error: None,
             }),
         ),
@@ -1401,10 +1425,23 @@ async fn auth_me(
     }
 }
 
+fn has_channel_access(state: &AppState, headers: &HeaderMap) -> bool {
+    headers
+        .get(claw_core::channel_http::CHANNEL_ACCESS_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            claw_core::channel_http::verify_channel_access(&state.skill_rt.workspace_root, value)
+        })
+}
+
 async fn resolve_channel_binding(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<ResolveChannelBindingRequest>,
 ) -> (StatusCode, Json<ApiResponse<ResolveChannelBindingResponse>>) {
+    if !has_channel_access(&state, &headers) {
+        return crate::api_err(StatusCode::FORBIDDEN, "internal_channel_access_denied");
+    }
     match resolve_channel_binding_identity(
         &state,
         &scoped_channel_name(req.channel, req.telegram_bot_name.as_deref()),
@@ -1431,8 +1468,12 @@ async fn resolve_channel_binding(
 
 async fn store_pending_channel_request_handler(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<PendingChannelRequestStoreRequest>,
 ) -> (StatusCode, Json<ApiResponse<PendingChannelRequestStatus>>) {
+    if !has_channel_access(&state, &headers) {
+        return crate::api_err(StatusCode::FORBIDDEN, "internal_channel_access_denied");
+    }
     match store_pending_channel_request(&state, &req) {
         Ok(status) => (
             StatusCode::OK,
@@ -1574,8 +1615,12 @@ async fn resume_pending_channel_request_after_bind(
 
 async fn bind_channel_key(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<BindChannelKeyRequest>,
 ) -> (StatusCode, Json<ApiResponse<BindChannelKeyResponse>>) {
+    if !has_channel_access(&state, &headers) {
+        return crate::api_err(StatusCode::FORBIDDEN, "internal_channel_access_denied");
+    }
     let binding_channel = scoped_channel_name(req.channel, req.telegram_bot_name.as_deref());
     match bind_channel_identity(
         &state,
@@ -1614,6 +1659,9 @@ async fn bind_channel_key(
             ),
         },
         Ok(None) => ui_auth_code_error("auth_key_invalid"),
+        Err(err) if err.to_string() == "channel_binding_owner_conflict" => {
+            crate::api_err(StatusCode::CONFLICT, "channel_binding_owner_conflict")
+        }
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ApiResponse {

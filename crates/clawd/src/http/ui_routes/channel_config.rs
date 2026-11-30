@@ -459,7 +459,7 @@ fn load_feishu_config_response(
             .unwrap_or("https://open.feishu.cn")
             .to_string(),
         app_id: app_id.clone(),
-        app_secret: app_secret.clone(),
+        app_secret: String::new(),
         verification_token_configured: !verification_token.is_empty(),
         encrypt_key_configured: !encrypt_key.is_empty(),
         bind_ready: channel_configuration_is_ready(state, AgentAppChannel::Feishu, &app_id, &app_secret),
@@ -519,7 +519,7 @@ fn load_lark_config_response(
             .unwrap_or("https://open.larksuite.com")
             .to_string(),
         app_id: app_id.clone(),
-        app_secret: app_secret.clone(),
+        app_secret: String::new(),
         verification_token_configured: !string_value("verification_token").is_empty(),
         encrypt_key_configured: !string_value("encrypt_key").is_empty(),
         bind_ready: channel_configuration_is_ready(state, AgentAppChannel::Lark, &app_id, &app_secret),
@@ -580,19 +580,14 @@ async fn get_feishu_config(
         }
     };
     match load_feishu_config_response(&state, Some(&identity.user_key)) {
-        Ok(mut data) => {
-            if !identity.role.eq_ignore_ascii_case("admin") {
-                data.app_secret.clear();
-            }
-            (
-                StatusCode::OK,
-                Json(ApiResponse {
-                    ok: true,
-                    data: Some(data),
-                    error: None,
-                }),
-            )
-        }
+        Ok(data) => (
+            StatusCode::OK,
+            Json(ApiResponse {
+                ok: true,
+                data: Some(data),
+                error: None,
+            }),
+        ),
         Err(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ApiResponse {
@@ -622,19 +617,14 @@ async fn get_lark_config(
         }
     };
     match load_lark_config_response(&state, Some(&identity.user_key)) {
-        Ok(mut data) => {
-            if !identity.role.eq_ignore_ascii_case("admin") {
-                data.app_secret.clear();
-            }
-            (
-                StatusCode::OK,
-                Json(ApiResponse {
-                    ok: true,
-                    data: Some(data),
-                    error: None,
-                }),
-            )
-        }
+        Ok(data) => (
+            StatusCode::OK,
+            Json(ApiResponse {
+                ok: true,
+                data: Some(data),
+                error: None,
+            }),
+        ),
         Err(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ApiResponse {

@@ -831,7 +831,7 @@ flowchart LR
 - `POST /v1/admin/workspace-update/nginx-enable`：按 Linux/macOS 平台检查、安装或更新 nginx，修复并启动入口，再部署已有 UI 资源
 - `POST /v1/admin/workspace-update/nginx-disable`：停止并禁用 nginx，删除 Agent Runtime 站点和专用 UI 部署；云服务器执行后会失去该 Web 入口
 - `GET /v1/auth/me`
-- `POST /v1/auth/channel/bind`
+- `POST /v1/internal/channel/bind`
 - `GET/POST /v1/auth/crypto-credentials`：按当前 `X-Agent-Key` 作用域读取或覆盖当前 key 自己的交易所凭据
 - `GET /v1/models/catalog`：返回不含密钥的模型/厂商能力目录，供 UI Models 页面和教学模式 `model_catalog_trace` 使用
 - `GET/POST /v1/admin/model-config`：读取或更新每个多模态模块独立选择的厂商、模型、接口地址和托管凭据

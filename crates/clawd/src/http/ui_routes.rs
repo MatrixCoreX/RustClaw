@@ -175,14 +175,14 @@ pub(crate) fn build_ui_router() -> Router<AppState> {
     Router::new()
         .route("/auth/ui-key/verify", post(verify_ui_key))
         .route("/auth/me", get(auth_me))
-        .route("/auth/channel/resolve", post(resolve_channel_binding))
-        .route("/auth/channel/bind", post(bind_channel_key))
+        .route("/internal/channel/resolve", post(resolve_channel_binding))
+        .route("/internal/channel/bind", post(bind_channel_key))
         .route(
-            "/auth/channel/pending-request",
+            "/internal/channel/pending-request",
             post(store_pending_channel_request_handler),
         )
         .route(
-            "/auth/channel-binds/feishu/detect",
+            "/internal/channel/feishu/detect",
             post(detect_feishu_bind_session_handler),
         )
         .route(
@@ -442,7 +442,7 @@ pub(crate) fn build_ui_router() -> Router<AppState> {
             get(get_lark_bind_session_handler),
         )
         .route(
-            "/auth/channel-binds/lark/detect",
+            "/internal/channel/lark/detect",
             post(detect_lark_bind_session_handler),
         )
         .route(

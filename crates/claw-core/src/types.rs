@@ -85,6 +85,16 @@ pub struct AuthIdentity {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PublicAuthIdentity {
+    pub principal_id: String,
+    pub role: String,
+    pub user_id: i64,
+    pub chat_id: i64,
+    #[serde(default)]
+    pub masked_user_key: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UiKeyVerifyRequest {
     pub user_key: String,
 }

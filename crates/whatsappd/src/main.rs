@@ -460,14 +460,14 @@ async fn resolve_whatsapp_identity(
     state: &AppState,
     wa_id: &str,
 ) -> anyhow::Result<Option<AuthIdentity>> {
-    let url = format!("{}/v1/auth/channel/resolve", state.clawd_base_url);
+    let url = format!("{}/v1/internal/channel/resolve", state.clawd_base_url);
     let req = ResolveChannelBindingRequest {
         channel: ChannelKind::Whatsapp,
         telegram_bot_name: None,
         external_user_id: Some(wa_id.to_string()),
         external_chat_id: Some(wa_id.to_string()),
     };
-    let resp = state.core_client.post(&url).json(&req).send().await?;
+    let resp = claw_core::channel_http::channel_control_post(&state.core_client, &url).json(&req).send().await?;
     let status = resp.status();
     let body: ApiResponse<ResolveChannelBindingResponse> = resp.json().await?;
     if !status.is_success() || !body.ok {
@@ -484,7 +484,7 @@ async fn bind_whatsapp_identity(
     wa_id: &str,
     user_key: &str,
 ) -> anyhow::Result<Option<BindChannelKeyResponse>> {
-    let url = format!("{}/v1/auth/channel/bind", state.clawd_base_url);
+    let url = format!("{}/v1/internal/channel/bind", state.clawd_base_url);
     let req = BindChannelKeyRequest {
         channel: ChannelKind::Whatsapp,
         telegram_bot_name: None,
@@ -492,7 +492,7 @@ async fn bind_whatsapp_identity(
         external_chat_id: Some(wa_id.to_string()),
         user_key: user_key.trim().to_string(),
     };
-    let resp = state.core_client.post(&url).json(&req).send().await?;
+    let resp = claw_core::channel_http::channel_control_post(&state.core_client, &url).json(&req).send().await?;
     let status = resp.status();
     let body: ApiResponse<BindChannelKeyResponse> = resp.json().await?;
     if !status.is_success() {
@@ -560,10 +560,8 @@ async fn store_pending_whatsapp_request(
         kind: TaskKind::Ask,
         payload: json!({ "text": prompt, "adapter": "whatsapp_cloud" }),
     };
-    let url = format!("{}/v1/auth/channel/pending-request", state.clawd_base_url);
-    let response = state
-        .core_client
-        .post(url)
+    let url = format!("{}/v1/internal/channel/pending-request", state.clawd_base_url);
+    let response = claw_core::channel_http::channel_control_post(&state.core_client, &url)
         .json(&PendingChannelRequestStoreRequest {
             idempotency_key,
             expires_in_seconds: None,

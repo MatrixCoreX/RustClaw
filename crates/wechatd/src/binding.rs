@@ -261,10 +261,8 @@ async fn store_pending_wechat_request(
             "channel_account_id": task_context.account.account_id.clone(),
         }),
     };
-    let response = state
-        .core_client
-        .post(format!(
-            "{}/v1/auth/channel/pending-request",
+    let response = claw_core::channel_http::channel_control_post(&state.core_client, &format!(
+            "{}/v1/internal/channel/pending-request",
             state.config.clawd_base_url.trim_end_matches('/')
         ))
         .json(&PendingChannelRequestStoreRequest {

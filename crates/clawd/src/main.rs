@@ -656,6 +656,7 @@ async fn run(allocator_tuning: runtime_memory::AllocatorTuning) -> anyhow::Resul
         "runtime_concurrency_plan"
     );
     ensure_private_runtime_directories(&workspace_root)?;
+    claw_core::channel_http::publish_channel_access_key(&workspace_root)?;
     let credential_store_path =
         claw_core::git_remote_config::git_credential_store_path(&workspace_root);
     claw_core::secrets::install_global(Arc::new(claw_core::secrets::EnvFileSecretsBroker::new(

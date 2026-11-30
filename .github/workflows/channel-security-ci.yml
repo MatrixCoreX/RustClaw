@@ -1,0 +1,108 @@
+name: Channel and session security
+
+"on":
+  pull_request:
+    paths:
+      - "crates/claw-core/src/channel_http*.rs"
+      - "crates/claw-core/src/channel_workspace*.rs"
+      - "crates/clawd/src/http/ui_routes/**"
+      - "crates/clawd/src/repo/auth*.rs"
+      - "crates/webd/**"
+      - "crates/feishud/**"
+      - "crates/larkd/**"
+      - "crates/telegramd/**"
+      - "crates/wechatd/**"
+      - "crates/whatsappd/**"
+      - "services/wa-web-bridge/**"
+      - ".github/workflows/channel-security-ci.yml"
+  push:
+    branches: ["ci/security-channel-qr-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  adapters:
+    runs-on: ubuntu-22.04
+    env:
+      CARGO_BUILD_JOBS: "3"
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install native build prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config clang libclang-dev protobuf-compiler ripgrep bubblewrap
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: linux-runtime-read
+          prefix-key: v1-rust-cargo-profiles
+          env-vars: "CARGO CC CFLAGS CXX CMAKE RUST MACOSX_DEPLOYMENT_TARGET SDKROOT"
+          cache-targets: "false"
+          cache-directories: |
+            target/debug
+            target/release
+          cache-bin: "false"
+          cache-on-failure: "false"
+      - name: Verify channel ownership, admission and scanned binding
+        run: |
+          cargo test --locked -p clawd --bin clawd auth_feishu_bind
+          cargo test --locked -p clawd --bin clawd channel_configuration_access_tests
+          cargo test --locked -p clawd --bin clawd principal_identity_lifecycle_tests
+          cargo test --locked -p claw-core channel_http
+      - name: Verify all native adapters and Web sessions
+        run: >
+          cargo test --locked -p webd -p wechatd -p telegramd -p feishud
+          -p larkd -p whatsappd -p whatsapp_webd -- --test-threads=2
+
+  console:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Verify console types, browser-facing contracts and product identity
+        run: |
+          npm ci --ignore-scripts --prefix UI
+          npm test --prefix UI
+          npm run lint --prefix UI
+          python3 scripts/check_product_identity_coupling.py --self-test
+          python3 scripts/check_product_identity_coupling.py
+          bash scripts/product_identity_tests.sh --with-ui
+      - name: Verify scanner and login flows in Chromium
+        run: |
+          node UI/node_modules/playwright/cli.js install --with-deps chromium
+          node UI/test/wechat-login-ownership.browser.mjs
+          node UI/test/channel-bind-ownership.browser.mjs
+          node UI/test/channel-bind-polling.browser.mjs
+          node UI/test/authentication-ownership.browser.mjs
+      - name: Verify WhatsApp Web bridge
+        run: |
+          npm ci --ignore-scripts --prefix services/wa-web-bridge
+          npm test --prefix services/wa-web-bridge
+
+  python-security:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - name: Verify checkpoint encryption and media download
+        run: |
+          python3 -m pip install --only-binary=:all: -r scripts/runtime_checkpoint_requirements.txt
+          python3 -m pip install --only-binary=:all: --require-hashes -r optional_skills/media_download/requirements.lock
+          python3 -m unittest discover -s scripts/tests -p 'test_runtime_checkpoint*.py'
+          python3 -m unittest discover -s scripts/tests -p test_release_python_wheels.py
+          python3 -m unittest discover -s optional_skills/media_download/tests

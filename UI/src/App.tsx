@@ -1940,9 +1940,10 @@ export default function App() {
     return maskStoredKey(uiKey);
   }, [uiKey, authMode]);
   const maskedIdentityKey = useMemo(() => {
+    if (authIdentity?.masked_user_key) return authIdentity.masked_user_key;
     const currentKey = authIdentity?.user_key?.trim() || "";
     return currentKey ? maskStoredKey(currentKey) : "";
-  }, [authIdentity?.user_key]);
+  }, [authIdentity?.masked_user_key, authIdentity?.user_key]);
   const workspaceUpdateView = useMemo(() => buildWorkspaceUpdateView(workspaceUpdateStatus, lang), [workspaceUpdateStatus, lang]);
   const workspaceUpdateRestarting = workspaceUpdateView.restarting;
   const workspaceUpdateRunning = workspaceUpdateView.running;

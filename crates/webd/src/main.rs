@@ -566,7 +566,7 @@ fn login_client_ip(
     headers
         .get("x-forwarded-for")
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(',').next())
+        .and_then(|value| value.rsplit(',').next())
         .map(str::trim)
         .and_then(|value| value.parse::<IpAddr>().ok())
         .unwrap_or_else(|| client_addr.ip())
@@ -692,7 +692,7 @@ async fn webd_logout(
             return webd_error_response(StatusCode::FORBIDDEN, "webd_origin_required", None);
         }
     };
-    if cookie_auth_requires_https(req.headers())
+    if cookie_auth_requires_https(req.headers(), &state.cookie_name)
         && !cookie_transport_allowed(req.headers(), client_addr, state.forward_x_forwarded)
     {
         return webd_error_response(
@@ -760,7 +760,7 @@ async fn webd_session(
             return webd_error_response(StatusCode::FORBIDDEN, "webd_origin_not_allowed", None);
         }
     };
-    if cookie_auth_requires_https(req.headers())
+    if cookie_auth_requires_https(req.headers(), &state.cookie_name)
         && !cookie_transport_allowed(req.headers(), client_addr, state.forward_x_forwarded)
     {
         return webd_error_response(
@@ -840,7 +840,7 @@ async fn webd_update_preferences(
             return webd_error_response(StatusCode::FORBIDDEN, "webd_origin_required", None);
         }
     };
-    if cookie_auth_requires_https(req.headers())
+    if cookie_auth_requires_https(req.headers(), &state.cookie_name)
         && !cookie_transport_allowed(req.headers(), client_addr, state.forward_x_forwarded)
     {
         return webd_error_response(
@@ -1439,7 +1439,7 @@ async fn proxy_inner(state: AppState, client_addr: SocketAddr, req: Request) -> 
     let base = state.upstream.trim_end_matches('/');
     let full_url = format!("{}{}", base, path_and_query);
 
-    if cookie_auth_requires_https(req.headers())
+    if cookie_auth_requires_https(req.headers(), &state.cookie_name)
         && !cookie_transport_allowed(req.headers(), client_addr, state.forward_x_forwarded)
     {
         return webd_error_response(
@@ -1886,8 +1886,8 @@ fn local_http_cookie_client(client_ip: IpAddr) -> bool {
     }
 }
 
-fn cookie_auth_requires_https(headers: &HeaderMap) -> bool {
-    headers.contains_key(header::COOKIE) && !headers.contains_key(AUTH_KEY_HEADER)
+fn cookie_auth_requires_https(headers: &HeaderMap, cookie_name: &str) -> bool {
+    !extract_session_ids(headers, cookie_name).is_empty()
 }
 
 fn with_cors(mut response: Response, origin: Option<&HeaderValue>) -> Response {
@@ -2019,6 +2019,7 @@ fn build_outgoing_headers(
             || k.as_str()
                 .eq_ignore_ascii_case(claw_core::owner_gateway_context::HEADER)
             || k.as_str().eq_ignore_ascii_case("x-agent-owner-context")
+            || k.as_str().eq_ignore_ascii_case(claw_core::channel_http::CHANNEL_ACCESS_HEADER)
         {
             continue;
         }
@@ -2046,29 +2047,14 @@ fn build_outgoing_headers(
     }
 
     if forward_x {
-        let ip = client_addr.ip().to_string();
-        let trusted_proxy = client_addr.ip().is_loopback();
-        let merged = if trusted_proxy {
-            incoming.get("x-forwarded-for").map_or_else(
-                || ip.clone(),
-                |existing| format!("{}, {}", existing.to_str().unwrap_or(""), ip),
-            )
-        } else {
-            ip
-        };
-        if let Ok(v) = HeaderValue::from_str(&merged) {
+        let peer_ip = login_client_ip(incoming, client_addr, true).to_string();
+        if let Ok(v) = HeaderValue::from_str(&peer_ip) {
             if let Ok(name) = HeaderName::from_bytes(b"x-forwarded-for") {
                 out.insert(name, v);
             }
         }
         if let Ok(name) = HeaderName::from_bytes(b"x-forwarded-proto") {
-            let proto = if trusted_proxy
-                && incoming
-                    .get("x-forwarded-proto")
-                    .and_then(|value| value.to_str().ok())
-                    .and_then(|value| value.split(',').next())
-                    .is_some_and(|value| value.trim().eq_ignore_ascii_case("https"))
-            {
+            let proto = if request_uses_https(incoming, client_addr, true) {
                 "https"
             } else {
                 "http"

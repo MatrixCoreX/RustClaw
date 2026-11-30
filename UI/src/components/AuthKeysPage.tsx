@@ -246,7 +246,7 @@ export function AuthKeysPage({
                   return (
                     <Fragment key={row.key_id}>
                       <tr className="border-b border-white/5">
-                        <td className="px-4 py-2 font-mono text-white/85">{row.user_key}</td>
+                        <td className="px-4 py-2 font-mono text-white/85">{row.user_key_masked}</td>
                         <td className="px-4 py-2 text-white/75">{row.role}</td>
                         <td className="px-4 py-2 text-white/75">{row.webd_username || "--"}</td>
                         <td className="px-4 py-2">{row.enabled ? t("是", "Yes") : t("否", "No")}</td>
@@ -328,7 +328,7 @@ export function AuthKeysPage({
                                     )}
                                   </p>
                                 </div>
-                                <p className="font-mono text-xs text-white/45">{row.user_key}</p>
+                                <p className="font-mono text-xs text-white/45">{row.user_key_masked}</p>
                               </div>
                               <div className="mt-4 grid gap-3 md:grid-cols-2">
                                 <label className="space-y-2">

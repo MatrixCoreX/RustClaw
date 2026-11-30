@@ -2,7 +2,7 @@
 //! Only the adapter which received the bytes stages them. The task HTTP boundary
 //! accepts references inside the caller's workspace and never reads a host inbox.
 use crate::secure_workspace_fs as fs;
-use crate::types::{ApiResponse, AuthIdentity, SubmitTaskRequest};
+use crate::types::{ApiResponse, PublicAuthIdentity, SubmitTaskRequest};
 use anyhow::{ensure, Context};
 use sha2::{Digest, Sha256};
 use std::io::{self, Read};
@@ -74,7 +74,7 @@ pub async fn stage_received_attachments(
         .user_key
         .as_deref()
         .context("channel_attachment_identity_required")?;
-    let reply: ApiResponse<AuthIdentity> = client
+    let reply: ApiResponse<PublicAuthIdentity> = client
         .get(format!("{}/v1/auth/me", core_url.trim_end_matches('/')))
         .header(crate::product_identity::AUTH_KEY_HEADER, key)
         .send()
@@ -84,7 +84,7 @@ pub async fn stage_received_attachments(
         .await?;
     let actor = reply
         .data
-        .filter(|actor| reply.ok && actor.user_key == key)
+        .filter(|actor| reply.ok && !actor.principal_id.is_empty())
         .context("channel_attachment_identity_unavailable")?;
     if actor.role.eq_ignore_ascii_case("admin") {
         return Ok(());

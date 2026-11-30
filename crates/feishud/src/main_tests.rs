@@ -317,9 +317,9 @@ async fn feishu_pending_bind_requires_explicit_token() {
         .expect("bind mock clawd");
     let clawd_addr = clawd_listener.local_addr().expect("mock clawd addr");
     let clawd_app = Router::new()
-        .route("/v1/auth/channel/resolve", post(mock_resolve))
-        .route("/v1/auth/channel-binds/feishu/detect", post(mock_detect))
-        .route("/v1/auth/channel/bind", post(mock_bind))
+        .route("/v1/internal/channel/resolve", post(mock_resolve))
+        .route("/v1/internal/channel/feishu/detect", post(mock_detect))
+        .route("/v1/internal/channel/bind", post(mock_bind))
         .with_state(clawd_state.clone());
     tokio::spawn(async move {
         axum::serve(clawd_listener, clawd_app)

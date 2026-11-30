@@ -231,7 +231,7 @@ fn forwarded_client_ip_is_trusted_only_from_a_loopback_proxy() {
     let mut headers = HeaderMap::new();
     headers.insert(
         "x-forwarded-for",
-        HeaderValue::from_static("198.51.100.44, 127.0.0.1"),
+        HeaderValue::from_static("127.0.0.1, 198.51.100.44"),
     );
     let loopback_peer = SocketAddr::from(([127, 0, 0, 1], 41004));
     let external_peer = SocketAddr::from(([203, 0, 113, 9], 41005));
@@ -251,7 +251,7 @@ fn forwarded_client_ip_is_trusted_only_from_a_loopback_proxy() {
 
     headers.insert(
         "x-forwarded-for",
-        HeaderValue::from_static("not-an-ip, 198.51.100.44"),
+        HeaderValue::from_static("198.51.100.44, not-an-ip"),
     );
     assert_eq!(
         login_client_ip(&headers, loopback_peer, true),
@@ -342,7 +342,7 @@ fn key_mode_forwards_client_key_and_ui_origin_without_web_session() {
 }
 
 #[test]
-fn trusted_loopback_proxy_preserves_external_protocol_and_forwarding_chain() {
+fn trusted_loopback_proxy_forwards_only_its_asserted_client_ip() {
     let mut incoming = HeaderMap::new();
     incoming.insert("x-forwarded-for", HeaderValue::from_static("198.51.100.44"));
     incoming.insert("x-forwarded-proto", HeaderValue::from_static("https"));
@@ -359,7 +359,7 @@ fn trusted_loopback_proxy_preserves_external_protocol_and_forwarding_chain() {
         outgoing
             .get("x-forwarded-for")
             .and_then(|value| value.to_str().ok()),
-        Some("198.51.100.44, 127.0.0.1")
+        Some("198.51.100.44")
     );
     assert_eq!(
         outgoing

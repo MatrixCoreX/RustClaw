@@ -1,21 +1,20 @@
 use super::*;
 
-/// 解析绑定：调用 clawd /v1/auth/channel/resolve，返回已绑定身份（若有）。
+/// 解析绑定：调用 clawd /v1/internal/channel/resolve，返回已绑定身份（若有）。
 pub(super) async fn resolve_feishu_identity(
     client: &Client,
     base_url: &str,
     open_id: &str,
     chat_id: &str,
 ) -> Result<Option<AuthIdentity>, String> {
-    let url = format!("{}/v1/auth/channel/resolve", base_url.trim_end_matches('/'));
+    let url = format!("{}/v1/internal/channel/resolve", base_url.trim_end_matches('/'));
     let req = ResolveChannelBindingRequest {
         channel: ChannelKind::Feishu,
         external_user_id: Some(open_id.to_string()),
         external_chat_id: Some(chat_id.to_string()),
         telegram_bot_name: None,
     };
-    let resp = client
-        .post(&url)
+    let resp = claw_core::channel_http::channel_control_post(client, &url)
         .json(&req)
         .send()
         .await
@@ -34,7 +33,7 @@ pub(super) async fn resolve_feishu_identity(
     Ok(body.data.and_then(|d| d.identity))
 }
 
-/// 绑定 key：调用 clawd /v1/auth/channel/bind，成功返回身份。
+/// 绑定 key：调用 clawd /v1/internal/channel/bind，成功返回身份。
 pub(super) async fn bind_feishu_identity(
     client: &Client,
     base_url: &str,
@@ -42,7 +41,7 @@ pub(super) async fn bind_feishu_identity(
     chat_id: &str,
     user_key: &str,
 ) -> Result<Option<BindChannelKeyResponse>, String> {
-    let url = format!("{}/v1/auth/channel/bind", base_url.trim_end_matches('/'));
+    let url = format!("{}/v1/internal/channel/bind", base_url.trim_end_matches('/'));
     let req = BindChannelKeyRequest {
         channel: ChannelKind::Feishu,
         external_user_id: Some(open_id.to_string()),
@@ -50,8 +49,7 @@ pub(super) async fn bind_feishu_identity(
         telegram_bot_name: None,
         user_key: user_key.trim().to_string(),
     };
-    let resp = client
-        .post(&url)
+    let resp = claw_core::channel_http::channel_control_post(client, &url)
         .json(&req)
         .send()
         .await
@@ -113,10 +111,8 @@ pub(super) async fn store_pending_feishu_request(
         kind: TaskKind::Ask,
         payload: json!({ "text": prompt }),
     };
-    let response = state
-        .core_client
-        .post(format!(
-            "{}/v1/auth/channel/pending-request",
+    let response = claw_core::channel_http::channel_control_post(&state.core_client, &format!(
+            "{}/v1/internal/channel/pending-request",
             state.config.feishu.clawd_base_url.trim_end_matches('/')
         ))
         .json(&PendingChannelRequestStoreRequest {
@@ -166,7 +162,7 @@ pub(super) async fn detect_pending_feishu_bind(
     bind_token: Option<&str>,
 ) -> Result<Option<DetectFeishuBindSessionResponse>, String> {
     let url = format!(
-        "{}/v1/auth/channel-binds/feishu/detect",
+        "{}/v1/internal/channel/feishu/detect",
         base_url.trim_end_matches('/')
     );
     let req = DetectFeishuBindSessionRequest {
@@ -174,8 +170,7 @@ pub(super) async fn detect_pending_feishu_bind(
         external_user_id: open_id.to_string(),
         external_chat_id: chat_id.to_string(),
     };
-    let resp = client
-        .post(&url)
+    let resp = claw_core::channel_http::channel_control_post(client, &url)
         .json(&req)
         .send()
         .await

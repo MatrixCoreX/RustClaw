@@ -430,11 +430,33 @@ function extractBindKeyCandidate(text, expectReply) {
 }
 
 function fetchCore(apiPath, options = {}) {
-  return fetch(`${cfg.clawdBaseUrl}${apiPath}`, { ...options, redirect: "manual" });
+  const url = new URL(`${cfg.clawdBaseUrl}${apiPath}`);
+  const headers = { ...options.headers };
+  if (apiPath.startsWith("/v1/internal/channel/") &&
+      ["http:", "https:"].includes(url.protocol) &&
+      ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname) &&
+      !url.username && !url.password) {
+    try {
+      const keyPath = path.join(cfg.workspaceRoot, ".pids", "channel-access.key");
+      const descriptor = fs.openSync(keyPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      try {
+        const metadata = fs.fstatSync(descriptor);
+        if (metadata.isFile() && metadata.size === 64 && (metadata.mode & 0o077) === 0) {
+          const key = fs.readFileSync(descriptor, "utf8");
+          if (/^[a-f0-9]{64}$/.test(key)) headers["x-agent-channel-access"] = key;
+        }
+      } finally {
+        fs.closeSync(descriptor);
+      }
+    } catch {
+      // The core denies requests without the host credential.
+    }
+  }
+  return fetch(url.href, { ...options, headers, redirect: "manual" });
 }
 
 async function resolveIdentity(externalUserId, externalChatId) {
-  const resp = await fetchCore("/v1/auth/channel/resolve", {
+  const resp = await fetchCore("/v1/internal/channel/resolve", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -451,7 +473,7 @@ async function resolveIdentity(externalUserId, externalChatId) {
 }
 
 async function bindIdentity(externalUserId, externalChatId, userKey) {
-  const resp = await fetchCore("/v1/auth/channel/bind", {
+  const resp = await fetchCore("/v1/internal/channel/bind", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -601,7 +623,7 @@ async function storePendingRequest(
     kind: "ask",
     payload: { text: prompt, adapter: "whatsapp_web" },
   };
-  const resp = await fetchCore("/v1/auth/channel/pending-request", {
+  const resp = await fetchCore("/v1/internal/channel/pending-request", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({

@@ -186,3 +186,18 @@ async fn ordinary_media_client_can_follow_redirect_without_core_credentials() {
         .to_ascii_lowercase()
         .contains("x-agent-key:"));
 }
+
+#[test]
+fn channel_credential_rotates_without_accepting_old_or_missing_values() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join(".pids")).unwrap();
+    assert!(!super::verify_channel_access(root.path(), &"f".repeat(64)));
+    super::publish_channel_access_key(root.path()).unwrap();
+    let first = super::access_key(root.path()).unwrap();
+    assert!(super::verify_channel_access(root.path(), &first));
+    super::publish_channel_access_key(root.path()).unwrap();
+    assert!(!super::verify_channel_access(root.path(), &first));
+    assert!(super::verify_channel_access(
+        root.path(), &super::access_key(root.path()).unwrap(),
+    ));
+}

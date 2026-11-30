@@ -87,15 +87,14 @@ pub(super) async fn resolve_wechat_identity(
     external_user_id: &str,
     external_chat_id: &str,
 ) -> Result<Option<AuthIdentity>, String> {
-    let url = format!("{}/v1/auth/channel/resolve", base_url.trim_end_matches('/'));
+    let url = format!("{}/v1/internal/channel/resolve", base_url.trim_end_matches('/'));
     let req = ResolveChannelBindingRequest {
         channel: ChannelKind::Wechat,
         external_user_id: Some(external_user_id.to_string()),
         external_chat_id: Some(external_chat_id.to_string()),
         telegram_bot_name: None,
     };
-    let resp = client
-        .post(&url)
+    let resp = claw_core::channel_http::channel_control_post(client, &url)
         .json(&req)
         .send()
         .await
@@ -125,7 +124,7 @@ pub(super) async fn bind_wechat_identity(
     external_chat_id: &str,
     user_key: &str,
 ) -> Result<Option<BindChannelKeyResponse>, String> {
-    let url = format!("{}/v1/auth/channel/bind", base_url.trim_end_matches('/'));
+    let url = format!("{}/v1/internal/channel/bind", base_url.trim_end_matches('/'));
     let req = BindChannelKeyRequest {
         channel: ChannelKind::Wechat,
         external_user_id: Some(external_user_id.to_string()),
@@ -133,8 +132,7 @@ pub(super) async fn bind_wechat_identity(
         telegram_bot_name: None,
         user_key: user_key.trim().to_string(),
     };
-    let resp = client
-        .post(&url)
+    let resp = claw_core::channel_http::channel_control_post(client, &url)
         .json(&req)
         .send()
         .await

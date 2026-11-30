@@ -898,7 +898,7 @@ Useful endpoints (send `X-Agent-Key` for the current UI/user key):
 - `POST /v1/admin/workspace-update/nginx-enable`: checks, installs, or updates nginx on Linux/macOS, repairs and starts the entry, then deploys existing UI assets
 - `POST /v1/admin/workspace-update/nginx-disable`: stops and disables nginx, then removes the Agent Runtime site and dedicated UI deployment; cloud servers lose this web entry immediately
 - `GET /v1/auth/me`
-- `POST /v1/auth/channel/bind`
+- `POST /v1/internal/channel/bind`
 - `GET/POST /v1/auth/crypto-credentials`: reads or overwrites exchange credentials scoped to the current `X-Agent-Key`
 - `GET /v1/models/catalog`: returns the secret-free model/provider capability catalog used by the UI Models page and teaching-mode `model_catalog_trace`
 - `GET/POST /v1/llm/config`: reads or updates the main text-model selection; administrators may store a custom-provider credential in the machine-local private credential broker

@@ -166,10 +166,8 @@ async fn channel_config_administrator_reads_and_writes_remain_available() {
         assert_eq!(status, StatusCode::OK, "{channel}:{body:?}");
         assert_eq!(body["ok"], true);
         if matches!(channel, "feishu" | "lark") {
-            assert_eq!(
-                body["data"]["app_secret"],
-                format!("fixture-{channel}-secret")
-            );
+            assert_eq!(body["data"]["app_secret"], "");
+            assert!(!body.to_string().contains(&format!("fixture-{channel}-secret")));
         }
     }
     for channel in ["feishu", "lark"] {

@@ -235,9 +235,17 @@ async fn channel_identity_database_errors_are_private_and_cannot_be_misclassifie
         fixture.sql(&format!(
             "ALTER TABLE {table} RENAME TO fixture_unavailable_identity_table"
         ));
-        let response = fixture.api("", Method::POST, "/v1/auth/channel/resolve",
-            Some(json!({"channel":"telegram", "external_user_id":"fixture-user", "external_chat_id":"fixture-chat"})),
+        std::fs::create_dir(fixture.root.join(".pids")).unwrap();
+        claw_core::channel_http::publish_channel_access_key(&fixture.root).unwrap();
+        let mut headers = HeaderMap::new();
+        let key = std::fs::read_to_string(fixture.root.join(".pids/channel-access.key")).unwrap();
+        headers.insert(claw_core::channel_http::CHANNEL_ACCESS_HEADER, key.parse().unwrap());
+        let (status, Json(response)) = resolve_channel_binding(
+            State(fixture.state.clone()),
+            headers,
+            Json(serde_json::from_value(json!({"channel":"telegram", "external_user_id":"fixture-user", "external_chat_id":"fixture-chat"})).unwrap()),
         ).await;
+        let response = (status, serde_json::to_value(response).unwrap());
         private_lookup_failure(&response);
         fixture.assert_private(&response.1);
     }

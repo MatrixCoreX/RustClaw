@@ -304,10 +304,8 @@ pub(super) async fn store_pending_telegram_attachment(
             }]
         }),
     };
-    let response = state
-        .core_client
-        .post(format!(
-            "{}/v1/auth/channel/pending-request",
+    let response = claw_core::channel_http::channel_control_post(&state.core_client, &format!(
+            "{}/v1/internal/channel/pending-request",
             state.clawd_base_url
         ))
         .json(&PendingChannelRequestStoreRequest {

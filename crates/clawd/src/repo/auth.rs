@@ -616,13 +616,21 @@ fn upsert_channel_binding_row(
     }
     let now = now_ts();
     let principal_id = auth_principal::principal_id_for_user_key(db, user_key)?;
-    db.execute(
+    let affected = db.execute(
         "INSERT INTO channel_bindings (channel, external_user_id, external_chat_id, user_key, principal_id, bound_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?6
+         WHERE NOT EXISTS (
+             SELECT 1 FROM channel_bindings
+             WHERE channel = ?1
+               AND ((?2 IS NOT NULL AND external_user_id = ?2)
+                    OR (?2 IS NULL AND external_chat_id = ?3))
+               AND principal_id IS NOT ?5
+         )
          ON CONFLICT(channel, external_user_id, external_chat_id)
          DO UPDATE SET user_key=excluded.user_key,
                        principal_id=excluded.principal_id,
-                       updated_at=excluded.updated_at",
+                       updated_at=excluded.updated_at
+         WHERE channel_bindings.principal_id = excluded.principal_id",
         params![
             channel,
             external_user_id,
@@ -632,6 +640,7 @@ fn upsert_channel_binding_row(
             now
         ],
     )?;
+    anyhow::ensure!(affected > 0, "channel_binding_owner_conflict");
     Ok(())
 }
 
@@ -875,7 +884,7 @@ pub(crate) fn mark_pending_channel_bind_session_detected(
              error_text = NULL,
              updated_at = ?5
          WHERE id = ?1
-           AND status IN (?6, ?7)",
+           AND (status = ?6 OR (status = ?7 AND external_user_id = ?3 AND external_chat_id = ?4))",
         params![
             session_id,
             PENDING_CHANNEL_BIND_STATUS_DETECTED,

@@ -238,8 +238,8 @@ export function useAuthKeysRuntime({ apiFetch, t }: UseAuthKeysRuntimeParams) {
     const ok = await showConfirm({
       title: t("删除访问 Key", "Delete access key"),
       message: t(
-        `确认删除 ${row.user_key}？删除后将移除该 Key、关联绑定，以及它对应的用户名密码登录。`,
-        `Delete ${row.user_key}? This will remove the key, related bindings, and its username/password login.`,
+        `确认删除 ${row.user_key_masked}？删除后将移除该 Key、关联绑定，以及它对应的用户名密码登录。`,
+        `Delete ${row.user_key_masked}? This will remove the key, related bindings, and its username/password login.`,
       ),
       confirmLabel: t("删除", "Delete"),
       tone: "danger",

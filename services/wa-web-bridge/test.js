@@ -281,14 +281,14 @@ assert.throws(
   const calls = [];
   global.fetch = async (url, options = {}) => {
     calls.push({ url: String(url), options });
-    if (String(url).endsWith("/v1/auth/channel/resolve")) {
+    if (String(url).endsWith("/v1/internal/channel/resolve")) {
       return {
         ok: true,
         status: 200,
         json: async () => ({ ok: true, data: { identity: { user_key: "rk-admin", user_id: 42 } } }),
       };
     }
-    if (String(url).endsWith("/v1/auth/channel/bind")) {
+    if (String(url).endsWith("/v1/internal/channel/bind")) {
       return {
         ok: true,
         status: 200,

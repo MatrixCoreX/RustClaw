@@ -637,12 +637,13 @@ export interface LocalInteractionContextResponse {
 }
 
 export interface AuthIdentityResponse extends LocalInteractionContextResponse {
-  user_key: string;
+  masked_user_key?: string;
+  user_key?: string;
 }
 
 export interface AuthKeyListItem {
   key_id: number;
-  user_key: string;
+  user_key?: string;
   user_key_masked: string;
   role: string;
   enabled: boolean;

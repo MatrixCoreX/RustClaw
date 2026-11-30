@@ -114,14 +114,14 @@ pub(super) async fn resolve_telegram_identity(
     platform_user_id: i64,
     platform_chat_id: i64,
 ) -> anyhow::Result<Option<AuthIdentity>> {
-    let url = format!("{}/v1/auth/channel/resolve", state.clawd_base_url);
+    let url = format!("{}/v1/internal/channel/resolve", state.clawd_base_url);
     let req = ResolveChannelBindingRequest {
         channel: ChannelKind::Telegram,
         telegram_bot_name: None,
         external_user_id: Some(platform_user_id.to_string()),
         external_chat_id: Some(platform_chat_id.to_string()),
     };
-    let resp = state.core_client.post(&url).json(&req).send().await?;
+    let resp = claw_core::channel_http::channel_control_post(&state.core_client, &url).json(&req).send().await?;
     let status = resp.status();
     let body: ApiResponse<ResolveChannelBindingResponse> = resp.json().await?;
     if !status.is_success() || !body.ok {
@@ -139,7 +139,7 @@ pub(super) async fn bind_telegram_identity(
     platform_chat_id: i64,
     user_key: &str,
 ) -> anyhow::Result<Option<BindChannelKeyResponse>> {
-    let url = format!("{}/v1/auth/channel/bind", state.clawd_base_url);
+    let url = format!("{}/v1/internal/channel/bind", state.clawd_base_url);
     let req = BindChannelKeyRequest {
         channel: ChannelKind::Telegram,
         telegram_bot_name: None,
@@ -147,7 +147,7 @@ pub(super) async fn bind_telegram_identity(
         external_chat_id: Some(platform_chat_id.to_string()),
         user_key: user_key.trim().to_string(),
     };
-    let resp = state.core_client.post(&url).json(&req).send().await?;
+    let resp = claw_core::channel_http::channel_control_post(&state.core_client, &url).json(&req).send().await?;
     let status = resp.status();
     let body: ApiResponse<BindChannelKeyResponse> = resp.json().await?;
     if !status.is_success() {
@@ -210,8 +210,8 @@ pub(super) async fn store_pending_telegram_request(
             }),
         },
     };
-    let url = format!("{}/v1/auth/channel/pending-request", state.clawd_base_url);
-    let response = state.core_client.post(url).json(&pending).send().await?;
+    let url = format!("{}/v1/internal/channel/pending-request", state.clawd_base_url);
+    let response = claw_core::channel_http::channel_control_post(&state.core_client, &url).json(&pending).send().await?;
     let status = response.status();
     let body: ApiResponse<PendingChannelRequestStatus> = response.json().await?;
     if !status.is_success() || !body.ok {
