@@ -26,6 +26,9 @@ try {
       await page.goto(`${base}/test/fixtures/aipp-catalog.html?lang=${lang}&theme=${theme}`);
       const grid = page.getByTestId("aipp-catalog-grid");
       await grid.waitFor();
+      const skillStore = await page.getByRole("button", { name: lang === "zh" ? "打开 Skill Store" : "Open Skill Store" }).boundingBox();
+      const reorder = await page.getByRole("button", { name: lang === "zh" ? "排序" : "Reorder" }).boundingBox();
+      assert.ok(skillStore && reorder && skillStore.x + skillStore.width < reorder.x && Math.abs(skillStore.y - reorder.y) < 2);
       assert.equal(await grid.locator("button").count(), 6);
       const icons = await grid.getByTestId("aipp-launcher-icon").evaluateAll((elements) => elements.map((element) => {
         const box = element.getBoundingClientRect(), style = getComputedStyle(element);

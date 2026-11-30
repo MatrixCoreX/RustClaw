@@ -3,7 +3,7 @@ import { AippTranscriptFrame } from "./AippTranscriptFrame";
 import { AippEditionList } from "./AippEditionList";
 import { AippScheduledHistory } from "./AippScheduledHistory";
 import { AippWorkbench, workbenchCopy } from "./AippWorkbench";
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import {
   ArrowLeft,
   AudioLines,
@@ -280,12 +280,13 @@ function readAppOrder(key?: string): string[] {
   }
 }
 
-export function AippCatalogGrid({ apps, lang, onOpen, onInstall, orderScope }: {
+export function AippCatalogGrid({ apps, lang, onOpen, onInstall, orderScope, leadingAction }: {
   apps: AippCatalogItem[];
   lang: "zh" | "en";
   onOpen: (app: AippCatalogItem) => void;
   onInstall: (app: AippCatalogItem) => void;
   orderScope?: string;
+  leadingAction?: ReactNode;
 }) {
   const storageKey = orderScope ? appStorageKey(`monitor.aipp.order.v1:${orderScope}`) : undefined;
   const [savedOrder, setSavedOrder] = useState(() => readAppOrder(storageKey));
@@ -330,15 +331,18 @@ export function AippCatalogGrid({ apps, lang, onOpen, onInstall, orderScope }: {
 
   return (
     <div className="space-y-3">
-      {positions.length > 1 ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <button type="button" className="theme-secondary-btn px-3 py-2 text-sm" aria-pressed={sorting}
-            onClick={() => { cancelDrag(); setSorting(!sorting); }}>
-            <Grip className="h-4 w-4" />{sorting ? text("完成", "Done") : text("排序", "Reorder")}
-          </button>
-          {sorting ? <p className="text-sm text-[var(--theme-text-muted)]">{text("拖动应用调整顺序，也可以使用方向键。", "Drag an app to reorder it, or use the arrow keys.")}</p> : null}
+      {leadingAction || positions.length > 1 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {leadingAction}
+          {positions.length > 1 ? (
+            <button type="button" className="theme-secondary-btn px-3 py-2 text-sm" aria-pressed={sorting}
+              onClick={() => { cancelDrag(); setSorting(!sorting); }}>
+              <Grip className="h-4 w-4" />{sorting ? text("完成", "Done") : text("排序", "Reorder")}
+            </button>
+          ) : null}
         </div>
       ) : null}
+      {sorting ? <p className="text-sm text-[var(--theme-text-muted)]">{text("拖动应用调整顺序，也可以使用方向键。", "Drag an app to reorder it, or use the arrow keys.")}</p> : null}
       <div ref={grid} data-testid="aipp-catalog-grid" className="grid grid-cols-3 items-start gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fill,112px)] sm:gap-x-6">
         {positions.map((name, index) => {
           const app = installed.get(name)!;
@@ -1705,13 +1709,17 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, or
             </button>
           ) : null}
         </header>
-        <button type="button" className="theme-secondary-btn px-3 py-2 text-sm" onClick={onOpenSkillStore}>{t("打开 Skill Store", "Open Skill Store")}</button>
         {error ? <p role="alert" className="text-sm text-red-200">{error}</p> : null}
         {installedApps.length === 0 ? <p className="text-sm text-[var(--theme-text-muted)]">{t("尚未安装应用。", "No apps installed.")}</p> : null}
         <AippCatalogGrid
           key={orderScope}
           apps={installedApps}
           orderScope={orderScope}
+          leadingAction={
+            <button type="button" className="theme-secondary-btn px-3 py-2 text-sm" onClick={onOpenSkillStore}>
+              {t("打开 Skill Store", "Open Skill Store")}
+            </button>
+          }
           lang={lang}
           onOpen={(app) => setSelectedSkill(app.skill_name)}
           onInstall={(app) => void updateAippInstallState(app, true)}

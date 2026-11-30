@@ -32,6 +32,9 @@ createRoot(document.getElementById("root")!).render(
       <h1 className="mt-1 text-xl font-semibold text-[var(--theme-text-strong)]">{lang === "zh" ? "应用" : "Apps"}</h1>
     </header>
     <AippCatalogGrid apps={apps} lang={lang} orderScope={params.get("account") ?? "fixture"}
+      leadingAction={<button type="button" className="theme-secondary-btn px-3 py-2 text-sm">
+        {lang === "zh" ? "打开 Skill Store" : "Open Skill Store"}
+      </button>}
       onOpen={(app) => { document.documentElement.dataset.openedApp = app.skill_name; }}
       onInstall={(app) => { document.documentElement.dataset.installedApp = app.skill_name; }} />
   </main>,
