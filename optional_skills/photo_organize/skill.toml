@@ -3,7 +3,7 @@ schema_version = 2
 
 [package]
 name = "photo_organize"
-version = "0.2.0"
+version = "0.2.1"
 description = "Front-door routing contract: photo organization without source_dir is executable, not a clarification. Call photo_organize with action=organize and mode=plan so the skill can discover external drive / USB candidates and preview a unique candidate or return observed candidates."
 protocol = "agent-jsonl-v1"
 supported_os = ["linux", "macos"]
@@ -73,3 +73,37 @@ output_fields = []
 [capability_request.evidence_contract]
 required = false
 selectors = []
+
+[aipp]
+schema_version = 1
+renderer = "workbench_v1"
+data_contract = "owned_workbench_jobs_v1"
+icon = "camera"
+default_locale = "en"
+titles = { en = "Photo organization", zh = "照片整理" }
+descriptions = { en = "Preview how photos will be grouped by their camera metadata.", zh = "按相机、镜头和拍摄时间预览照片整理方案。" }
+
+[aipp.workbench]
+schema_version = 1
+labels = { en = "Preview organization", zh = "预览整理" }
+instructions = { en = "Use photo.preview_organization only. The source field is an optional local photo directory; if absent use the skill’s external-drive discovery. Respect the camera and date filters. Summarize photo and missing-EXIF counts, and tabulate the actual groups and preview paths. Do not copy, rename or move files.", zh = "只调用照片整理的预览能力。来源目录没填时使用技能的外接盘发现功能。按相机和日期筛选，说明照片总数、缺少 EXIF 的数量，列表展示实际分组和预览目录。此操作只预览，不复制、移动或改名。" }
+format = "table"
+
+[[aipp.workbench.fields]]
+name = "source"
+labels = { en = "Photo directory (optional)", zh = "照片目录（可留空）" }
+
+[[aipp.workbench.fields]]
+name = "camera"
+labels = { en = "Camera or lens filter", zh = "相机或镜头筛选" }
+
+[[aipp.workbench.fields]]
+name = "date"
+labels = { en = "Capture date or year", zh = "拍摄日期或年份" }
+
+[[aipp.workbench.fields]]
+name = "group"
+labels = { en = "Group by", zh = "整理分组" }
+required = true
+default = "camera_lens_date"
+options = { camera_lens_date = { en = "Camera, lens and date", zh = "相机、镜头和日期" }, camera_date = { en = "Camera and date", zh = "相机和日期" }, date = { en = "Date", zh = "按日期" } }

@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILL_ROOTS = ("crates/skills", "optional_skills", "external_skills")
 HOST_FILES = (
     "crates/clawd/src/http/ui_routes/aipp.rs",
+    "crates/clawd/src/http/ui_routes/aipp_workbench.rs",
     "crates/clawd/src/http/ui_routes/aipp_assets.rs",
     "crates/clawd/src/http/ui_routes/aipp_activity_query.rs",
     "crates/clawd/src/http/ui_routes/aipp_download_storage.rs",
@@ -26,12 +27,15 @@ HOST_FILES = (
     "UI/src/components/AippTranscriptFrame.tsx",
     "UI/src/components/AippEditionList.tsx",
     "UI/src/components/AippPage.tsx",
+    "UI/src/components/AippWorkbench.tsx",
+    "UI/src/components/AippWorkbenchResult.tsx",
 )
 SUPPORTED_HOST_PAIRS = {
     ("collection_feed_v1", "media_collection_v1"),
     ("task_activity_v1", "skill_task_activity_v1"),
     ("schedule_history_v1", "owned_schedule_runs_v1"),
     ("edition_list_v1", "owned_skill_editions_v1"),
+    ("workbench_v1", "owned_workbench_jobs_v1"),
 }
 SUPPORTED_SANDBOX_CONTRACTS = {
     "capability_bridge_v1",

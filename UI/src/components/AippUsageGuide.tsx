@@ -47,6 +47,13 @@ export function AippUsageGuide({ app, title, description, platforms, t, onOpenAg
   const link = linkInput.trim() || t("【媒体链接】", "[media URL]");
   const fieldClass = "theme-input mt-1 w-full min-w-0 px-3 py-2 text-sm";
   const sectionClass = "space-y-3 border-t border-[var(--theme-border)] py-5";
+  if (app.renderer === "workbench_v1") {
+    return <section className={sectionClass}>
+      <h2 className="text-base font-semibold">{title}</h2>
+      <p className="text-sm leading-6 text-[var(--theme-text-body)]">{description}</p>
+      <p className="text-sm leading-6">{t("在「工作台」填写表单并提交。可以在处理记录里查看进度、回看结果和下载文件。", "Fill in the form in Workspace and submit it. Use Activity to track progress, revisit results, and download files.")}</p>
+    </section>;
+  }
   return <div className="mx-auto min-w-0 max-w-4xl text-[var(--theme-text-strong)] [overflow-wrap:anywhere]" data-testid="aipp-usage-guide">
     <header className="pb-4">
       <h2 className="text-lg font-semibold">{t(`${title}使用说明`, `Using ${title}`)}</h2>

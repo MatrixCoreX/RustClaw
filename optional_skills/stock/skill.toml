@@ -3,7 +3,7 @@ schema_version = 2
 
 [package]
 name = "stock"
-version = "0.2.0"
+version = "0.2.1"
 description = "Query China A-share and US stock quotes by ticker, code, or company name with provider fallback."
 protocol = "agent-jsonl-v1"
 supported_os = ["linux", "macos"]
@@ -73,3 +73,25 @@ output_fields = []
 [capability_request.evidence_contract]
 required = false
 selectors = []
+
+[aipp]
+schema_version = 1
+renderer = "workbench_v1"
+data_contract = "owned_workbench_jobs_v1"
+icon = "chart_no_axes_combined"
+default_locale = "en"
+titles = { en = "Market watchlist", zh = "行情自选" }
+descriptions = { en = "Compare current public stock and cryptocurrency quotes.", zh = "查看自选股票和币种的公开行情。" }
+
+[aipp.workbench]
+schema_version = 1
+labels = { en = "Refresh quotes", zh = "刷新自选行情" }
+instructions = { en = "Treat the watchlist as up to five comma or space separated symbols. Use stock.quote for stocks and crypto.quote or crypto.multi_quote for cryptocurrencies. For ambiguous symbols ask instead of guessing. Return price, currency, available change, provider, and exact observation timestamp. Use read-only public quotes only.", zh = "把清单当作最多五个用空格或逗号隔开的标的。股票使用股票报价，币种使用加密货币公开报价。代码歧义时说明需要澄清。每行显示价格、币种、可用的涨跌幅、来源和实际时间戳。只查询公开报价。" }
+format = "table"
+
+[[aipp.workbench.fields]]
+name = "symbols"
+labels = { en = "Watchlist (up to five symbols)", zh = "自选标的（最多五个）" }
+required = true
+remember = true
+default = "BTC, ETH, TSLA"
