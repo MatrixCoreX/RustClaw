@@ -133,7 +133,18 @@ jobs:
       - name: Verify locked dependency installation
         run: npm ci --ignore-scripts
       - name: Audit locked dependencies
-        run: npm audit --package-lock-only --audit-level=high
+        run: npm audit --package-lock-only --audit-level=${{ matrix.component == 'UI' && 'low' || 'high' }}
+      - name: Test and build UI with locked dependencies
+        if: matrix.component == 'UI'
+        run: |
+          npm test
+          npm run lint
+          npm run build
+      - name: Verify Mermaid and KaTeX rendering in Chromium
+        if: matrix.component == 'UI'
+        run: |
+          node node_modules/playwright/cli.js install --with-deps chromium
+          node test/mermaid-rendering.browser.mjs
       - name: Test the locked WhatsApp Web bridge
         if: matrix.directory == 'services/wa-web-bridge'
         run: npm test
