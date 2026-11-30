@@ -1,0 +1,65 @@
+name: Verify and package AiAPP sorting UI
+"on":
+  push:
+    branches: ["ci/aipp-app-arrange-artifact-20261130"]
+permissions:
+  contents: read
+jobs:
+  web-ui:
+    runs-on: ubuntu-22.04
+    env:
+      UI_SOURCE_COMMIT: a00bab0cba435142132bd74025035eaaf6fd3ee3
+      UI_BASE_COMMIT: 0e73ecf4cade6217b60fe967c33a3aad2dafe3c9
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: a00bab0cba435142132bd74025035eaaf6fd3ee3
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the exact frontend-only source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$UI_SOURCE_COMMIT"
+          git merge-base --is-ancestor "$UI_BASE_COMMIT" "$UI_SOURCE_COMMIT"
+          test -z "$(git diff --name-only "$UI_BASE_COMMIT" HEAD -- . ':(exclude)UI/**')"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: UI/package-lock.json
+      - name: Build and test the UI
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --prefix UI
+          npm audit --audit-level=high --prefix UI
+          npm run lint --prefix UI
+          npm test --prefix UI
+          npm run build --prefix UI
+      - name: Test desktop, touch and keyboard app ordering
+        run: |
+          node UI/node_modules/playwright/cli.js install --with-deps chromium
+          UI_BROWSER_ARTIFACTS="$RUNNER_TEMP/aipp-catalog" node UI/test/aipp-catalog.browser.mjs
+      - name: Sign the exact frontend package
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_SIGNING_KEY"
+          artifact_root="$RUNNER_TEMP/verified-web-ui"
+          signing_key="$RUNNER_TEMP/ui-signing-key"
+          trap 'unlink "$signing_key"' EXIT
+          mkdir -p "$artifact_root"
+          (umask 077; printf '%s\n' "$RELEASE_SIGNING_KEY" > "$signing_key")
+          node UI/build-fingerprint.mjs UI configs/product_identity.toml > UI/dist/.agent-ui-build-fingerprint
+          printf '%s\n' "$UI_SOURCE_COMMIT" > UI/dist/.agent-ui-source-commit
+          archive="web-ui-$UI_SOURCE_COMMIT.tar.gz"
+          tar -czf "$artifact_root/$archive" -C UI dist
+          (cd "$artifact_root" && sha256sum "$archive" > SHA256SUMS)
+          ssh-keygen -Y sign -f "$signing_key" -n agent-runtime-release "$artifact_root/SHA256SUMS"
+          ssh-keygen -Y verify -f configs/release_allowed_signers -I release -n agent-runtime-release -s "$artifact_root/SHA256SUMS.sig" < "$artifact_root/SHA256SUMS"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: signed-aipp-app-arrange-ui
+          path: ${{ runner.temp }}/verified-web-ui/*
+          if-no-files-found: error
+          retention-days: 7
