@@ -50,6 +50,8 @@ Use the `macos-aarch64-` release for Apple silicon (`uname -m` reports
 [first installation command](#first-installation) from Terminal. The installer
 selects the correct package and registers a LaunchAgent for the current account.
 Open the console on the Mac to finish setup.
+On Apple Silicon, the bundled FunASR engine requires macOS 14 or later.
+On macOS 13, select the bundled Whisper engine for local transcription.
 
 ## First Installation
 

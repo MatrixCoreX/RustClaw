@@ -229,8 +229,13 @@ def prepare_wheels(lockfile: Path, target: str) -> None:
         platforms = [f"manylinux_2_{minor}_{arch}" for minor in range(28, 16, -1)]
         platforms += [f"manylinux2014_{arch}", f"linux_{arch}"]
     elif os_name == "macos":
-        platforms = [f"macosx_13_0_{'arm64' if arch == 'aarch64' else arch}"]
         deployment_target = os.environ.get("MACOSX_DEPLOYMENT_TARGET", "13.0")
+        wheel_target = os.environ.get("APP_RELEASE_MACOS_WHEEL_TARGET", deployment_target)
+        minimum = re.fullmatch(r"(\d+)\.(\d+)(?:\.0)?", wheel_target)
+        if not minimum:
+            raise ValueError("macos_wheel_deployment_target_invalid")
+        major, minor = minimum.groups()
+        platforms = [f"macosx_{major}_{minor}_{'arm64' if arch == 'aarch64' else arch}"]
     else:
         raise ValueError("release_wheel_platform_unsupported")
     destination = lockfile.parent / "release-wheels"

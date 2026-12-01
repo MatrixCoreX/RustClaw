@@ -55,6 +55,8 @@ jobs:
     runs-on: ${{ startsWith(inputs.target, 'aarch64') && 'macos-15' || 'macos-15-intel' }}
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
+      # Apple Silicon ML wheels have a newer floor than the desktop binary.
+      APP_RELEASE_MACOS_WHEEL_TARGET: ${{ startsWith(inputs.target, 'aarch64') && '14.0' || '13.0' }}
     strategy:
       fail-fast: false
       matrix:

@@ -522,6 +522,10 @@ jobs:
             -f "${media_fixture}" -nt --no-gpu >/dev/null
           if [[ "${PACKAGE_ARCH}" == "aarch64" ]]; then
             find "${runtime_root}/data/skills/local_asr" -type f -name model.pt -print -quit | grep -q .
+            local_asr_dir="${runtime_root}/data/skill-packages/local_asr"
+            install_dir="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["install_dir"])' "${local_asr_dir}/current.json")"
+            "${local_asr_dir}/versions/${install_dir}/runtime/venv/bin/python" \
+              -I -c 'import torch, torchaudio; from funasr import AutoModel; assert torch.ones(1).item() == 1'
           fi
 
           expected_count=0

@@ -4,6 +4,7 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -445,6 +446,15 @@ def _funasr_text(value: object) -> str:
 
 
 def _create_funasr_recognizer(storage: Path, args: dict[str, Any]) -> Any:
+    if sys.platform == "darwin" and platform.machine() == "arm64":
+        major = platform.mac_ver()[0].partition(".")[0]
+        if major.isdigit() and int(major) < 14:
+            raise SkillFailure(
+                "FunASR requires macOS 14 or later on Apple Silicon. Select Whisper for this Mac.",
+                error_code="dependency_unavailable",
+                message_key="local_asr.error.funasr_unavailable",
+                details={"minimum_macos_version": "14.0", "available_engine": "whisper"},
+            )
     try:
         from funasr import AutoModel
     except ImportError as error:

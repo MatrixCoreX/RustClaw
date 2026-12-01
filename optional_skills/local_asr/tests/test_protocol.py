@@ -37,6 +37,19 @@ class LocalAsrProtocolTest(unittest.TestCase):
         self.assertEqual(response["status"], "ok")
         self.assertEqual(response["extra"]["engines"], ["whisper", "funasr"])
 
+    def test_funasr_on_apple_silicon_ventura_reports_whisper_availability(self):
+        with (
+            mock.patch.object(sys, "platform", "darwin"),
+            mock.patch.object(self.module.platform, "machine", return_value="arm64"),
+            mock.patch.object(self.module.platform, "mac_ver", return_value=("13.7", ("", "", ""), "arm64")),
+            mock.patch.dict(sys.modules, {"funasr": None}),
+        ):
+            with self.assertRaises(self.module.SkillFailure) as failure:
+                self.module._create_funasr_recognizer(Path("."), {})
+        self.assertEqual(failure.exception.error_code, "dependency_unavailable")
+        self.assertEqual(failure.exception.details["available_engine"], "whisper")
+        self.assertEqual(failure.exception.details["minimum_macos_version"], "14.0")
+
     def test_capabilities_process_emits_exactly_one_final_json_record(self):
         request = json.dumps(
             {

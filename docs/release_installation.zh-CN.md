@@ -41,6 +41,8 @@ tar 和 OpenSSH 的 `ssh-keygen`；技能的额外依赖按需安装。
 Apple 芯片 Mac 的 `uname -m` 返回 `arm64`，对应 `macos-aarch64-` 发行包。
 Intel Mac 对应 `macos-x86_64-`。在终端运行[首次安装命令](#首次安装)，安装器
 会自动识别芯片并注册当前用户的 LaunchAgent。安装完成后，在 Mac 上打开控制台继续配置。
+Apple 芯片 Mac 使用包内 FunASR 需要 macOS 14 或更新版本。在 macOS 13 上，可选择
+包内 Whisper 引擎进行本地转写。
 
 ## 首次安装
 

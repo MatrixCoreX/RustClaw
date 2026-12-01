@@ -2,7 +2,7 @@ schema_version = 2
 
 [package]
 name = "local_asr"
-version = "0.1.0"
+version = "0.1.1"
 description = "Run local speech recognition in an isolated on-demand process so large model dependencies and model memory are not part of ordinary media downloading."
 protocol = "agent-jsonl-v1"
 supported_os = ["linux", "macos"]
