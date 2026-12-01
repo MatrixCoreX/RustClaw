@@ -14,9 +14,11 @@ import { handleRequest } from "../src/main.mjs";
 import { readRecords } from "../src/storage.mjs";
 
 const enabled = process.env.MEDIA_DISCOVERY_BROWSER_TEST === "1";
-const photos = [1, 2, 3].map(n => ({ id: `fixture000${n}`, coverUrl: `https://www.kuaishou.com/cover-${n}.svg`,
-  photoUrl: `https://${n === 2 ? "video.yximgs.com" : "v2-zj-jscm.kwaicdn.com"}/fixture000${n}.mp4`,
-  timestamp: 1788220800000 }));
+const videoHosts = ["v2-zj-jscm.kwaicdn.com", "video.yximgs.com", "fixture.djvod.ndcimgs.com"];
+const photos = videoHosts.map((host, index) => ({
+  id: `fixture000${index + 1}`, coverUrl: `https://www.kuaishou.com/cover-${index + 1}.svg`,
+  photoUrl: `https://${host}/fixture000${index + 1}.mp4`, timestamp: 1788220800000,
+}));
 
 test("Kuaishou searches three modals and saves the playable sources for the exact posts", { skip: !enabled }, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "discovery-kuaishou-search-"));

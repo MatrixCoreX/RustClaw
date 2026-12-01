@@ -4,7 +4,10 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-const MEDIA_DOMAINS = ["kuaishou.com", "gifshow.com", "kwaicdn.com", "kwimgs.com", "yximgs.com", "ksyuncdn.com"];
+const MEDIA_DOMAINS = [
+  "kuaishou.com", "gifshow.com", "kwimgs.com", "yximgs.com", "ksyuncdn.com",
+  "kwaicdn.com", "djvod.ndcimgs.com",
+];
 const MAX_VIDEO_BYTES = 128 * 1024 * 1024;
 
 function trustedMediaUrl(value) {
