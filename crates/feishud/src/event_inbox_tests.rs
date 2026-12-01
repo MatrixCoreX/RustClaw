@@ -59,6 +59,24 @@ fn missing_key_does_not_replace_existing_queue_key() {
     assert!(!key.exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn workspace_alias_is_allowed_but_database_symlink_is_rejected() {
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = workspace.path().join("runtime");
+    fs::create_dir(&runtime).unwrap();
+    let alias = workspace.path().join("alias");
+    std::os::unix::fs::symlink(&runtime, &alias).unwrap();
+    drop(EventInbox::open(&alias, "app").unwrap());
+    let database = runtime
+        .join("data/feishud/ingress")
+        .join(sha256_hex(b"app"))
+        .join("events.sqlite");
+    fs::rename(&database, runtime.join("external.sqlite")).unwrap();
+    std::os::unix::fs::symlink(runtime.join("external.sqlite"), database).unwrap();
+    assert!(EventInbox::open(&alias, "app").is_err());
+}
+
 #[tokio::test]
 async fn reopened_inbox_hands_original_payload_to_core_and_removes_completed_event() {
     use crate::{FeishuConfig, FeishuSection};

@@ -33,8 +33,11 @@ struct QueuedEvent {
 
 impl EventInbox {
     pub(super) fn open(workspace: &Path, account_id: &str) -> Result<Self> {
-        let root = workspace.join("data/feishud/ingress");
-        fs::create_dir_all(root.parent().context("event inbox parent missing")?)?;
+        let runtime_data = workspace.join("data/feishud");
+        fs::create_dir_all(&runtime_data)?;
+        // macOS runtime paths can start with aliases such as /var. Resolve
+        // the runtime directory before applying no-follow to the inbox.
+        let root = fs::canonicalize(&runtime_data)?.join("ingress");
         create_private_directory(&root)?;
         let root = root.join(sha256_hex(account_id.as_bytes()));
         create_private_directory(&root)?;
