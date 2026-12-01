@@ -53,7 +53,7 @@ test("rendered Kuaishou video is delivered once and the other saved post goes to
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const output = path.join(root, "output");
   const mp4 = Buffer.from([0, 0, 0, 16, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0, 0, 0, 0]);
-  const source = "https://video.yximgs.com/fixture.mp4?signature=private-fixture";
+  const source = "https://v2-zj-jscm.kwaicdn.com/fixture.mp4?signature=private-fixture";
   const calls = [];
   const runtime = {
     fetchOriginal: async (url, options) => {
@@ -68,7 +68,7 @@ test("rendered Kuaishou video is delivered once and the other saved post goes to
         await onPage({
           records: [{ platform: "kuaishou", kind: "video", video_page_url: `https://www.kuaishou.com/short-video/${id}`,
             dedup_key: id, title: id, discovered_at: "2026-11-29T00:00:00Z" }],
-          originalMediaUrl: config.capture_original && id === "fixture001" ? source : "https://foreign.invalid/not-a-video.mp4",
+          originalMediaUrl: config.capture_original && id === "fixture001" ? source : "https://kwaicdn.com.foreign.invalid/not-a-video.mp4",
         });
       }
     },

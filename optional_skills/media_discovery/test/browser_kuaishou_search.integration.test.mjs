@@ -15,7 +15,8 @@ import { readRecords } from "../src/storage.mjs";
 
 const enabled = process.env.MEDIA_DISCOVERY_BROWSER_TEST === "1";
 const photos = [1, 2, 3].map(n => ({ id: `fixture000${n}`, coverUrl: `https://www.kuaishou.com/cover-${n}.svg`,
-  photoUrl: `https://video.yximgs.com/fixture000${n}.mp4`, timestamp: 1788220800000 }));
+  photoUrl: `https://${n === 2 ? "video.yximgs.com" : "v2-zj-jscm.kwaicdn.com"}/fixture000${n}.mp4`,
+  timestamp: 1788220800000 }));
 
 test("Kuaishou searches three modals and saves the playable sources for the exact posts", { skip: !enabled }, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "discovery-kuaishou-search-"));
@@ -53,7 +54,7 @@ test("Kuaishou searches three modals and saves the playable sources for the exac
   user_id: 907,
   context: { artifact_output_directory: path.join(root, "files"), skill_storage: { storage_kind: "directory", directory_path: root } } }, {
     fetchOriginal: async url => {
-      assert.match(url, /^https:\/\/video\.yximgs\.com\/fixture000[123]\.mp4$/u);
+      assert.ok(photos.some(photo => photo.photoUrl === url));
       return new Response(Buffer.from([0, 0, 0, 12, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]),
         { headers: { "content-type": "video/mp4" } });
     },
