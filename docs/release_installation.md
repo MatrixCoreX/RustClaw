@@ -207,6 +207,13 @@ Tracked development files omitted from a runtime package are preserved. Release-
 installations do not require Git. Device-local screen settings are preserved;
 existing chip libraries are retained when the signed package does not replace them.
 
+If the console opens but sign-in fails, run `agentctl diagnose` on the device
+to check the runtime and web proxy separately. Release checks probe the session
+endpoint of an enabled loopback web proxy. Set `APP_RELEASE_UI_CHECK_URL` to the
+site's loopback URL to run that check through the configured browser entry.
+Use `agentctl recover-web` to start an enabled, stopped web proxy once the
+runtime is healthy.
+
 ## Publisher Retention
 
 Every platform Release includes all compatible optional Skill Store packages.

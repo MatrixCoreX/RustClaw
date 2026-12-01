@@ -16,6 +16,7 @@ import {
 } from "../lib/kb-maintenance";
 import { formatUiError } from "../lib/ui-error";
 import { KbSearchExcerpt } from "./KbSearchExcerpt";
+import { KbEvaluationPanel } from "./KbEvaluationPanel";
 import { KbSyncPlanPanel } from "./KbSyncPlanPanel";
 import type { ApiResponse, SubmitTaskResponse, TaskQueryResponse } from "../types/api";
 
@@ -40,6 +41,7 @@ export interface KbMaintenancePanelProps {
   t: Translate;
   apiFetch: ApiFetch;
   identity: KbIdentity;
+  evaluationScope?: string;
 }
 
 function boundedJson(value: unknown): string {
@@ -51,7 +53,7 @@ function boundedJson(value: unknown): string {
   }
 }
 
-export function KbMaintenancePanel({ t, apiFetch, identity }: KbMaintenancePanelProps) {
+export function KbMaintenancePanel({ t, apiFetch, identity, evaluationScope }: KbMaintenancePanelProps) {
   const [namespace, setNamespace] = useState("");
   const [paths, setPaths] = useState("");
   const [query, setQuery] = useState("");
@@ -326,6 +328,9 @@ export function KbMaintenancePanel({ t, apiFetch, identity }: KbMaintenancePanel
           ))}
         </div>
       ) : null}
+
+      {selectedNamespace && evaluationScope && <KbEvaluationPanel key={JSON.stringify([evaluationScope, selectedNamespace])}
+        namespace={selectedNamespace} scope={evaluationScope} apiFetch={apiFetch} identity={identity} t={t} />}
 
       {lastPayload ? (
         <details className="mt-4 rounded-xl border border-white/10 bg-[#12151f] p-4 text-xs text-white/45">

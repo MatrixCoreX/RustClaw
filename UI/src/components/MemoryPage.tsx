@@ -43,6 +43,7 @@ export interface MemoryPageProps {
   activeConversationId: string | null;
   apiFetch: (path: string, init?: RequestInit) => Promise<Response>;
   kbIdentity: KbIdentity;
+  kbEvaluationScope?: string;
   memoryPreferences: MemoryPreferenceItem[];
   memoryFacts: MemoryFactItem[];
   memoryRecent: MemoryRecentItem[];
@@ -95,6 +96,7 @@ export function MemoryPage({
   activeConversationId,
   apiFetch,
   kbIdentity,
+  kbEvaluationScope,
   memoryPreferences,
   memoryFacts,
   memoryRecent,
@@ -199,7 +201,7 @@ export function MemoryPage({
 
       <MemoryCapacityPanel t={t} lang={lang} requestScope={requestScope} settings={memorySettings}
         scope={memorySettingScope} conversationId={activeConversationId} apiFetch={apiFetch} />
-      <KbMaintenancePanel t={t} apiFetch={apiFetch} identity={kbIdentity} />
+      <KbMaintenancePanel key={requestScope} t={t} apiFetch={apiFetch} identity={kbIdentity} evaluationScope={kbEvaluationScope} />
       <MemoryJobReviewPanel t={t} apiFetch={apiFetch} requestScope={requestScope} />
 
       <div className="rounded-2xl border border-white/10 bg-white/5 p-4 sm:p-5">

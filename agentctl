@@ -53,6 +53,10 @@ Usage / 用法:
     # Tail logs / 查看日志（可选行数与持续跟随）
   agentctl -health
     # HTTP health check / 健康检查
+  agentctl diagnose
+    # Check the runtime and browser login path / 检查后台和网页登录
+  agentctl recover-web
+    # Start the configured web proxy if stopped / 恢复已配置且停止的网页代理
   agentctl -key list
     # List API keys / 列出 API 密钥
   agentctl -key generate [admin|user]
@@ -347,6 +351,16 @@ PY
   echo
 }
 
+cmd_service_check() {
+  umask 077
+  source "$ROOT_DIR/scripts/shell_compat.sh"
+  if [[ -x "$ROOT_DIR/prebuilt/toolchains/python/bin/python3" && -z "${APP_PYTHON_BIN:-}" ]]; then
+    export APP_PYTHON_BIN="$ROOT_DIR/prebuilt/toolchains/python/bin/python3"
+  fi
+  configure_python3_with_tomllib
+  python3 "$ROOT_DIR/scripts/release_readiness.py" "$1" --root "$ROOT_DIR" --timeout 10
+}
+
 if [[ $# -lt 1 ]]; then
   usage
   exit 1
@@ -377,6 +391,10 @@ case "$1" in
     ;;
   -health)
     cmd_health
+    ;;
+  diagnose|recover-web)
+    if [[ $# -ne 1 ]]; then usage; exit 1; fi
+    cmd_service_check "$1"
     ;;
   -key)
     shift

@@ -16,6 +16,8 @@ export type TasksPageProps = ActiveTasksPanelProps &
     taskHistoryLoaded: boolean;
     scheduleApiFetch?: (path: string, init?: RequestInit) => Promise<Response>;
     scheduleRequestScope?: string;
+    openInitialReport?: boolean;
+    onInitialReportOpened?: () => void;
   };
 
 export type TasksPageTab = "active" | "history" | "manual" | "report";
@@ -26,8 +28,14 @@ export function taskReportReturnTab(activeTab: TasksPageTab): TasksPageListTab {
 }
 
 export function TasksPage(props: TasksPageProps) {
-  const [activeTab, setActiveTab] = useState<TasksPageTab>("active");
+  const [activeTab, setActiveTab] = useState<TasksPageTab>(props.openInitialReport ? "report" : "active");
   const [reportReturnTab, setReportReturnTab] = useState<TasksPageListTab>("active");
+  const { openInitialReport, onInitialReportOpened } = props;
+  useEffect(() => {
+    if (!openInitialReport) return;
+    setActiveTab("report");
+    onInitialReportOpened?.();
+  }, [openInitialReport, onInitialReportOpened]);
   const openTaskReport = (taskId: string) => {
     if (activeTab !== "report") {
       setReportReturnTab(taskReportReturnTab(activeTab));

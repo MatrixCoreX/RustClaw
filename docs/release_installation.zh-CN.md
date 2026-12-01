@@ -132,6 +132,12 @@ bash deploy-github-release.sh --restart
 配置和运行数据，再重启服务。已经部署 nginx 的设备同步包内 UI；本地没有 nginx
 时不会主动配置。需要指定版本时添加 `--tag TAG`。
 
+如果网页打开了却无法登录，可在设备上运行 `agentctl diagnose`，分别检查后台、
+网页代理和浏览器入口。升级检查会核对启用的回环网页代理会话接口。
+设置 `APP_RELEASE_UI_CHECK_URL` 为站点的回环地址后，检查会通过该入口进行。
+后台正常且已配置的网页代理停止时，可运行
+`agentctl recover-web` 单独启动它。
+
 安装任务不得执行 `git pull`、`cargo build`、`npm run build`，也不得调用
 `install-agent-cmd.sh --build`。缺包、网络或验证失败时报告真实原因，等待对应
 Release，不要切换为现场编译。

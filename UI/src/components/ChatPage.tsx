@@ -59,6 +59,7 @@ import {
 } from "../lib/task-artifact-content";
 import { artifactPreviewKind } from "../lib/task-artifacts";
 import type { ChatAttachment, ChatMessage, TaskArtifact, TaskLlmDebugResponse, TaskQueryResponse } from "../types/api";
+import { TaskTemplatesPanel } from "./TaskTemplatesPanel";
 import type { ChatDeferredInputSummary } from "../types/chat-runtime";
 import type {
   VoiceInputDeviceOption,
@@ -102,6 +103,7 @@ interface ChatTeachingRunSummary {
 
 export interface ChatPageProps {
   lang?: TaskLifecycleLang;
+  taskTemplateScope?: string;
   chatTaskResults?: TaskQueryResponse[];
   t: Translate;
   tSlash: TranslateSlash;
@@ -174,6 +176,7 @@ export interface ChatPageProps {
 
 export function ChatPage({
   lang = "en",
+  taskTemplateScope,
   chatTaskResults = [],
   t,
   tSlash,
@@ -962,6 +965,12 @@ export function ChatPage({
       ) : null}
 
       <div data-testid="chat-composer" className="shrink-0 pt-4">
+        {taskTemplateScope && <TaskTemplatesPanel key={taskTemplateScope} scope={taskTemplateScope} t={t}
+          recentSuccess={chatTeachingRuns.filter(run => run.status === "succeeded" && run.userText.trim())
+            .sort((left, right) => (right.completedAt ?? right.startedAt) - (left.completedAt ?? left.startedAt))[0]?.userText ?? ""}
+          hasDraft={Boolean(chatInput.trim()) || chatAttachments.length > 0}
+          setDraft={onChatInputChange}
+        />}
         <div className="min-w-0">
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg border border-white/15 bg-white/5 p-0.5" role="group" aria-label={t("消息处理方式", "Message handling mode")}>

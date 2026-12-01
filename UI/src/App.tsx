@@ -84,6 +84,7 @@ import { useTaskRuntime } from "./hooks/useTaskRuntime";
 import { StorageGovernancePanel } from "./components/StorageGovernancePanel";
 import { ArtifactRetentionPanel } from "./components/ArtifactRetentionPanel";
 import { DeliveryAttentionPanel } from "./components/DeliveryAttentionPanel";
+import { TaskAttentionPanel } from "./components/TaskAttentionPanel";
 import { DeviceOverviewPanel } from "./components/DeviceOverviewPanel";
 import { RuntimeCheckpointPanel } from "./components/RuntimeCheckpointPanel";
 import { useSystemRuntime } from "./hooks/useSystemRuntime";
@@ -765,6 +766,11 @@ export default function App() {
     setTelegramPrimaryBotDraftField,
     saveTelegramConfig,
   } = useChannelConfigRuntime({ apiFetch, t, requestScope: activeUiRequestScope, isAdminIdentity });
+  const [dashboardTaskReportScope, setDashboardTaskReportScope] = useState<string | null>(null);
+  useEffect(() => {
+    if (currentPage !== "tasks") setDashboardTaskReportScope(null);
+  }, [currentPage]);
+  const consumeDashboardTaskReport = useCallback(() => setDashboardTaskReportScope(null), []);
   const activeUserKey = authMode === "key" && uiKey.trim() ? uiKey.trim() : "";
   const activeIdentityIds =
     activeUserKey || interactionUserId == null || interactionChatId == null
@@ -859,6 +865,11 @@ export default function App() {
     activeUserKey,
     activeIdentityIds,
   });
+  const openDashboardTask = (id: string) => {
+    setDashboardTaskReportScope(activeUiRequestScope);
+    setCurrentPage("tasks");
+    void viewTask(id);
+  };
   const {
     chatMessages,
     chatThreads,
@@ -2046,14 +2057,25 @@ export default function App() {
               onboardingSteps={onboardingSteps}
               dashboardOverviewItems={dashboardOverviewItems}
               hostSystemSummary={hostSystemSummary}
-              deliveryAttentionPanel={<DeliveryAttentionPanel
-                key={`delivery-attention-${activeUiRequestScope}`}
-                t={t}
-                apiFetch={apiFetch}
-                requestScope={activeUiRequestScope}
-                onViewTask={(id) => { setCurrentPage("tasks"); void viewTask(id); }}
-                onReviewBinding={() => setCurrentPage("channels")}
-              />}
+              deliveryAttentionPanel={<div className="space-y-4">
+                <TaskAttentionPanel
+                  tasks={activeTasks}
+                  total={activeTasksTotal}
+                  error={activeTasksError}
+                  lang={lang}
+                  t={t}
+                  openTask={openDashboardTask}
+                  openTasks={() => setCurrentPage("tasks")}
+                />
+                <DeliveryAttentionPanel
+                  key={`delivery-attention-${activeUiRequestScope}`}
+                  t={t}
+                  apiFetch={apiFetch}
+                  requestScope={activeUiRequestScope}
+                  onViewTask={openDashboardTask}
+                  onReviewBinding={() => setCurrentPage("channels")}
+                />
+              </div>}
               storageGovernancePanel={isAdminIdentity ? <div className="space-y-4"><DeviceOverviewPanel key={`device-overview-${activeUiRequestScope}`} t={t} apiFetch={apiFetch} requestScope={activeUiRequestScope} /><StorageGovernancePanel key={activeUiRequestScope} t={t} apiFetch={apiFetch} requestScope={activeUiRequestScope} /><ArtifactRetentionPanel key={`artifact-retention-${activeUiRequestScope}`} t={t} apiFetch={apiFetch} requestScope={activeUiRequestScope} /><RuntimeCheckpointPanel key={`checkpoint-${activeUiRequestScope}`} t={t} apiFetch={apiFetch} requestScope={activeUiRequestScope} /></div> : null}
               hostSystemLoading={hostSystemLoading}
               hostSystemErrorCode={hostSystemErrorCode}
@@ -2130,6 +2152,7 @@ export default function App() {
 
           {currentPage === "chat" ? (
             <ChatPage
+              taskTemplateScope={activeConversationHistoryScope}
               lang={lang}
               t={t}
               tSlash={tSlash}
@@ -2713,6 +2736,7 @@ export default function App() {
                 userId: activeIdentityIds.user_id,
                 chatId: activeIdentityIds.chat_id,
               }}
+              kbEvaluationScope={activeConversationHistoryScope}
               memoryPreferences={memoryPreferences}
               memoryFacts={memoryFacts}
               memoryRecent={memoryRecent}
@@ -2774,6 +2798,8 @@ export default function App() {
 
           {currentPage === "tasks" ? (
             <TasksPage
+              openInitialReport={dashboardTaskReportScope === activeUiRequestScope}
+              onInitialReportOpened={consumeDashboardTaskReport}
               scheduleApiFetch={apiFetch}
               scheduleRequestScope={activeUiRequestScope}
               lang={lang}

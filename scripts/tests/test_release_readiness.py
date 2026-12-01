@@ -34,6 +34,8 @@ class ReleaseReadinessTests(unittest.TestCase):
         (self.dist / "assets/app.js").write_bytes(b"export {}")
         self.revision = COMMIT
         self.served_index = self.index
+        self.session_status = 200
+        self.session_body = b'{"ok":true,"data":{"logged_in":false}}'
         fixture = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -47,6 +49,7 @@ class ReleaseReadinessTests(unittest.TestCase):
                 payload = {
                     "/": fixture.served_index,
                     "/assets/app.js": b"export {}",
+                    "/webd/session": fixture.session_body,
                     "/v1/health": b'{"ok":true,"data":{}}',
                     "/v1/system/host-summary": json.dumps({
                         "ok": True, "data": {"version": {"build_revision": fixture.revision}},
@@ -55,7 +58,7 @@ class ReleaseReadinessTests(unittest.TestCase):
                 if payload is None:
                     self.send_error(404)
                     return
-                self.send_response(200)
+                self.send_response(fixture.session_status if self.path == "/webd/session" else 200)
                 self.end_headers()
                 self.wfile.write(payload)
 
@@ -88,6 +91,34 @@ class ReleaseReadinessTests(unittest.TestCase):
             db.execute("PRAGMA user_version=1")
         self.assertIn("release_readiness_database_epoch_incompatible", self.run_probe("preflight").stderr)
         self.assertIn("release_readiness_database_epoch_changed", self.run_probe("schema", "--epoch", "0").stderr)
+
+    def test_a_current_ui_and_runtime_do_not_hide_a_failing_session_route(self):
+        self.session_status = 502
+        failure = self.run_probe("verify", "--epoch", "0")
+        self.assertEqual(failure.returncode, 1)
+        self.assertIn("release_readiness_web_session_unavailable", failure.stderr)
+        self.session_status = 200
+        self.session_body = self.index
+        failure = self.run_probe("verify", "--epoch", "0")
+        self.assertEqual(failure.returncode, 1)
+        self.assertIn("release_readiness_web_session_invalid", failure.stderr)
+
+    def test_diagnosis_distinguishes_backend_from_a_broken_web_proxy(self):
+        config = self.root / "configs/config.toml"
+        config.write_text(config.read_text() + f'\n[webd]\nenabled = true\nlisten = "{self.listener}"\n')
+        self.session_status = 502
+        failure = self.run_probe("diagnose")
+        self.assertEqual(failure.returncode, 1)
+        self.assertEqual(json.loads(failure.stdout), {
+            "runtime": "healthy",
+            "web_proxy": "release_readiness_web_session_unavailable",
+            "browser_entry": "release_readiness_web_session_unavailable",
+        })
+        refusal = self.run_probe("recover-web")
+        self.assertEqual(refusal.returncode, 1)
+        self.assertIn("release_readiness_web_port_in_use", refusal.stderr)
+        self.session_status = 200
+        self.assertIn("web_proxy=already_healthy", self.run_probe("recover-web").stdout)
 
 
 if __name__ == "__main__":
