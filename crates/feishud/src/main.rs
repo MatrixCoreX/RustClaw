@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -31,12 +32,13 @@ use claw_core::types::{
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use tracing::{debug, info, warn};
 
 mod binding_api;
 mod config_helpers;
 mod media_helpers;
+mod message_text;
+mod webhook;
 
 use binding_api::*;
 use config_helpers::*;
@@ -252,22 +254,12 @@ fn feishu_id_to_i64(s: &str) -> i64 {
 /// 返回 (open_id, chat_id, message_id, text)；若非该事件或非文本或缺少 chat_id 则返回 None。
 fn parse_im_text_from_event_body(body: &Value) -> Option<(String, String, String, String, bool)> {
     let (open_id, chat_id, message_id, message_type, content) = parse_im_receive_v1(body)?;
-    if message_type != "text" {
-        return None;
-    }
-    let text = content
-        .get("text")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .unwrap_or("");
-    if text.is_empty() {
-        return None;
-    }
+    let text = message_text::message_text(&message_type, &content)?;
     let is_group = body
         .pointer("/event/message/chat_type")
         .and_then(Value::as_str)
         .is_some_and(|chat_type| chat_type != "p2p");
-    Some((open_id, chat_id, message_id, text.to_string(), is_group))
+    Some((open_id, chat_id, message_id, text, is_group))
 }
 
 const FEISHU_I18N_IDENTITY_CHECK_UNAVAILABLE_KEY: &str = "feishu.msg.identity_check_unavailable";
@@ -967,8 +959,12 @@ async fn handle_text_message_to_clawd(
         (task_id, true)
     } else {
         if let Err(error) = claw_core::channel_workspace::stage_received_attachments(
-            &core_client, &state.config.feishu.clawd_base_url, &submit_req,
-        ).await {
+            &core_client,
+            &state.config.feishu.clawd_base_url,
+            &submit_req,
+        )
+        .await
+        {
             tracing::warn!(%error, "could not prepare incoming attachments");
             return false;
         }
@@ -1362,75 +1358,6 @@ async fn request_unified_terminal_delivery(
 
 /// 飞书签名校验：签名字符串 = timestamp + nonce + encrypt_key + body，SHA256 十六进制小写。
 /// 仅当配置了 encrypt_key 时执行；未配置时跳过（日志注明）。
-const FEISHU_TIMESTAMP_TOLERANCE_SECS: u64 = 300;
-
-fn verify_feishu_signature(
-    headers: &HeaderMap,
-    body: &str,
-    encrypt_key: &str,
-) -> Result<(), &'static str> {
-    if encrypt_key.is_empty() {
-        return Ok(());
-    }
-    let timestamp = headers
-        .get("x-lark-request-timestamp")
-        .and_then(|v| v.to_str().ok())
-        .ok_or("timestamp missing")?;
-    let nonce = headers
-        .get("x-lark-request-nonce")
-        .and_then(|v| v.to_str().ok())
-        .ok_or("nonce missing")?;
-    let signature = headers
-        .get("x-lark-signature")
-        .and_then(|v| v.to_str().ok())
-        .ok_or("signature missing")?;
-    let ts: u64 = timestamp.parse().map_err(|_| "timestamp invalid")?;
-    let now = std::time::SystemTime::UNIX_EPOCH
-        .elapsed()
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    if now > ts && now - ts > FEISHU_TIMESTAMP_TOLERANCE_SECS {
-        return Err("timestamp expired");
-    }
-    if ts > now && ts - now > FEISHU_TIMESTAMP_TOLERANCE_SECS {
-        return Err("timestamp invalid");
-    }
-    let sign_string = format!("{}{}{}{}", timestamp, nonce, encrypt_key, body);
-    let mut hasher = Sha256::new();
-    hasher.update(sign_string.as_bytes());
-    let out = hasher.finalize();
-    let expected: String = out.iter().map(|b| format!("{:02x}", b)).collect();
-    if expected.eq_ignore_ascii_case(signature) {
-        Ok(())
-    } else {
-        Err("signature invalid")
-    }
-}
-
-/// verification_token 强校验：配置了则必须匹配，否则拒绝。
-fn verify_verification_token(
-    body: &Value,
-    is_challenge: bool,
-    expected: &str,
-) -> Result<(), &'static str> {
-    if expected.is_empty() {
-        return Ok(());
-    }
-    let token = if is_challenge {
-        body.get("token").and_then(|v| v.as_str()).unwrap_or("")
-    } else {
-        body.get("header")
-            .and_then(|h| h.get("token"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-    };
-    if token == expected {
-        Ok(())
-    } else {
-        Err("token mismatch")
-    }
-}
-
 fn validate_webhook_security(section: &FeishuSection) -> anyhow::Result<()> {
     if section.encrypt_key.trim().is_empty() {
         anyhow::bail!("feishud webhook mode requires encrypt_key for signed event delivery");
@@ -1441,73 +1368,29 @@ fn validate_webhook_security(section: &FeishuSection) -> anyhow::Result<()> {
 async fn callback_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
-    body: String,
+    body: Bytes,
 ) -> Response {
-    info!("feishud: callback received body_len={}", body.len());
-
-    if !state.config.feishu.encrypt_key.is_empty() {
-        if let Err(reason) =
-            verify_feishu_signature(&headers, &body, &state.config.feishu.encrypt_key)
-        {
-            warn!("feishud: signature verification failed reason={}", reason);
-            return (
-                StatusCode::FORBIDDEN,
-                Json(json!({ "error": "signature_invalid" })),
-            )
-                .into_response();
-        }
-        info!("feishud: signature verification success");
-    } else {
-        info!("feishud: signature check skipped (encrypt_key not set)");
-    }
-
-    let body_json: Value = match serde_json::from_str(&body) {
-        Ok(v) => v,
-        Err(e) => {
-            warn!("feishud: body parse failed err={}", e);
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({ "error": "invalid_json" })),
-            )
-                .into_response();
-        }
-    };
-
-    if let Some(challenge) = body_json.get("challenge").and_then(|v| v.as_str()) {
-        let typ = body_json.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        if typ == "url_verification" {
-            if let Err(reason) =
-                verify_verification_token(&body_json, true, &state.config.feishu.verification_token)
-            {
-                warn!(
-                    "feishud: challenge verification_token mismatch reason={}",
-                    reason
-                );
-                return (
-                    StatusCode::FORBIDDEN,
-                    Json(json!({ "error": "token_mismatch" })),
-                )
-                    .into_response();
-            }
-            info!("feishud: challenge verification success returning challenge");
+    let now_seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let body_json = match webhook::decode(
+        &headers,
+        &body,
+        &state.config.feishu.encrypt_key,
+        &state.config.feishu.verification_token,
+        now_seconds,
+    ) {
+        Ok(webhook::WebhookBody::Challenge(challenge)) => {
             return Json(json!({ "challenge": challenge })).into_response();
         }
-    }
-
-    if let Err(reason) =
-        verify_verification_token(&body_json, false, &state.config.feishu.verification_token)
-    {
-        warn!(
-            "feishud: event verification_token mismatch reason={}",
-            reason
-        );
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": "token_mismatch" })),
-        )
-            .into_response();
-    }
-    info!("feishud: event token verification success");
+        Ok(webhook::WebhookBody::Event(event)) => event,
+        Err(error) => {
+            let (status, code) = error.response();
+            warn!("feishud: callback rejected error_code={code}");
+            return (status, Json(json!({ "error": code }))).into_response();
+        }
+    };
 
     let provider_nonce = headers
         .get("x-lark-request-nonce")
@@ -1516,10 +1399,11 @@ async fn callback_handler(
         .get("x-lark-request-timestamp")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok());
+    let event_bytes = body_json.to_string();
     if let Err(error) = admit_and_dispatch_event(
         state,
         body_json,
-        body.as_bytes(),
+        event_bytes.as_bytes(),
         provider_nonce,
         provider_timestamp,
     )

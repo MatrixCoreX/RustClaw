@@ -8,6 +8,8 @@ description = "Feishu (Lark) app bot channel daemon: event callback, media inbox
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+aws-lc-rs = "1.18.2"
+base64.workspace = true
 claw-core = { path = "../claw-core" }
 open-lark = { version = "0.14", default-features = false, features = ["im", "authentication", "websocket"] }
 reqwest = { workspace = true, features = ["multipart"] }

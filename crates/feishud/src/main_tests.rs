@@ -240,6 +240,59 @@ fn text_event_keeps_platform_message_id() {
 }
 
 #[test]
+fn rich_text_message_uses_the_same_ingress_as_plain_text() {
+    let post = json!({
+        "zh_cn": {
+            "title": "户外素材",
+            "content": [
+                [
+                    { "tag": "text", "text": "读取 " },
+                    { "tag": "a", "text": "源文档", "href": "https://example.test/docs/1" }
+                ],
+                [
+                    { "tag": "text", "text": "提取需要跟进的事项" }
+                ]
+            ]
+        }
+    });
+    let event = json!({
+        "header": { "event_type": "im.message.receive_v1" },
+        "event": {
+            "sender": { "sender_id": { "open_id": "actor" } },
+            "message": {
+                "message_id": "post-1",
+                "message_type": "post",
+                "chat_id": "group",
+                "chat_type": "group",
+                "content": post.to_string()
+            }
+        }
+    });
+    let (_, chat_id, message_id, text, is_group) =
+        parse_im_text_from_event_body(&event).expect("rich text");
+    assert_eq!(chat_id, "group");
+    assert_eq!(message_id, "post-1");
+    assert_eq!(
+        text,
+        "户外素材\n读取 源文档 (https://example.test/docs/1)\n提取需要跟进的事项"
+    );
+    assert!(is_group);
+}
+
+#[test]
+fn rich_text_supports_the_flattened_provider_shape() {
+    let post = json!({
+        "title": "",
+        "content": [[{ "tag": "text", "text": "第一段" }], [{ "tag": "text", "text": "第二段" }]]
+    });
+    assert_eq!(
+        crate::message_text::message_text("post", &post).as_deref(),
+        Some("第一段\n第二段")
+    );
+    assert_eq!(crate::message_text::message_text("file", &post), None);
+}
+
+#[test]
 fn start_without_token_does_not_create_pending_bind_token() {
     assert_eq!(extract_pending_bind_token_candidate("/start"), None);
     assert_eq!(extract_pending_bind_token_candidate("/start   "), None);

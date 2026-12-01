@@ -1496,6 +1496,8 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum 0.7.9",
+ "aws-lc-rs",
+ "base64 0.22.1",
  "claw-core",
  "open-lark",
  "reqwest 0.12.28",
