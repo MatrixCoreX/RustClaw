@@ -964,7 +964,7 @@ export function useTaskRuntime({
 
   useEffect(() => {
     if (!uiAuthReady) return;
-    if (currentPage !== "tasks" && currentPage !== "dashboard") return;
+    if (currentPage !== "tasks") return;
     if (
       !activeUserKey.trim() &&
       (interactionUserId == null || interactionChatId == null)
@@ -975,15 +975,14 @@ export function useTaskRuntime({
     const refreshWhenVisible = () => {
       if (document.visibilityState !== "visible" || refreshPending) return;
       refreshPending = true;
-      const reads = currentPage === "tasks"
-        ? [fetchActiveTasks(true, activeTasksOffset), fetchApprovalScopeGrants(true)]
-        : [fetchActiveTasks(true, 0)];
-      void Promise.all(reads).finally(() => { refreshPending = false; });
+      void Promise.all([
+        fetchActiveTasks(true, activeTasksOffset), fetchApprovalScopeGrants(true),
+      ]).finally(() => { refreshPending = false; });
     };
     refreshWhenVisible();
     const interval = window.setInterval(() => {
       refreshWhenVisible();
-    }, currentPage === "dashboard" ? 15000 : 5000);
+    }, 5000);
     document.addEventListener("visibilitychange", refreshWhenVisible);
     return () => {
       window.clearInterval(interval);

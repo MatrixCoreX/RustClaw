@@ -2062,6 +2062,8 @@ export default function App() {
                   tasks={activeTasks}
                   total={activeTasksTotal}
                   error={activeTasksError}
+                  scope={activeUiRequestScope}
+                  onRefresh={() => fetchActiveTasks(true, 0)}
                   lang={lang}
                   t={t}
                   openTask={openDashboardTask}

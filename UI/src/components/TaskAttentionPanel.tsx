@@ -1,15 +1,37 @@
+import { useEffect, useRef } from "react";
 import { buildTaskLifecycleView, type TaskLifecycleLang } from "../lib/task-lifecycle";
 import type { ActiveTaskItem } from "../types/api";
 
-export function TaskAttentionPanel({ tasks, total, error, lang, t, openTask, openTasks }: {
+export function TaskAttentionPanel({ tasks, total, error, scope, onRefresh, lang, t, openTask, openTasks }: {
   tasks: ActiveTaskItem[];
   total: number;
   error: string | null;
+  scope: string;
+  onRefresh: () => Promise<unknown>;
   lang: TaskLifecycleLang;
   t: (zh: string, en: string) => string;
   openTask: (id: string) => void;
   openTasks: () => void;
 }) {
+  const refreshRef = useRef(onRefresh);
+  useEffect(() => { refreshRef.current = onRefresh; }, [onRefresh]);
+  useEffect(() => {
+    if (!scope) return;
+    let pending = false;
+    const refresh = () => {
+      if (pending || document.visibilityState !== "visible") return;
+      pending = true;
+      void refreshRef.current().finally(() => { pending = false; });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 15_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [scope]);
+
   const actionRequired = tasks.filter(task => task.lifecycle?.state === "needs_user");
   const waiting = tasks.filter(task => task.lifecycle?.state === "waiting" && task.lifecycle?.waiting_reason_code);
   const attention = [...actionRequired, ...waiting];
