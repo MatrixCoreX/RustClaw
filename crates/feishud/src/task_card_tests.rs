@@ -17,7 +17,7 @@ fn task_card_links_only_to_an_authenticated_console_page() {
     assert_eq!(content["header"]["title"]["content"], "Confirmation needed");
     assert_eq!(
         content["elements"][1]["actions"][0]["url"],
-        "https://console.example.invalid/runtime/?page=tasks"
+        "https://console.example.invalid/runtime/?page=tasks&task=00000000-0000-0000-0000-000000000000"
     );
     for invalid in [
         "http://console.example.invalid/",
@@ -25,7 +25,7 @@ fn task_card_links_only_to_an_authenticated_console_page() {
         "https://console.example.invalid/?secret=value",
         "https://console.example.invalid/#fragment",
     ] {
-        assert!(workbench_url(invalid).is_none());
+        assert!(workbench_url(invalid, Uuid::nil()).is_none());
     }
 }
 

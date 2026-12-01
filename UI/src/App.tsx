@@ -871,6 +871,17 @@ export default function App() {
     setCurrentPage("tasks");
     void viewTask(id);
   };
+  const taskLinkHandled = useRef(false);
+  useEffect(() => {
+    if (!uiAuthReady || !activeUiRequestScope || taskLinkHandled.current) return;
+    const query = new URLSearchParams(window.location.search);
+    const id = query.get("task") ?? "";
+    if (query.get("page") !== "tasks" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return;
+    taskLinkHandled.current = true;
+    setDashboardTaskReportScope(activeUiRequestScope);
+    setCurrentPage("tasks");
+    void viewTask(id);
+  }, [uiAuthReady, activeUiRequestScope, viewTask]);
   const {
     chatMessages,
     chatThreads,

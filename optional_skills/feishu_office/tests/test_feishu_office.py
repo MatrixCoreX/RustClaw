@@ -30,12 +30,19 @@ class FeishuOfficeTests(unittest.TestCase):
                 "identity": "user", "owner_user_id": 7, "expires_at": int(time.time()) + 600,
                 "access_token": "fixture-user", "actions": list(OPERATIONS),
             },
+            "project": {
+                "identity": "project", "owner_user_id": 7, "plugin_id": "project-fixture",
+                "plugin_secret": "project-secret", "project_user_key": "operator",
+                "projects": ["project_fixture"], "actions": list(OPERATIONS),
+            },
         }
         self.provider = Mock(side_effect=self.provider_response)
 
     def provider_response(self, method, path, **kwargs):
         if path == "/auth/v3/tenant_access_token/internal":
             return {"code": 0, "tenant_access_token": "fixture-tenant"}
+        if path == "/open_api/authen/plugin_token":
+            return {"error": {"code": 0}, "data": {"token": "fixture-project"}}
         return {"code": 0, "data": {"value": "fixture-output"}}
 
     def call(self, action, *, connection="work", role="admin", channel="ui", owner=7, **args):
@@ -114,6 +121,38 @@ class FeishuOfficeTests(unittest.TestCase):
         self.assertIn("transcript", self.provider.call_args.kwargs)
         self.assertNotIn("helpdesk", self.provider.call_args.kwargs)
 
+    def test_project_connection_is_limited_to_granted_spaces_and_dedicated_identity(self):
+        self.assertEqual(self.call("get_contact", connection="project", resource={"user_id": "ou_test"})["extra"]["error_code"],
+                         "identity_type_mismatch")
+        args = {"resource": {"project_key": "ungranted", "work_item_type_key": "story"},
+                "data": {"work_item_ids": [42]}}
+        self.assertEqual(self.call("read_project_items", connection="project", **args)["extra"]["error_code"],
+                         "operation_not_granted")
+        self.provider.assert_not_called()
+        args["resource"]["project_key"] = "project_fixture"
+        self.assertEqual(self.call("read_project_items", connection="project", **args)["status"], "ok")
+        self.provider.assert_called_with(
+            "POST", "/open_api/project_fixture/work_item/story/query", query={},
+            data={"work_item_ids": [42]}, token="fixture-project", project_user="operator",
+        )
+
+    def test_approval_person_and_scope_are_provisioned_by_the_host(self):
+        data = {"approval_code": "definition", "instance_code": "instance", "task_id": "123"}
+        self.assertEqual(self.call("approve_approval_task", data=data)["extra"]["error_code"],
+                         "approval_actor_missing")
+        self.provider.assert_not_called()
+        self.connections["work"].update(approval_actor_open_id="ou_controller", approval_codes=["definition"])
+        self.assertEqual(self.call("approve_approval_task", data={**data, "user_id": "ou_other"})["extra"]["error_code"],
+                         "invalid_parameters")
+        self.assertEqual(self.call("approve_approval_task", data={**data, "approval_code": "other"})["extra"]["error_code"],
+                         "operation_not_granted")
+        self.provider.assert_not_called()
+        self.assertEqual(self.call("approve_approval_task", data=data)["status"], "ok")
+        self.provider.assert_called_with(
+            "POST", "/approval/v4/tasks/approve", query={"user_id_type": "open_id"},
+            data={**data, "user_id": "ou_controller"}, token="fixture-tenant",
+        )
+
     def test_provider_redirect_rejects_and_hides_upstream_details(self):
         opener = Mock()
         opener.open.side_effect = HTTPError("https://open.feishu.cn", 302, "secret-provider-text", {}, None)
@@ -139,6 +178,8 @@ class FeishuOfficeTests(unittest.TestCase):
                 self.assertNotEqual(action in exempt, op.write)
                 self.assertEqual(policies[action]["requires_confirmation"], op.write)
                 self.assertEqual(policies[action]["external_publish"], op.write)
+                if op.write and op.method == "POST":
+                    self.assertEqual(policies[action]["idempotent"], bool(op.dedup))
 
     def test_skill_smoke_uses_single_json_response_without_network_or_credentials(self):
         completed = subprocess.run(

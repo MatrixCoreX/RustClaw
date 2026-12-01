@@ -16,6 +16,8 @@ from operations import OPERATIONS
 
 SKILL = "feishu_office"
 OPEN_API = "https://open.feishu.cn/open-apis"
+PROJECT = "https://project.feishu.cn"
+PROJECT_AUTH = "/open_api/authen/plugin_token"
 MAX_REQUEST_BYTES = 256 * 1024
 MAX_RESPONSE_BYTES = 256 * 1024
 ID = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_:.@!-]{0,255}")
@@ -35,14 +37,19 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def provider_request(method, path, query=None, data=None, token=None, helpdesk=None, transcript=False):
-    url = OPEN_API + path
+def provider_request(method, path, query=None, data=None, token=None, helpdesk=None, transcript=False, project_user=None):
+    is_project = path.startswith("/open_api/")
+    url = (PROJECT if is_project else OPEN_API) + path
     if query:
         query = {key: str(value).lower() if type(value) is bool else value for key, value in query.items()}
         url += "?" + urlencode(query, doseq=True)
     headers = {"Accept": "application/json", "Content-Type": "application/json"}
     if token:
-        headers["Authorization"] = "Bearer " + token
+        if is_project:
+            headers["X-PLUGIN-TOKEN"] = token
+            headers["X-USER-KEY"] = project_user
+        else:
+            headers["Authorization"] = "Bearer " + token
     if helpdesk:
         headers["X-Lark-Helpdesk-Authorization"] = helpdesk
     body = None if data is None else json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
@@ -74,10 +81,16 @@ def provider_request(method, path, query=None, data=None, token=None, helpdesk=N
         envelope = json.loads(raw)
     except (ValueError, RecursionError):
         raise Failure("provider_response_invalid") from None
-    if type(envelope) is not dict or type(envelope.get("code")) is not int:
+    if type(envelope) is not dict:
         raise Failure("provider_response_invalid")
-    if envelope["code"] != 0:
-        raise Failure("provider_rejected", provider_code=envelope["code"])
+    code = envelope.get("err_code" if is_project else "code")
+    if path == PROJECT_AUTH:
+        token_error = envelope.get("error")
+        code = token_error.get("code") if isinstance(token_error, dict) else None
+    if type(code) is not int:
+        raise Failure("provider_response_invalid")
+    if code != 0:
+        raise Failure("provider_rejected", provider_code=code)
     return envelope
 
 
@@ -101,7 +114,9 @@ def connection_for(name, request, action, op, credentials):
     if not isinstance(actions, list) or action not in actions:
         raise Failure("operation_not_granted")
     identity = connection.get("identity")
-    if identity not in ("tenant", "user") or op.identity not in ("either", identity):
+    if identity not in ("tenant", "user", "project") or (
+        op.identity != identity and (op.identity != "either" or identity == "project")
+    ):
         raise Failure("identity_type_mismatch")
     return connection
 
@@ -112,6 +127,16 @@ def connection_token(connection, provider):
         expires_at = connection.get("expires_at")
         if type(expires_at) is not int or expires_at <= int(time.time()) + 30:
             raise Failure("user_authorization_expired")
+    elif connection["identity"] == "project":
+        plugin_id = connection.get("plugin_id")
+        plugin_secret = connection.get("plugin_secret")
+        if (not isinstance(plugin_id, str) or not ID.fullmatch(plugin_id)
+                or not isinstance(plugin_secret, str) or not TOKEN.fullmatch(plugin_secret)):
+            raise Failure("connection_configuration_invalid")
+        data = provider("POST", PROJECT_AUTH, data={
+            "plugin_id": plugin_id, "plugin_secret": plugin_secret, "type": 0,
+        }).get("data")
+        token = data.get("token") if isinstance(data, dict) else None
     else:
         app_id = connection.get("app_id")
         app_secret = connection.get("app_secret")
@@ -133,6 +158,21 @@ def helpdesk_header(connection):
             or not isinstance(secret, str) or not TOKEN.fullmatch(secret)):
         raise Failure("helpdesk_authorization_required")
     return base64.b64encode(f"{identifier}:{secret}".encode()).decode("ascii")
+
+
+def bind_approval_actor(action, connection, query, data):
+    actor = connection.get("approval_actor_open_id")
+    definitions = connection.get("approval_codes")
+    if not isinstance(actor, str) or not actor.startswith("ou_") or not ID.fullmatch(actor):
+        raise Failure("approval_actor_missing")
+    if not isinstance(definitions, list) or data["approval_code"] not in definitions:
+        raise Failure("operation_not_granted")
+    if action == "create_approval":
+        data["open_id"] = actor
+        data["form"] = json.dumps(data["form"], ensure_ascii=False, separators=(",", ":"))
+    else:
+        data["user_id"] = actor
+        query["user_id_type"] = "open_id"
 
 
 def fields(spec, values):
@@ -183,6 +223,11 @@ def validate_operation(action, resource, query, data):
     if action == "list_audit_events" and not 0 < query["latest"] - query["oldest"] <= 86400:
         raise Failure("invalid_parameters")
     if action == "set_base_workflow_state" and data["status"] not in ("Enable", "Disable"):
+        raise Failure("invalid_parameters")
+    if action == "read_project_items" and (
+        not 1 <= len(data["work_item_ids"]) <= 20
+        or not all(type(item) is int and 0 < item < 2**63 for item in data["work_item_ids"])
+    ):
         raise Failure("invalid_parameters")
 
 
@@ -247,6 +292,16 @@ def handle(request, provider=provider_request, credentials=None):
         path, query, data = checked_request(action, op, args)
         connection = connection_for(name, request, action, op, credentials)
         options = {}
+        if op.identity == "project":
+            project_user = connection.get("project_user_key")
+            if not isinstance(project_user, str) or not ID.fullmatch(project_user):
+                raise Failure("connection_configuration_invalid")
+            projects = connection.get("projects")
+            if not isinstance(projects, list) or args["resource"]["project_key"] not in projects:
+                raise Failure("operation_not_granted")
+            options["project_user"] = project_user
+        if action in ("create_approval", "approve_approval_task"):
+            bind_approval_actor(action, connection, query, data)
         if path.startswith("/helpdesk/v1/"):
             options["helpdesk"] = helpdesk_header(connection)
         if action == "read_minutes_transcript":

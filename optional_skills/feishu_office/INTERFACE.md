@@ -10,6 +10,8 @@ The host grants the named connection to one console administrator and lists its 
 
 For Help Desk, the connection also contains `helpdesk_id` and `helpdesk_token` granted by the same tenant. The JSON object is keyed by connection name. Each credential record has an `identity` of `tenant` or `user`, a positive `owner_user_id` from the console account, and an `actions` array of exact action names. Tenant records use `app_id` and `app_secret`. User records use `access_token` and integer `expires_at`.
 
+For Feishu Project, create a separate `project` connection with `plugin_id`, `plugin_secret`, `project_user_key` and an explicit `projects` array. The host uses the plugin and user credentials only with Feishu Project. For approval writes, provision `approval_actor_open_id` and `approval_codes` on the tenant connection. The approved actor is fixed in that connection. A local confirmation still precedes the external write.
+
 ## Actions
 
 - Use `capabilities` to list available actions without credentials.
@@ -44,6 +46,10 @@ Only `action` is needed to list capabilities. All operations take `connection`. 
 | `get_task` | either | task_guid | — | — |
 | `create_task` | either | — | — | !summary:str description:str due:object |
 | `get_approval` | tenant | instance_id | — | — |
+| `read_project_items` | project | project_key, work_item_type_key | — | !work_item_ids:list fields:list |
+| `create_project_item` | project | project_key | — | !work_item_type_key:str !name:str template_id:int field_value_pairs:list |
+| `create_approval` | tenant | — | — | !approval_code:str !form:list |
+| `approve_approval_task` | tenant | — | — | !approval_code:str !instance_code:str !task_id:str comment:str |
 | `get_helpdesk_ticket` | tenant | ticket_id | — | — |
 | `update_helpdesk_ticket` | user | ticket_id | — | status:int comment:str |
 | `get_meeting` | either | meeting_id | — | — |
@@ -65,7 +71,7 @@ Only `action` is needed to list capabilities. All operations take `connection`. 
 | `get_application` | tenant | app_id | !lang:str | — |
 | `list_audit_events` | tenant | — | !oldest:int !latest:int page_size:int page_token:str event_name:str event_module:int | — |
 
-Supply the same UUID `idempotency_key` when retrying `append_document_blocks`, `create_base_record`, `create_calendar_event`, or `create_task` with the same destination and content. After `write_outcome_unknown`, inspect provider state before requesting another write.
+Supply the same UUID `idempotency_key` when retrying `append_document_blocks`, `create_base_record`, `create_calendar_event`, `create_task`, or `create_approval` with the same destination and content. After `write_outcome_unknown`, inspect provider state before requesting another write.
 
 Read operations give the resource identifiers needed for citations and follow-up edits. For example, search and read the selected knowledge page before summarizing it, find a target folder before creating a report, and locate the Base table before entering a media record. Use the exact source identifiers returned by the provider.
 

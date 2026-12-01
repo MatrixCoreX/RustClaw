@@ -180,12 +180,12 @@ fn card_content(config: &FeishuConfig, task_id: Uuid, status: Status) -> Value {
             "content": format!("{} {}", feishu_t(config, "feishu.card.task_id", "Task ID"), task_id),
         }
     })];
-    if let Some(url) = workbench_url(&config.feishu.task_workbench_url) {
+    if let Some(url) = workbench_url(&config.feishu.task_workbench_url, task_id) {
         elements.push(json!({
             "tag": "action",
             "actions": [{
                 "tag": "button",
-                "text": {"tag": "plain_text", "content": feishu_t(config, "feishu.card.open_workbench", "Open tasks")},
+                "text": {"tag": "plain_text", "content": feishu_t(config, "feishu.card.open_workbench", "Open task")},
                 "url": url.as_str(),
                 "type": "default",
             }],
@@ -197,7 +197,7 @@ fn card_content(config: &FeishuConfig, task_id: Uuid, status: Status) -> Value {
     })
 }
 
-fn workbench_url(raw: &str) -> Option<Url> {
+fn workbench_url(raw: &str, task_id: Uuid) -> Option<Url> {
     let mut url = Url::parse(raw.trim()).ok()?;
     if url.scheme() != "https"
         || url.host_str().is_none()
@@ -208,7 +208,9 @@ fn workbench_url(raw: &str) -> Option<Url> {
     {
         return None;
     }
-    url.query_pairs_mut().append_pair("page", "tasks");
+    url.query_pairs_mut()
+        .append_pair("page", "tasks")
+        .append_pair("task", &task_id.to_string());
     Some(url)
 }
 
