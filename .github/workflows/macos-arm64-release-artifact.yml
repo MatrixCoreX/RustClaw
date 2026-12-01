@@ -170,6 +170,7 @@ jobs:
           npm run lint
           npm test
           npm run build
+          bash ../scripts/product_identity_tests.sh --with-ui
 
       - name: Verify release and skill contracts
         shell: bash

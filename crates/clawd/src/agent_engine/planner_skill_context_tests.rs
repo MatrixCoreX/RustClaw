@@ -440,10 +440,17 @@ fn first_round_media_capability_eagerly_exposes_app_and_web_share_default_downlo
     let download_originals = discovery
         .input_schema
         .as_ref()
-        .and_then(|schema| schema.pointer("/properties/download_originals"))
+        .and_then(|schema| schema.get("properties"))
+        .and_then(|properties| properties.get("download_originals"))
         .expect("media collection declares the download option");
-    assert_eq!(download_originals["type"], "boolean");
-    assert_ne!(download_originals["default"], true);
+    assert_eq!(
+        download_originals.get("type").and_then(toml::Value::as_str),
+        Some("boolean")
+    );
+    assert_ne!(
+        download_originals.get("default").and_then(toml::Value::as_bool),
+        Some(true)
+    );
     assert!(run_once.optional.iter().any(|arg| arg == "download_originals"));
     assert!(!run_once.required.iter().any(|arg| arg == "download_originals"));
     for forbidden in [
