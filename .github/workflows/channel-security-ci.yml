@@ -4,7 +4,10 @@ name: Channel and session security
   pull_request:
     paths:
       - "crates/claw-core/src/channel_http*.rs"
+      - "crates/claw-core/src/channel_ingress*.rs"
       - "crates/claw-core/src/channel_workspace*.rs"
+      - "crates/clawd/src/channel_send*.rs"
+      - "crates/clawd/src/worker/channels*.rs"
       - "crates/clawd/src/http/ui_routes/**"
       - "crates/clawd/src/repo/auth*.rs"
       - "crates/webd/**"
@@ -50,6 +53,8 @@ jobs:
       - name: Verify channel ownership, admission and scanned binding
         run: |
           cargo test --locked -p clawd --bin clawd auth_feishu_bind
+          cargo test --locked -p clawd --bin clawd shared_open_platform_sender
+          cargo test --locked -p clawd --bin clawd verified_feishu_reply
           cargo test --locked -p clawd --bin clawd channel_configuration_access_tests
           cargo test --locked -p clawd --bin clawd principal_identity_lifecycle_tests
           cargo test --locked -p clawd --bin clawd nni_
@@ -58,6 +63,26 @@ jobs:
         run: >
           cargo test --locked -p webd -p wechatd -p telegramd -p feishud
           -p larkd -p whatsappd -p whatsapp_webd -- --test-threads=2
+
+  feishu-macos:
+    runs-on: macos-15
+    env:
+      CARGO_BUILD_JOBS: "3"
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: macos-runtime-read
+          prefix-key: v1-rust-cargo-profiles
+          cache-targets: "false"
+          cache-directories: target/debug
+          cache-bin: "false"
+          cache-on-failure: "false"
+      - name: Verify Feishu event storage on Apple Silicon
+        run: cargo test --locked -p feishud
 
   console:
     runs-on: ubuntu-22.04

@@ -2,6 +2,67 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn verified_feishu_reply_is_bound_to_original_sender_app_chat_and_message() {
+    let mut state = crate::AppState::test_default_with_fixture_provider();
+    state.channels.feishu_send_config = Some(crate::channel_send::FeishuSendConfig {
+        app_id: "app".to_string(),
+        app_secret: "secret".to_string(),
+        api_base_url: "https://example.invalid".to_string(),
+    });
+    let mut task = crate::ClaimedTask {
+        claim_attempt: 1,
+        task_id: "fixture".to_string(),
+        user_id: 1,
+        chat_id: 1,
+        user_key: None,
+        channel: "feishu".to_string(),
+        external_user_id: Some("sender".to_string()),
+        external_chat_id: Some("chat".to_string()),
+        kind: "ask".to_string(),
+        payload_json: String::new(),
+    };
+    let anchor = FeishuReplyAnchor::sign("secret", "app", "chat", "sender", "om_original", true)
+        .expect("signed anchor");
+    let payload = json!({"channel_ingress": {
+        "account_id": "app", "message_id": "om_original", "feishu_reply_anchor": anchor
+    }});
+    let verified = verified_feishu_reply(&state, &task, &payload, "chat")
+        .unwrap()
+        .unwrap();
+    assert_eq!(verified.message_id(), "om_original");
+    assert!(verified.in_thread());
+    assert!(verified_feishu_reply(&state, &task, &json!({}), "chat")
+        .unwrap()
+        .is_none());
+
+    for (path, replacement) in [
+        ("/channel_ingress/account_id", json!("another-app")),
+        ("/channel_ingress/message_id", json!("om_other")),
+        (
+            "/channel_ingress/feishu_reply_anchor/in_thread",
+            json!(false),
+        ),
+        (
+            "/channel_ingress/feishu_reply_anchor/message_id",
+            json!("om_../other"),
+        ),
+        (
+            "/channel_ingress/feishu_reply_anchor/signature",
+            json!("forged"),
+        ),
+    ] {
+        let mut changed = payload.clone();
+        *changed.pointer_mut(path).unwrap() = replacement;
+        assert!(verified_feishu_reply(&state, &task, &changed, "chat").is_err());
+    }
+    task.external_chat_id = Some("another-chat".to_string());
+    assert!(verified_feishu_reply(&state, &task, &payload, "another-chat").is_err());
+    task.external_chat_id = Some("chat".to_string());
+    task.external_user_id = Some("another-sender".to_string());
+    assert!(verified_feishu_reply(&state, &task, &payload, "chat").is_err());
+}
+
+#[test]
 fn whatsapp_delivery_keeps_web_and_cloud_adapters_distinct() {
     let mut state = crate::AppState::test_default_with_fixture_provider();
     state.channels.whatsapp_web_enabled = true;

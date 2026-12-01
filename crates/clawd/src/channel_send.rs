@@ -1546,6 +1546,7 @@ pub(crate) async fn send_feishu_text_message(
     state: &AppState,
     receive_id: &str,
     text: &str,
+    reply: Option<&claw_core::channel_ingress::FeishuReplyAnchor>,
 ) -> Result<ChannelSendOutcome, String> {
     let config = state.channels.feishu_send_config.as_ref().ok_or_else(|| {
         "feishu send not configured (configs/channels/feishu.toml app_id/app_secret)".to_string()
@@ -1559,6 +1560,7 @@ pub(crate) async fn send_feishu_text_message(
         &config.app_secret,
         receive_id,
         text,
+        reply,
     )
     .await
 }
@@ -1580,6 +1582,7 @@ pub(crate) async fn send_lark_text_message(
         &config.app_secret,
         receive_id,
         text,
+        None,
     )
     .await
 }
@@ -1594,6 +1597,7 @@ async fn send_feishu_lark_answer(
     app_secret: &str,
     receive_id: &str,
     answer: &str,
+    reply: Option<&claw_core::channel_ingress::FeishuReplyAnchor>,
 ) -> Result<ChannelSendOutcome, String> {
     let image_max_bytes = claw_core::channel_media_limits::required_channel_media_max_bytes(
         capability_adapter,
@@ -1623,7 +1627,21 @@ async fn send_feishu_lark_answer(
     )
     .await?;
     let base = api_base_url.trim_end_matches('/');
-    let message_url = format!("{base}/open-apis/im/v1/messages?receive_id_type=chat_id");
+    let message_url = match reply {
+        Some(anchor) => format!(
+            "{base}/open-apis/im/v1/messages/{}/reply",
+            anchor.message_id()
+        ),
+        None => format!("{base}/open-apis/im/v1/messages?receive_id_type=chat_id"),
+    };
+    let message_body = |message_type: OpenPlatformMessageType, content: String| {
+        let mut body = json!({"msg_type": message_type.as_str(), "content": content});
+        match reply {
+            Some(anchor) => body["reply_in_thread"] = json!(anchor.in_thread()),
+            None => body["receive_id"] = json!(receive_id),
+        }
+        body
+    };
     let media = extract_wechat_outbound_media(answer, &state.skill_rt.workspace_root);
     let stripped = strip_wechat_delivery_lines(answer);
     let send_text = if stripped.trim().is_empty() && media.is_empty() && !answer.trim().is_empty() {
@@ -1654,11 +1672,7 @@ async fn send_feishu_lark_answer(
             .http_client
             .post(&message_url)
             .header("Authorization", format!("Bearer {token}"))
-            .json(&json!({
-                "receive_id": receive_id,
-                "msg_type": "text",
-                "content": content
-            }))
+            .json(&message_body(OpenPlatformMessageType::Text, content))
             .send()
             .await
             .map_err(|error| provider_transport_error(source_adapter, "send_text", &error))?;
@@ -1748,11 +1762,7 @@ async fn send_feishu_lark_answer(
             .http_client
             .post(&message_url)
             .header("Authorization", format!("Bearer {token}"))
-            .json(&json!({
-                "receive_id": receive_id,
-                "msg_type": message_type.as_str(),
-                "content": content
-            }))
+            .json(&message_body(message_type, content))
             .send()
             .await
             .map_err(|error| provider_transport_error(source_adapter, "send_media", &error))?;

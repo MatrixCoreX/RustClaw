@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::channel_event_admission::{sign_admission_request, verify_admission_request_signature};
 use crate::types::ChannelKind;
 
 pub const CHANNEL_INGRESS_SCHEMA_VERSION: u16 = 1;
@@ -30,6 +31,88 @@ impl ChannelReplyTarget {
             kind: ChannelReplyTargetKind::User,
             external_id: external_id.into(),
         }
+    }
+}
+
+/// Provider message routing attested by the Feishu adapter after receiving the event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FeishuReplyAnchor {
+    message_id: String,
+    in_thread: bool,
+    signature: String,
+}
+
+impl FeishuReplyAnchor {
+    const SIGNATURE_VERSION: u64 = 1;
+
+    fn body(
+        app_id: &str,
+        chat_id: &str,
+        sender_id: &str,
+        message_id: &str,
+        in_thread: bool,
+    ) -> Option<Vec<u8>> {
+        let suffix = message_id.strip_prefix("om_")?;
+        if suffix.is_empty()
+            || suffix.len() > 128
+            || !suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            || [app_id, chat_id, sender_id].iter().any(|id| id.is_empty())
+        {
+            return None;
+        }
+        serde_json::to_vec(&(
+            "feishu-result-reply",
+            app_id,
+            chat_id,
+            sender_id,
+            message_id,
+            in_thread,
+        ))
+        .ok()
+    }
+
+    pub fn sign(
+        secret: &str,
+        app_id: &str,
+        chat_id: &str,
+        sender_id: &str,
+        message_id: &str,
+        in_thread: bool,
+    ) -> Option<Self> {
+        let body = Self::body(app_id, chat_id, sender_id, message_id, in_thread)?;
+        let signature =
+            sign_admission_request(secret.trim(), Self::SIGNATURE_VERSION, &body).ok()?;
+        Some(Self {
+            message_id: message_id.to_string(),
+            in_thread,
+            signature,
+        })
+    }
+
+    pub fn verify(&self, secret: &str, app_id: &str, chat_id: &str, sender_id: &str) -> bool {
+        let secret = secret.trim();
+        !secret.is_empty()
+            && Self::body(app_id, chat_id, sender_id, &self.message_id, self.in_thread).is_some_and(
+                |body| {
+                    verify_admission_request_signature(
+                        secret,
+                        Self::SIGNATURE_VERSION,
+                        &body,
+                        &self.signature,
+                    )
+                },
+            )
+    }
+
+    pub fn message_id(&self) -> &str {
+        &self.message_id
+    }
+
+    pub fn in_thread(&self) -> bool {
+        self.in_thread
     }
 }
 
@@ -65,6 +148,8 @@ pub struct ChannelIngressEnvelope {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_target: Option<ChannelReplyTarget>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feishu_reply_anchor: Option<FeishuReplyAnchor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
     /// Locale observed from the transport before the runtime pins the final
     /// conversation locale.
@@ -93,6 +178,7 @@ impl ChannelIngressEnvelope {
             message_id: None,
             received_at_ts: None,
             reply_target: None,
+            feishu_reply_anchor: None,
             locale: None,
             platform_locale: None,
             locale_source: None,

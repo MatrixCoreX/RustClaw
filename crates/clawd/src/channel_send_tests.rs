@@ -390,11 +390,15 @@ async fn whatsapp_web_media_uses_the_shared_result_endpoint_and_keeps_receipt_id
 
 #[tokio::test]
 async fn shared_open_platform_sender_delivers_text_image_video_and_audio_for_both_regions() {
+    use axum::extract::OriginalUri;
+    use claw_core::channel_capabilities::ChannelAdapterKind;
+    use claw_core::channel_ingress::FeishuReplyAnchor;
+
     #[derive(Clone, Default)]
     struct MockState {
         image_uploads: Arc<AtomicUsize>,
         file_uploads: Arc<AtomicUsize>,
-        message_types: Arc<Mutex<Vec<String>>>,
+        messages: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
     }
 
     async fn mock_token() -> Json<serde_json::Value> {
@@ -422,25 +426,26 @@ async fn shared_open_platform_sender_delivers_text_image_video_and_audio_for_bot
 
     async fn mock_message(
         State(state): State<MockState>,
+        OriginalUri(uri): OriginalUri,
         Json(payload): Json<serde_json::Value>,
     ) -> Json<serde_json::Value> {
         state
-            .message_types
+            .messages
             .lock()
-            .expect("message types")
-            .push(payload["msg_type"].as_str().unwrap_or_default().to_string());
+            .expect("messages")
+            .push((uri.to_string(), payload));
         Json(json!({"code": 0, "data": {"message_id": "om-shared-fixture"}}))
     }
 
-    for (channel_tag, adapter) in [
+    for (channel_tag, adapter, reply_in_thread) in [
+        ("feishu", ChannelAdapterKind::FeishuOpenPlatform, None),
         (
             "feishu",
-            claw_core::channel_capabilities::ChannelAdapterKind::FeishuOpenPlatform,
+            ChannelAdapterKind::FeishuOpenPlatform,
+            Some(false),
         ),
-        (
-            "lark",
-            claw_core::channel_capabilities::ChannelAdapterKind::LarkOpenPlatform,
-        ),
+        ("feishu", ChannelAdapterKind::FeishuOpenPlatform, Some(true)),
+        ("lark", ChannelAdapterKind::LarkOpenPlatform, None),
     ] {
         let mock_state = MockState::default();
         let listener = TcpListener::bind("127.0.0.1:0")
@@ -455,6 +460,10 @@ async fn shared_open_platform_sender_delivers_text_image_video_and_audio_for_bot
             .route("/open-apis/im/v1/images", post(mock_image_upload))
             .route("/open-apis/im/v1/files", post(mock_file_upload))
             .route("/open-apis/im/v1/messages", post(mock_message))
+            .route(
+                "/open-apis/im/v1/messages/om_original/reply",
+                post(mock_message),
+            )
             .with_state(mock_state.clone());
         tokio::spawn(async move {
             axum::serve(listener, app)
@@ -481,6 +490,17 @@ async fn shared_open_platform_sender_delivers_text_image_video_and_audio_for_bot
         );
         let mut state = AppState::test_default_with_fixture_provider();
         state.skill_rt.workspace_root = root.clone();
+        let reply = reply_in_thread.map(|in_thread| {
+            FeishuReplyAnchor::sign(
+                "app-secret",
+                "app-id",
+                "chat-id",
+                "sender-id",
+                "om_original",
+                in_thread,
+            )
+            .expect("signed fixture")
+        });
         let outcome = send_feishu_lark_answer(
             &state,
             channel_tag,
@@ -490,6 +510,7 @@ async fn shared_open_platform_sender_delivers_text_image_video_and_audio_for_bot
             "app-secret",
             "chat-id",
             &answer,
+            reply.as_ref(),
         )
         .await
         .expect("shared open platform delivery");
@@ -497,10 +518,25 @@ async fn shared_open_platform_sender_delivers_text_image_video_and_audio_for_bot
         assert_eq!(mock_state.image_uploads.load(Ordering::SeqCst), 1);
         assert_eq!(mock_state.file_uploads.load(Ordering::SeqCst), 2);
         assert_eq!(outcome.provider_message_ids.len(), 4);
+        let messages = mock_state.messages.lock().expect("messages");
         assert_eq!(
-            *mock_state.message_types.lock().expect("message types"),
+            messages
+                .iter()
+                .map(|(_, body)| body["msg_type"].as_str().unwrap_or_default())
+                .collect::<Vec<_>>(),
             vec!["text", "image", "media", "audio"]
         );
+        for (uri, body) in messages.iter() {
+            if let Some(in_thread) = reply_in_thread {
+                assert_eq!(uri, "/open-apis/im/v1/messages/om_original/reply");
+                assert_eq!(body["reply_in_thread"], in_thread);
+                assert!(body.get("receive_id").is_none());
+            } else {
+                assert_eq!(uri, "/open-apis/im/v1/messages?receive_id_type=chat_id");
+                assert_eq!(body["receive_id"], "chat-id");
+                assert!(body.get("reply_in_thread").is_none());
+            }
+        }
         std::fs::remove_dir_all(root).expect("remove fixture directory");
     }
 }

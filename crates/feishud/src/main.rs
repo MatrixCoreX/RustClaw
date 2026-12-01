@@ -36,6 +36,7 @@ use tracing::{debug, info, warn};
 
 mod binding_api;
 mod config_helpers;
+mod event_inbox;
 mod media_helpers;
 mod message_text;
 mod webhook;
@@ -222,6 +223,39 @@ struct FeishuMediaCtx {
     resource_key: String,
     query_type: &'static str,
     content: Value,
+    metadata: FeishuMessageMetadata,
+}
+
+#[derive(Clone, Copy, Default)]
+struct FeishuMessageMetadata {
+    reply_in_thread: Option<bool>,
+    received_at_ts: Option<u64>,
+}
+
+impl FeishuMessageMetadata {
+    fn from_event(body: &Value) -> Self {
+        let Some(message) = body.pointer("/event/message") else {
+            return Self::default();
+        };
+        let reply_in_thread = (message.get("chat_type").and_then(Value::as_str) == Some("group"))
+            .then(|| {
+                message
+                    .get("thread_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id.starts_with("omt_") && id.len() > 4)
+            });
+        // Use the event timestamp so replay sends the same conversation input.
+        let received_at_ts = message
+            .get("create_time")
+            .and_then(Value::as_str)
+            .and_then(|value| value.parse::<u64>().ok())
+            .map(|milliseconds| milliseconds / 1000)
+            .filter(|seconds| *seconds > 0);
+        Self {
+            reply_in_thread,
+            received_at_ts,
+        }
+    }
 }
 
 fn parse_im_media_from_event_body(body: &Value) -> Option<FeishuMediaCtx> {
@@ -238,6 +272,7 @@ fn parse_im_media_from_event_body(body: &Value) -> Option<FeishuMediaCtx> {
         resource_key,
         query_type,
         content,
+        metadata: FeishuMessageMetadata::from_event(body),
     })
 }
 
@@ -344,6 +379,7 @@ async fn handle_incoming_feishu_text(
     message_id: String,
     text: String,
     is_group: bool,
+    metadata: FeishuMessageMetadata,
 ) -> bool {
     let base = state.config.feishu.clawd_base_url.clone();
     let client = state.client.clone();
@@ -398,6 +434,7 @@ async fn handle_incoming_feishu_text(
             Vec::new(),
             Some(ident.user_key),
             None,
+            metadata,
         )
         .await;
     }
@@ -437,6 +474,7 @@ async fn handle_incoming_feishu_text(
                             Vec::new(),
                             Some(identity.user_key),
                             Some(task_id.to_string()),
+                            FeishuMessageMetadata::default(),
                         )
                         .await;
                     } else if resume.error_code.is_some() {
@@ -522,6 +560,7 @@ async fn handle_incoming_feishu_text(
                             Vec::new(),
                             Some(bind_result.identity.user_key),
                             Some(task_id.to_string()),
+                            FeishuMessageMetadata::default(),
                         )
                         .await;
                     } else if resume.error_code.is_some() {
@@ -719,6 +758,7 @@ async fn handle_incoming_feishu_media(state: AppState, ctx: FeishuMediaCtx) -> b
         vec![attachment],
         Some(ident.user_key),
         None,
+        ctx.metadata,
     )
     .await
 }
@@ -728,8 +768,16 @@ async fn dispatch_im_incoming_event(state: AppState, body: Value) -> bool {
     if let Some((open_id, chat_id, message_id, text, is_group)) =
         parse_im_text_from_event_body(&body)
     {
-        return handle_incoming_feishu_text(state, open_id, chat_id, message_id, text, is_group)
-            .await;
+        return handle_incoming_feishu_text(
+            state,
+            open_id,
+            chat_id,
+            message_id,
+            text,
+            is_group,
+            FeishuMessageMetadata::from_event(&body),
+        )
+        .await;
     }
     if let Some(ctx) = parse_im_media_from_event_body(&body) {
         return handle_incoming_feishu_media(state, ctx).await;
@@ -762,10 +810,15 @@ async fn admit_and_dispatch_event(
     raw_body: &[u8],
     provider_nonce: Option<&str>,
     provider_timestamp: Option<u64>,
-) -> Result<(), claw_core::channel_event_admission::ChannelEventAdmissionClientError> {
+) -> Result<
+    EventDispatchOutcome,
+    claw_core::channel_event_admission::ChannelEventAdmissionClientError,
+> {
+    use claw_core::channel_event_admission::ChannelEventClaimStatus;
+
     let Some(event_id) = provider_event_id(&body) else {
         debug!("feishud: event ignored because provider event id is absent");
-        return Ok(());
+        return Ok(EventDispatchOutcome::Complete);
     };
     let mut claim = claw_core::channel_event_admission::ChannelEventClaimRequest::new(
         ChannelKind::Feishu,
@@ -782,12 +835,14 @@ async fn admit_and_dispatch_event(
         &claim,
     )
     .await?;
-    if response.status != claw_core::channel_event_admission::ChannelEventClaimStatus::Acquired {
-        debug!(
-            "feishud: duplicate event suppressed event_id={} status={:?}",
-            event_id, response.status
-        );
-        return Ok(());
+    match response.status {
+        ChannelEventClaimStatus::Acquired => {}
+        ChannelEventClaimStatus::Completed => return Ok(EventDispatchOutcome::Complete),
+        ChannelEventClaimStatus::InProgress => {
+            return Ok(EventDispatchOutcome::InProgress(
+                response.lease_expires_at_ts,
+            ));
+        }
     }
     let lease_token = response.lease_token.ok_or(
         claw_core::channel_event_admission::ChannelEventAdmissionClientError::InvalidResponse,
@@ -814,10 +869,15 @@ async fn admit_and_dispatch_event(
     )
     .await?;
     if dispatch_succeeded {
-        Ok(())
+        Ok(EventDispatchOutcome::Complete)
     } else {
         Err(claw_core::channel_event_admission::ChannelEventAdmissionClientError::Request)
     }
+}
+
+enum EventDispatchOutcome {
+    Complete,
+    InProgress(Option<u64>),
 }
 
 /// 共享主链：提交任务并 spawn 轮询与回发。供 webhook 与 long_connection 复用。
@@ -869,6 +929,7 @@ async fn handle_text_message_to_clawd(
     attachments: Vec<claw_core::channel_ingress::ChannelIngressAttachment>,
     user_key: Option<String>,
     existing_task_id: Option<String>,
+    metadata: FeishuMessageMetadata,
 ) -> bool {
     let cancel_expected_task_id = existing_task_id
         .is_none()
@@ -935,7 +996,7 @@ async fn handle_text_message_to_clawd(
         .is_ok();
     }
 
-    let submit_req = build_feishu_submit_request(
+    let mut submit_req = build_feishu_submit_request(
         &state.config.feishu.language,
         &state.config.feishu.app_id,
         &open_id,
@@ -945,6 +1006,22 @@ async fn handle_text_message_to_clawd(
         attachments,
         user_key.clone(),
     );
+    if let (Some(in_thread), Some(ingress)) =
+        (metadata.reply_in_thread, submit_req.ingress.as_mut())
+    {
+        let Some(anchor) = claw_core::channel_ingress::FeishuReplyAnchor::sign(
+            &state.config.feishu.app_secret,
+            &state.config.feishu.app_id,
+            &chat_id,
+            &open_id,
+            &message_id,
+            in_thread,
+        ) else {
+            warn!("feishu group reply anchor could not be created");
+            return false;
+        };
+        ingress.feishu_reply_anchor = Some(anchor);
+    }
 
     let client = state.client.clone();
     let core_client = state.core_client.clone();
@@ -1000,10 +1077,7 @@ async fn handle_text_message_to_clawd(
                 ConversationInputSource {
                     provider_message_id: Some(message_id.clone()),
                     reply_to_message_id: None,
-                    received_at_ts: SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .ok()
-                        .map(|value| value.as_secs()),
+                    received_at_ts: metadata.received_at_ts,
                 },
             )
         });
@@ -1617,7 +1691,11 @@ async fn run_long_connection_loop(state: AppState) -> anyhow::Result<()> {
 
     let lark_config = build_feishu_long_connection_config(&state.config.feishu);
 
-    let state_arc = Arc::new(state);
+    let inbox = Arc::new(event_inbox::EventInbox::open(
+        &state.workspace_root,
+        &app_id,
+    )?);
+    tokio::spawn(event_inbox::drain(state, inbox.clone()));
     let mut backoff_secs = 5u64;
     const MAX_BACKOFF_SECS: u64 = 300;
 
@@ -1628,44 +1706,8 @@ async fn run_long_connection_loop(state: AppState) -> anyhow::Result<()> {
         );
         let handler = EventDispatcherHandler::builder()
             .register_p2_im_message_receive_v1_raw({
-                let state = state_arc.clone();
-                move |payload: &[u8]| {
-                    let body_len = payload.len();
-                    let body: Value = match serde_json::from_slice(payload) {
-                        Ok(v) => v,
-                        Err(e) => {
-                            warn!(
-                                "feishud: long_connection event parse failed with reason: {}",
-                                e
-                            );
-                            return Ok(());
-                        }
-                    };
-                    let event_type = body
-                        .get("header")
-                        .and_then(|h| h.get("event_type"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("unknown");
-                    tracing::debug!(
-                        "feishud: long_connection raw event received event_type={} body_len={}",
-                        event_type,
-                        body_len
-                    );
-
-                    let st = (*state).clone();
-                    let raw = payload.to_vec();
-                    tokio::spawn(async move {
-                        if let Err(error) =
-                            admit_and_dispatch_event(st, body, &raw, None, None).await
-                        {
-                            warn!(
-                                "feishud: long_connection event admission failed error={}",
-                                error
-                            );
-                        }
-                    });
-                    Ok(())
-                }
+                let inbox = inbox.clone();
+                move |payload: &[u8]| inbox.enqueue_provider_payload(payload)
             })
             .map_err(|e| anyhow::anyhow!("register_p2_im_message_receive_v1_raw: {}", e))?
             .build();

@@ -36,6 +36,33 @@ fn provider_event_identity_prefers_event_id_and_falls_back_to_message_id() {
 }
 
 #[test]
+fn feishu_only_anchors_group_messages_and_preserves_topic_metadata() {
+    use super::FeishuMessageMetadata;
+    let mut event = json!({"event": {"message": {
+        "chat_type": "p2p", "thread_id": "omt_fixture", "create_time": "1700000000123"
+    }}});
+    assert_eq!(
+        FeishuMessageMetadata::from_event(&event).reply_in_thread,
+        None
+    );
+    assert_eq!(
+        FeishuMessageMetadata::from_event(&event).received_at_ts,
+        Some(1_700_000_000)
+    );
+    event["event"]["message"]["chat_type"] = json!("group");
+    assert_eq!(
+        FeishuMessageMetadata::from_event(&event).reply_in_thread,
+        Some(true)
+    );
+    event["event"]["message"]["thread_id"] = json!("");
+    event["event"]["message"]["root_id"] = json!("om_quoted_message");
+    assert_eq!(
+        FeishuMessageMetadata::from_event(&event).reply_in_thread,
+        Some(false)
+    );
+}
+
+#[test]
 fn webhook_rejects_static_verification_token_without_signature_secret() {
     let section = FeishuSection {
         verification_token: "static-token".to_string(),
@@ -455,6 +482,7 @@ async fn feishu_pending_bind_requires_explicit_token() {
         "om_test_pending_bind".to_string(),
         "/start pb-test-token".to_string(),
         false,
+        super::FeishuMessageMetadata::default(),
     )
     .await;
 

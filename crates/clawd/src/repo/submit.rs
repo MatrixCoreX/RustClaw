@@ -513,6 +513,7 @@ pub(crate) fn build_channel_ingress_snapshot(
         message_id,
         received_at_ts,
         reply_target,
+        feishu_reply_anchor: requested.and_then(|ingress| ingress.feishu_reply_anchor.clone()),
         platform_locale: locale.clone(),
         locale,
         locale_source: None,

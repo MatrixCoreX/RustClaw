@@ -1,6 +1,7 @@
 use serde_json::Value;
 
 use crate::AppState;
+use claw_core::channel_ingress::FeishuReplyAnchor;
 use claw_core::hard_rules::types::MainFlowRules;
 
 fn external_chat_id_from_payload(payload: &Value) -> Option<String> {
@@ -199,6 +200,41 @@ fn resolve_whatsapp_delivery_route(
     crate::WhatsappDeliveryRoute::Cloud
 }
 
+fn verified_feishu_reply(
+    state: &AppState,
+    task: &crate::ClaimedTask,
+    payload: &Value,
+    receive_id: &str,
+) -> Result<Option<FeishuReplyAnchor>, String> {
+    let Some(anchor) = payload.pointer("/channel_ingress/feishu_reply_anchor") else {
+        return Ok(None);
+    };
+    let error = || "feishu_reply_anchor_invalid".to_string();
+    let anchor: FeishuReplyAnchor = serde_json::from_value(anchor.clone()).map_err(|_| error())?;
+    let config = state
+        .channels
+        .feishu_send_config
+        .as_ref()
+        .ok_or_else(error)?;
+    if task.channel != "feishu"
+        || task.external_chat_id.as_deref() != Some(receive_id)
+        || payload
+            .pointer("/channel_ingress/account_id")
+            .and_then(Value::as_str)
+            != Some(config.app_id.as_str())
+        || payload
+            .pointer("/channel_ingress/message_id")
+            .and_then(Value::as_str)
+            != Some(anchor.message_id())
+        || !task.external_user_id.as_deref().is_some_and(|sender_id| {
+            anchor.verify(&config.app_secret, &config.app_id, receive_id, sender_id)
+        })
+    {
+        return Err(error());
+    }
+    Ok(Some(anchor))
+}
+
 pub(crate) async fn send_task_channel_message(
     state: &AppState,
     task: &crate::ClaimedTask,
@@ -282,7 +318,15 @@ pub(crate) async fn send_task_channel_message(
             let receive_id = task_external_chat_id(task)
                 .or_else(|| external_chat_id_from_payload(payload))
                 .ok_or_else(|| "missing external_chat_id for feishu task".to_string())?;
-            crate::channel_send::send_feishu_text_message(state, &receive_id, text).await
+            let reply = if delivery_source
+                == claw_core::channel_delivery::ChannelDeliverySource::ScheduledTask
+            {
+                None
+            } else {
+                verified_feishu_reply(state, task, payload, &receive_id)?
+            };
+            crate::channel_send::send_feishu_text_message(state, &receive_id, text, reply.as_ref())
+                .await
         }
         crate::RuntimeChannel::Lark => {
             let receive_id = task_external_chat_id(task)

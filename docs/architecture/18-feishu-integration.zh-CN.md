@@ -18,6 +18,11 @@
 - 按用途授予最小权限，区分应用身份与用户身份。账号绑定、工具授权、资源可见范围与租户审批分别核对。 [申请 API 权限](https://open.feishu.cn/document/ukTMukTMukTM/uQjN3QjL0YzN04CN2cDN?lang=zh-CN)
 - 事件用平台事件 ID 去重，出站结果按任务和交付目标核对。长连接和 Webhook 在平台时限内确认，耗时的媒体下载、模型调用和跨应用写入交给后台任务。 [长连接接收事件](https://open.feishu.cn/document/ukTMukTMukTM/uYDNxYjL2QTM24iN0EjN/event-subscription-configure-) · [接收回调](https://open.feishu.cn/document/event-subscription-guide/callback-subscription/receive-and-handle-callbacks)
 
+## 第二阶段已实现
+
+- 长连接先把事件写入按应用隔离的本地加密队列，再确认收到。重启后继续处理未完成事件，沿用核心服务的事件去重和任务交付记录。队列上限为 512 条，单条上限为 512 KiB。写入失败或达到上限时返回失败，由飞书按其投递规则重试。队列和同目录密钥需要一起保留。
+- 已绑定用户的群聊任务将文字和附件回到触发任务的原消息，话题消息在原话题内交付。回发前核对应用、群、发送者和签名。待补齐群消息的 @ 筛选、按话题隔离对话历史、富文本贴图、引用和合并转发、连接与权限诊断。 [回复消息](https://open.feishu.cn/document/server-docs/im-v1/message/reply)
+
 ## 回归场景
 
 用测试应用和平台样例验证扫码绑定、私聊文字、群内富文本、原话题回复、图片和文件、服务重启、重复事件、权限撤销、任务失败及卡片回调。办公能力使用测试知识空间和指定数据表。以每日新闻生成云文档、户外王运营知识库原文问答、媒体发现自动入表三条流程做联合验收。
