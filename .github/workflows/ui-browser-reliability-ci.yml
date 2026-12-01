@@ -1,39 +1,33 @@
-name: Verify both UI product identities on the release candidate
+name: Verify Apple Silicon locked speech dependencies
 
 "on":
   workflow_dispatch:
-    inputs:
-      source_ref:
-        description: "Exact candidate commit to verify"
-        required: true
-        type: string
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  identity:
-    runs-on: ubuntu-22.04
+  speech:
+    runs-on: macos-15
+    timeout-minutes: 12
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: ${{ inputs.source_ref }}
-          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.13"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: UI/package-lock.json
-      - name: Verify both configured brands on the pinned source
-        env:
-          EXPECTED_SHA: ${{ inputs.source_ref }}
+          name: release-wheels-aarch64-apple-darwin-3.13
+          path: release-wheels
+          github-token: ${{ github.token }}
+          run-id: 46561613719
+      - name: Import the same hash-pinned speech stack used by the release
         run: |
           set -euo pipefail
-          [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
-          npm ci --ignore-scripts --prefix UI
-          python3 scripts/check_product_identity_coupling.py --self-test
-          python3 scripts/check_product_identity_coupling.py
-          bash scripts/product_identity_tests.sh --with-ui
+          [[ "$(uname -m)" == arm64 ]]
+          source_path=release-wheels/optional_skills/local_asr
+          python3 -m venv "$RUNNER_TEMP/speech"
+          python="$RUNNER_TEMP/speech/bin/python"
+          "$python" -m pip install --no-index --no-compile --require-hashes --only-binary=:all: \
+            --find-links "$source_path/release-wheels" -r "$source_path/requirements.lock"
+          "$python" -I -c 'import torch, torchaudio; from funasr import AutoModel; assert torch.ones(1).item() == 1'
