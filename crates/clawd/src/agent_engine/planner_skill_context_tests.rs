@@ -425,7 +425,6 @@ fn first_round_media_capability_eagerly_exposes_app_and_web_share_default_downlo
     for expected in [
         "batch_collection_run",
         "collection_report_generation",
-        "without downloading or immediately delivering original media",
         "lone copied share or URL",
         "media_download.download",
     ] {
@@ -438,6 +437,15 @@ fn first_round_media_capability_eagerly_exposes_app_and_web_share_default_downlo
             "missing `{expected}` from media discovery boundary: {run_once:?}"
         );
     }
+    let download_originals = discovery
+        .input_schema
+        .as_ref()
+        .and_then(|schema| schema.pointer("/properties/download_originals"))
+        .expect("media collection declares the download option");
+    assert_eq!(download_originals["type"], "boolean");
+    assert_ne!(download_originals["default"], true);
+    assert!(run_once.optional.iter().any(|arg| arg == "download_originals"));
+    assert!(!run_once.required.iter().any(|arg| arg == "download_originals"));
     for forbidden in [
         "single_media_share_delivery",
         "immediate_media_delivery",
@@ -459,6 +467,9 @@ fn first_round_media_capability_eagerly_exposes_app_and_web_share_default_downlo
             .unwrap_or_else(|| panic!("missing {capability_name}"));
         assert_eq!(capability.network_access, Some(true), "{capability_name}");
         assert_eq!(capability.subprocess, Some(true), "{capability_name}");
+        if capability_name == "media_discovery.run_enabled_once" {
+            assert!(!capability.optional.iter().any(|arg| arg == "download_originals"));
+        }
         assert_eq!(
             capability.credential_access,
             Some(false),

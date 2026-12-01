@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import io
 import json
 from pathlib import Path
@@ -27,7 +28,7 @@ class CapacityTests(unittest.TestCase):
             self.assertGreater(report["additional_bytes"], 0)
             self.assertEqual(list(Path(folder).iterdir()), [])
 
-    def test_replacing_equal_size_files_counts_the_largest_temporary_copy(self):
+    def test_same_volume_replacement_reuses_verified_files(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / "active"
             stage = Path(folder) / "verified"
@@ -36,9 +37,25 @@ class CapacityTests(unittest.TestCase):
             for name in ("runtime", "optional"):
                 (root / name).write_bytes(b"x" * (2 * 1024 * 1024))
                 (stage / name).write_bytes(b"x" * (2 * 1024 * 1024))
-            space = types.SimpleNamespace(f_frsize=4096, f_bavail=768)
+            space = types.SimpleNamespace(f_frsize=4096, f_bavail=256)
             with patch.object(disk.os, "statvfs", return_value=space):
                 disk.check_replace(root, stage, ["runtime", "optional"], [])
-                (root / "runtime").rename(root / "runtime.previous")
-                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                    disk.check_replace(root, stage, ["runtime", "optional"], [])
+                source = stage / "runtime"
+                inode = source.stat().st_ino
+                target = root / "runtime.next"
+                disk.stage_install(source, target)
+                self.assertEqual(target.stat().st_ino, inode)
+                self.assertFalse(source.exists())
+
+    def test_rename_across_mounts_checks_free_space_before_copying(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, target = Path(folder) / "source", Path(folder) / "target"
+            source.write_bytes(b"data" * 1024)
+            with patch.object(disk.os, "rename", side_effect=OSError(errno.EXDEV, "cross-mount")):
+                space = types.SimpleNamespace(f_frsize=4096, f_bavail=256)
+                with patch.object(disk.os, "statvfs", return_value=space):
+                    with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                        disk.stage_install(source, target)
+                self.assertFalse(target.exists())
+                disk.stage_install(source, target)
+                self.assertEqual(target.read_bytes(), source.read_bytes())

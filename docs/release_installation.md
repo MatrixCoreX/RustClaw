@@ -194,6 +194,9 @@ do not remove business data or weaken signature checks to bypass these errors.
 Rollback roots and per-update directories are owner-private (`0700`); compressed
 rollback files are created as `0600`. A symlinked rollback root is rejected before
 runtime replacement, and each update receives a unique directory.
+In-place updates move verified staged files when the destination supports a
+same-filesystem rename. Cross-filesystem copies check the required free
+space before installing the files.
 
 A developer Git checkout must be clean in release-managed paths and match the
 signed package's source commit. Align it through the separate developer workflow

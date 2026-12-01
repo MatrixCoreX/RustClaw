@@ -376,7 +376,9 @@ runtime_pid_is_active() {
 systemd_unit_exists() {
   [[ "$(uname -s)" == "Linux" ]] || return 1
   command -v systemctl >/dev/null 2>&1 || return 1
-  systemctl cat "$SYSTEMD_UNIT" 2>/dev/null | grep -Fq -- "$ROOT_DIR/"
+  local definition
+  definition="$(systemctl cat "$SYSTEMD_UNIT" 2>/dev/null)" || return 1
+  grep -Fq -- "$ROOT_DIR/" <<< "$definition"
 }
 
 if systemd_unit_exists && systemctl is-active --quiet "$SYSTEMD_UNIT"; then
@@ -964,8 +966,9 @@ python3 "$SCRIPT_DIR/scripts/verify_release_binary.py" \
   "$PACKAGE_DIR/target/release/clawd" "$RUST_TARGET"
 
 if [[ -f "$PACKAGE_DIR/scripts/security/release-db-compatibility.json" ]]; then
-  READINESS_TOOL="$PACKAGE_DIR/scripts/release_readiness.py"
-  [[ -f "$READINESS_TOOL" ]] || die "release_readiness_tool_missing"
+  [[ -f "$PACKAGE_DIR/scripts/release_readiness.py" ]] || die "release_readiness_tool_missing"
+  READINESS_TOOL="$WORK_DIR/release_readiness.py"
+  cp "$PACKAGE_DIR/scripts/release_readiness.py" "$READINESS_TOOL"
   DATABASE_EPOCH="$(python3 "$READINESS_TOOL" preflight --root "$ROOT_DIR" \
     --package "$PACKAGE_DIR" --commit "$MANIFEST_COMMIT")" || die "release_readiness_preflight_failed"
 fi
@@ -1638,14 +1641,17 @@ cp "$EXISTING_PATHS_FILE" "$BACKUP_DIR/existing-paths.txt"
 if [[ -d "$PACKAGE_DIR/configs" ]]; then
   while IFS= read -r source; do
     relative="${source#"$PACKAGE_DIR/"}"
-    if [[ ! -e "$ROOT_DIR/$relative" ]]; then
+    if [[ ! -e "$ROOT_DIR/$relative" ]] && ! grep -Fxq -- "$relative" "$MANAGED_PATHS_FILE"; then
       printf '%s\n' "$relative" >> "$NEW_CONFIG_PATHS_FILE"
     fi
   done < <(find "$PACKAGE_DIR/configs" -type f | LC_ALL=C sort)
 fi
 cp "$NEW_CONFIG_PATHS_FILE" "$BACKUP_DIR/new-config-paths.txt"
 
-python3 "$SCRIPT_DIR/scripts/release_disk_capacity.py" replace \
+# Keep the running installer's helper available even when scripts is replaced.
+CAPACITY_TOOL="$WORK_DIR/release_disk_capacity.py"
+cp "$SCRIPT_DIR/scripts/release_disk_capacity.py" "$CAPACITY_TOOL"
+python3 "$CAPACITY_TOOL" replace \
   "$ROOT_DIR" "$PACKAGE_DIR" "$MANAGED_PATHS_FILE" "$NEW_CONFIG_PATHS_FILE"
 
 install_managed_path() {
@@ -1657,7 +1663,7 @@ install_managed_path() {
   temp="$parent/.$(basename "$target").agent-new.$$"
   mkdir -p "$parent"
   rm -rf "$temp"
-  if ! cp -a "$source" "$temp"; then
+  if ! python3 "$CAPACITY_TOOL" stage_install "$source" "$temp"; then
     rm -rf -- "$temp"
     return 1
   fi
@@ -1678,7 +1684,8 @@ if [[ -d "$PACKAGE_DIR/configs" ]]; then
   while IFS= read -r relative; do
     [[ -n "$relative" ]] || continue
     mkdir -p "$(dirname "$ROOT_DIR/$relative")"
-    cp -a "$PACKAGE_DIR/$relative" "$ROOT_DIR/$relative"
+    python3 "$CAPACITY_TOOL" stage_install \
+      "$PACKAGE_DIR/$relative" "$ROOT_DIR/$relative"
   done < "$NEW_CONFIG_PATHS_FILE"
 fi
 preserve_deployment_files restore "$ROOT_DIR" "$ROOT_DIR" \

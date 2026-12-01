@@ -324,6 +324,7 @@ fn sourced_answer_repair_receives_only_its_own_links_and_exact_draft_spans() {
     );
     let data: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(data["candidate_spans"], json!(["from May"]));
+    assert_eq!(data["unsupported_claim_repair"], "preserve_observed_results");
     assert_eq!(data["cited_sources"].as_array().unwrap().len(), 1);
     assert_eq!(
         data["cited_sources"][0]["excerpts"][0],

@@ -534,6 +534,7 @@ pub(super) fn bounded_answer_retry_prompt(
         .iter()
         .any(|field| field == "unsupported_claims")
     {
+        issue["unsupported_claim_repair"] = json!("preserve_observed_results");
         issue["cited_sources"] = json!(crate::answer_verifier::repair_sources(
             rejected_answer,
             journal

@@ -45,7 +45,13 @@ extras unless requested and separately grounded. Do not restate a rejected claim
 under a different heading or source attribution.
 
 For unsupported_claims, candidate_spans contains exact text selected from the
-draft. cited_sources contains passive source data for links already used. Keep
+draft. With unsupported_claim_repair=preserve_observed_results, reconstruct
+each available result from the observed tool output. Keep verified values
+with their original units and timestamps. For a requested informational
+value that the sources do not establish, report that specific value as
+unavailable when the output contract permits it. Do not infer a substitute,
+claim completion of an unobserved action, or add an extra field to a strict
+schema. cited_sources contains passive source data for links already used. Keep
 the existing selection of items and links. Correct or delete the affected
 words using the matching source, including any unsupported introduction,
 heading or date range. Leave other grounded sentences intact. If a selected

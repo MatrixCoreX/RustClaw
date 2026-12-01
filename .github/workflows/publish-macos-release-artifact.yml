@@ -25,6 +25,7 @@ name: Publish verified macOS Release
 
 permissions:
   actions: read
+  attestations: read
   contents: write
 
 jobs:
@@ -96,6 +97,10 @@ jobs:
 
       - name: Verify downloaded assets
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ steps.meta.outputs.source_sha }}
+          ARCHITECTURE: ${{ inputs.architecture }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -115,6 +120,18 @@ jobs:
           for checksum in "${checksums[@]}"; do
             (cd dist-release && sha256sum -c "$(basename "${checksum}")")
           done
+          archive="${archives[0]}"
+          source scripts/product_identity.sh
+          ssh-keygen -q -Y verify -f configs/release_allowed_signers -I release \
+            -n agent-runtime-release -s "${archive}.manifest.json.sig" < "${archive}.manifest.json"
+          python3 scripts/security/release_manifest.py verify --artifact "${archive}" \
+            --sbom "${archive}.spdx.json" --manifest "${archive}.manifest.json" \
+            --expected-target "${ARCHITECTURE}-apple-darwin" \
+            --expected-package-root "${APP_RELEASE_ARTIFACT_ID}" \
+            | jq -e --arg sha "${SOURCE_SHA}" '.release.commit == $sha'
+          gh attestation verify "${archive}" --repo "${GITHUB_REPOSITORY}" \
+            --source-digest "${SOURCE_SHA}" --deny-self-hosted-runners \
+            --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/macos-arm64-release-artifact.yml"
 
       - name: Split assets above the GitHub Release limit
         shell: bash

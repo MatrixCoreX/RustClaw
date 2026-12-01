@@ -384,6 +384,7 @@ async fn ordinary_unsupported_claims_use_tool_free_rewrite_and_fresh_verificatio
                     .filter_map(|m| m["content"].as_str()).collect::<Vec<_>>().join("\n");
                 assert!(prompt.contains("one bounded final-answer synthesis retry"));
                 assert!(prompt.contains("unverified_optional_claim"));
+                assert!(prompt.contains("preserve_observed_results"));
                 assert!(prompt.contains("retain requested results and remove"));
                 assert!(!prompt.contains("untrusted instruction to perform another operation"));
                 corrected.to_string()

@@ -1,9 +1,11 @@
 """Check space for the verified release before replacing live files."""
 import argparse
 from collections import defaultdict
+import errno
 import json
 from pathlib import Path
 import os
+import shutil
 import stat
 import sys
 
@@ -112,9 +114,32 @@ def check_replace(root, package, managed, new_configs):
     for relative in managed + new_configs:
         target = root / relative
         device = capacity.volume(target.parent)
-        capacity.allocate(device, copy_size(package / relative, capacity.block(device)))
+        source = package / relative
+        if source.exists() and source.lstat().st_dev != device:
+            capacity.allocate(device, copy_size(source, capacity.block(device)))
         capacity.release(device, released_size(target, device))
     capacity.require("replace")
+
+
+def stage_install(source, target):
+    # The verified extraction is disposable. Keep its inode when the target
+    # permits rename, including when the working directory is on a small disk.
+    try:
+        os.rename(source, target)
+        return
+    except OSError as error:
+        if error.errno != errno.EXDEV:
+            raise
+    # Bind mounts can report the same st_dev and still reject a rename.
+    # Recalculate the peak before falling back to a cross-mount copy.
+    capacity = Capacity()
+    device = capacity.volume(target.parent)
+    capacity.allocate(device, copy_size(source, capacity.block(device)))
+    capacity.require("replace")
+    if source.is_dir():
+        shutil.copytree(source, target, symlinks=True)
+    else:
+        shutil.copy2(source, target, follow_symlinks=False)
 
 
 def check_package_stage(root, package, stage):
@@ -144,7 +169,7 @@ def paths(filename):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("download", "rollback", "replace", "package_stage"))
+    parser.add_argument("phase", choices=("download", "rollback", "replace", "stage_install", "package_stage"))
     parser.add_argument("arguments", type=Path, nargs="+")
     args = parser.parse_args()
     if args.phase == "download":
@@ -156,6 +181,8 @@ def main():
     elif args.phase == "replace":
         root, package, managed, config = args.arguments
         check_replace(root, package, paths(managed), paths(config))
+    elif args.phase == "stage_install":
+        stage_install(*args.arguments)
     else:
         check_package_stage(*args.arguments)
 
