@@ -52,7 +52,8 @@ jobs:
           cache-on-failure: "false"
       - name: Verify channel ownership, admission and scanned binding
         run: |
-          cargo test --locked -p clawd --bin clawd auth_feishu_bind
+          cargo test --locked -p clawd --bin clawd pending_request_tests
+          cargo test --locked -p clawd --bin clawd channel_event_admission
           cargo test --locked -p clawd --bin clawd shared_open_platform_sender
           cargo test --locked -p clawd --bin clawd verified_feishu_reply
           cargo test --locked -p clawd --bin clawd channel_configuration_access_tests
