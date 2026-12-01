@@ -250,8 +250,7 @@ fn feishu_id_to_i64(s: &str) -> i64 {
     h
 }
 
-/// 从已解析的 event 请求体（webhook 或等价结构）中解析 im.message.receive_v1 文本消息。
-/// 返回 (open_id, chat_id, message_id, text)；若非该事件或非文本或缺少 chat_id 则返回 None。
+/// Extract plain text or a rich-text post from a received message.
 fn parse_im_text_from_event_body(body: &Value) -> Option<(String, String, String, String, bool)> {
     let (open_id, chat_id, message_id, message_type, content) = parse_im_receive_v1(body)?;
     let text = message_text::message_text(&message_type, &content)?;
@@ -1356,8 +1355,6 @@ async fn request_unified_terminal_delivery(
     }
 }
 
-/// 飞书签名校验：签名字符串 = timestamp + nonce + encrypt_key + body，SHA256 十六进制小写。
-/// 仅当配置了 encrypt_key 时执行；未配置时跳过（日志注明）。
 fn validate_webhook_security(section: &FeishuSection) -> anyhow::Result<()> {
     if section.encrypt_key.trim().is_empty() {
         anyhow::bail!("feishud webhook mode requires encrypt_key for signed event delivery");
@@ -1399,6 +1396,8 @@ async fn callback_handler(
         .get("x-lark-request-timestamp")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok());
+    // Keep admission tied to the authenticated event rather than its
+    // transport encryption envelope, which can change on retransmission.
     let event_bytes = body_json.to_string();
     if let Err(error) = admit_and_dispatch_event(
         state,
