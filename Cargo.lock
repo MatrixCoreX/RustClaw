@@ -1495,8 +1495,8 @@ name = "feishud"
 version = "0.2.0"
 dependencies = [
  "anyhow",
- "axum 0.7.9",
  "aws-lc-rs",
+ "axum 0.7.9",
  "base64 0.22.1",
  "claw-core",
  "open-lark",
