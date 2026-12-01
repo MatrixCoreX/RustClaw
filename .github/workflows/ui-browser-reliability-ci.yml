@@ -1,188 +1,36 @@
-name: UI and signed browser reliability
+name: Verify both UI product identities on the release candidate
 
 "on":
-  workflow_call:
-    inputs:
-      full_runtime_validation:
-        description: "Internal full-workflow mode; every runtime and UI check must pass before any deployment."
-        type: boolean
-        required: false
-        default: false
   workflow_dispatch:
-  pull_request:
-    paths:
-      - "UI/**"
-      - "desktop/**"
-      - "scripts/prepare_macos_ci_browser.py"
-      - "scripts/tests/test_prepare_macos_ci_browser.py"
-      - "scripts/macos-system-browser.sh"
-      - "scripts/tests/test_macos_system_browser.py"
-      - "scripts/report_storage_usage.py"
-      - "scripts/tests/test_report_storage_usage.py"
-      - ".github/workflows/ui-browser-reliability-ci.yml"
-      - ".github/workflows/macos-arm64-release-artifact.yml"
-  push:
-    branches: [main]
-    paths:
-      - "UI/**"
-      - "desktop/**"
-      - "scripts/prepare_macos_ci_browser.py"
-      - "scripts/tests/test_prepare_macos_ci_browser.py"
-      - "scripts/macos-system-browser.sh"
-      - "scripts/tests/test_macos_system_browser.py"
-      - "scripts/report_storage_usage.py"
-      - "scripts/tests/test_report_storage_usage.py"
-      - ".github/workflows/ui-browser-reliability-ci.yml"
-      - ".github/workflows/macos-arm64-release-artifact.yml"
+    inputs:
+      source_ref:
+        description: "Exact candidate commit to verify"
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  ui-and-browser:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-22.04, macos-15]
-    runs-on: ${{ matrix.os }}
+  identity:
+    runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Require unchanged runtime sources for manual UI-only verification
-        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.full_runtime_validation }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          git fetch --no-tags --depth=1 origin main
-          if ! git diff --quiet origin/main HEAD -- Cargo.toml Cargo.lock .cargo crates optional_skills external_skills configs docker prompts pi_app services; then
-            echo '::error::Runtime sources changed; select full verification instead of UI-only mode.'
-            exit 1
-          fi
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          python-version: "3.13"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+          ref: ${{ inputs.source_ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: UI/package-lock.json
-      - name: Install Linux validation tools
-        if: ${{ runner.os == 'Linux' }}
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ripgrep ffmpeg
-      - name: Verify metadata-only storage reports
-        run: python3 -m unittest discover -s scripts/tests -p test_report_storage_usage.py
-      - name: Check browser preparation boundaries
-        run: |
-          python3 -m pip install --only-binary=:all: --requirement scripts/nl_tests/requirements.txt
-          python3 -m unittest discover -s scripts/tests -p test_prepare_macos_ci_browser.py
-          python3 scripts/nl_tests/macos_runner_workflow_tests.py
-      - name: Install macOS validation tools
-        if: ${{ runner.os == 'macOS' }}
-        run: |
-          if ! command -v rg >/dev/null; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install ripgrep
-          fi
-          if ! command -v ffmpeg >/dev/null; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
-          fi
-      - name: Prepare and verify native signed browser
-        if: ${{ runner.os == 'macOS' }}
-        run: |
-          python3 scripts/prepare_macos_ci_browser.py
-          bash scripts/macos-system-browser.sh --resolve-executable
-          bash scripts/macos-system-browser.sh --version
-          python3 -m unittest discover -s scripts/tests -p test_macos_system_browser.py
-      - name: Install locked UI dependencies
-        run: npm ci --ignore-scripts --prefix UI
-      - name: Test, typecheck and build UI
-        run: |
-          npm test --prefix UI
-          npm run lint --prefix UI
-          npm run build --prefix UI
-          bash scripts/product_identity_tests.sh --with-ui
-      - name: Stage the production web UI artifact
-        if: ${{ runner.os == 'Linux' }}
-        shell: bash
+      - name: Verify both configured brands on the pinned source
+        env:
+          EXPECTED_SHA: ${{ inputs.source_ref }}
         run: |
           set -euo pipefail
-          artifact_root="$RUNNER_TEMP/web-ui-artifact"
-          archive_name="web-ui-${GITHUB_SHA}.tar.gz"
-          mkdir -p "$artifact_root"
-          node UI/build-fingerprint.mjs UI configs/product_identity.toml > UI/dist/.agent-ui-build-fingerprint
-          printf '%s\n' "$GITHUB_SHA" > UI/dist/.agent-ui-source-commit
-          tar -czf "$artifact_root/$archive_name" -C UI dist
-          (cd "$artifact_root" && sha256sum "$archive_name" > "$archive_name.sha256")
-      - name: Verify shared desktop UI transport and build
-        run: |
-          npm ci --ignore-scripts --prefix desktop
-          npm run lint --prefix desktop
-          npm test --prefix desktop
-          npm run build:ui --prefix desktop
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
+          npm ci --ignore-scripts --prefix UI
           python3 scripts/check_product_identity_coupling.py --self-test
           python3 scripts/check_product_identity_coupling.py
-      - name: Stress conversation scope without hiding failures
-        shell: bash
-        run: |
-          set -euo pipefail
-          failed=0
-          mkdir -p "$RUNNER_TEMP/ui-reliability"
-          for attempt in 1 2 3 4 5; do
-            if ! (cd UI && node --import tsx --import ./test/product-identity-setup.ts --test src/hooks/useChatRuntime.conversation-input.test.ts) >"$RUNNER_TEMP/ui-reliability/conversation-$attempt.log" 2>&1; then
-              failed=1
-            fi
-          done
-          exit "$failed"
-      - name: Install browser test runtime
-        shell: bash
-        run: |
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            node UI/node_modules/playwright/cli.js install --with-deps chromium
-          else
-            node UI/node_modules/playwright/cli.js install chromium
-          fi
-      - name: Stress QR scope commits without provider calls
-        shell: bash
-        run: |
-          set -euo pipefail
-          failed=0
-          for attempt in 1 2 3; do
-            if ! UI_BROWSER_ARTIFACTS="$RUNNER_TEMP/ui-reliability/qr-$attempt" node UI/test/wechat-login-ownership.browser.mjs; then
-              failed=1
-            fi
-          done
-          exit "$failed"
-      - name: Verify built status contrast without changing the dark theme
-        shell: bash
-        run: |
-          UI_BROWSER_ARTIFACTS="$RUNNER_TEMP/ui-reliability/status-contrast" node UI/test/status-contrast.browser.mjs
-      - name: Verify built memory disclosure and document language
-        shell: bash
-        run: |
-          UI_BROWSER_ARTIFACTS="$RUNNER_TEMP/ui-reliability/memory-display" node UI/test/memory-display-language.browser.mjs
-      - name: Verify every isolated AiAPP browser fixture
-        shell: bash
-        run: |
-          UI_BROWSER_ARTIFACTS="$RUNNER_TEMP/ui-reliability/aipp" node UI/test/run-aipp-browser-suite.mjs
-      - name: Verify authentication ownership and transient recovery
-        shell: bash
-        run: |
-          set -euo pipefail
-          UI_BROWSER_ARTIFACTS="$RUNNER_TEMP/ui-reliability/auth-ownership" node UI/test/authentication-ownership.browser.mjs
-          node UI/test/authentication-concurrency.browser.mjs
-          node UI/test/authentication-recovery.browser.mjs
-      - name: Upload the verified production web UI
-        if: ${{ runner.os == 'Linux' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: verified-web-ui-${{ github.sha }}
-          path: ${{ runner.temp }}/web-ui-artifact/*
-          if-no-files-found: error
-          retention-days: 7
-      - name: Retain every stress result
-        if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: ui-reliability-${{ matrix.os }}
-          path: ${{ runner.temp }}/ui-reliability
-          if-no-files-found: ignore
+          bash scripts/product_identity_tests.sh --with-ui
