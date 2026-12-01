@@ -1,0 +1,44 @@
+name: Verify and package Kuaishou original video fix
+
+'on':
+  push:
+    branches:
+      - ci/kuaishou-original-cdn-20261202
+
+permissions:
+  contents: read
+
+jobs:
+  media-discovery:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify collection and download regression
+        shell: bash
+        env:
+          MEDIA_DISCOVERY_BROWSER_TEST: '1'
+        run: |
+          npm ci --ignore-scripts --prefix optional_skills/media_discovery
+          node --test optional_skills/media_discovery/test/collection_download.test.mjs optional_skills/media_discovery/test/browser_kuaishou_search.integration.test.mjs optional_skills/media_discovery/test/manifest.test.mjs
+          rm -r optional_skills/media_discovery/node_modules
+      - name: Build the skill installer
+        run: cargo build --locked --release -p agent-skill-sdk --bin skillctl
+      - name: Package and verify the exact skill
+        shell: bash
+        run: |
+          output="${RUNNER_TEMP}/verified-package"
+          mkdir -p "$output"
+          skillctl="$PWD/target/release/skillctl"
+          "$skillctl" install-local optional_skills/media_discovery/skill.toml "$PWD" "$output/skill-packages" --target x86_64-unknown-linux-gnu --network
+          "$skillctl" receipt-verify "$output/skill-packages" media_discovery
+          cp optional_skills/media_discovery/skill.toml "$output/skill.toml"
+          git rev-parse HEAD > "$output/source-sha"
+          tar -C "$output" -czf "$output/verified-media-discovery.tar.gz" skill-packages skill.toml source-sha
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-media-discovery
+          path: ${{ runner.temp }}/verified-package/verified-media-discovery.tar.gz
+          if-no-files-found: error
