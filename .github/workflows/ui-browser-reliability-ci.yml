@@ -12,12 +12,16 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 12
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: bb923add5315d3de876ca10196510e031d870400
+          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.13"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: release-wheels-aarch64-apple-darwin-3.13
+          pattern: release-wheels-aarch64-apple-darwin-*
           path: release-wheels
           github-token: ${{ github.token }}
           run-id: 46561613719
@@ -25,7 +29,10 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$(uname -m)" == arm64 ]]
-          source_path=release-wheels/optional_skills/local_asr
+          python3 scripts/stage_release_skill_sources.py --target aarch64-apple-darwin --destination prepared
+          python3 scripts/prepare_release_python_wheels.py --target aarch64-apple-darwin \
+            --destination prepared --prepared-root release-wheels
+          source_path=prepared/optional_skills/local_asr
           python3 -m venv "$RUNNER_TEMP/speech"
           python="$RUNNER_TEMP/speech/bin/python"
           "$python" -m pip install --no-index --no-compile --require-hashes --only-binary=:all: \
