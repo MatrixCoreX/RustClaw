@@ -216,6 +216,7 @@ export default function App() {
   const [localContextError, setLocalContextError] = useState<string | null>(null);
   const [diagnosticsRefreshing, setDiagnosticsRefreshing] = useState(false);
   const [currentPage, setCurrentPage] = useState<ConsolePage>(() => {
+    if (new URLSearchParams(window.location.search).get("page") === "tasks") return "tasks";
     const saved = window.localStorage.getItem(STORAGE_KEYS.currentPage);
     return saved && CONSOLE_PAGES.includes(saved as ConsolePage) ? (saved as ConsolePage) : "dashboard";
   });

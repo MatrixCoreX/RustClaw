@@ -7,6 +7,7 @@ name: Channel and session security
       - "crates/claw-core/src/channel_ingress*.rs"
       - "crates/claw-core/src/channel_workspace*.rs"
       - "crates/clawd/src/channel_send*.rs"
+      - "optional_skills/feishu_office/**"
       - "crates/clawd/src/worker/channels*.rs"
       - "crates/clawd/src/http/ui_routes/**"
       - "crates/clawd/src/repo/auth*.rs"
@@ -64,6 +65,8 @@ jobs:
         run: >
           cargo test --locked -p webd -p wechatd -p telegramd -p feishud
           -p larkd -p whatsappd -p whatsapp_webd -- --test-threads=2
+      - name: Verify the Feishu Office skill manifest
+        run: cargo run --locked -p skill-sdk --bin skillctl -- validate optional_skills/feishu_office/skill.toml
 
   feishu-macos:
     runs-on: macos-15
@@ -135,3 +138,5 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_runtime_checkpoint*.py'
           python3 -m unittest discover -s scripts/tests -p test_release_python_wheels.py
           python3 -m unittest discover -s optional_skills/media_download/tests
+      - name: Verify Feishu Office API and permission contracts
+        run: python3 -B -m unittest discover -s optional_skills/feishu_office/tests

@@ -39,6 +39,7 @@ mod config_helpers;
 mod event_inbox;
 mod media_helpers;
 mod message_text;
+mod task_card;
 mod webhook;
 
 use binding_api::*;
@@ -159,6 +160,10 @@ struct FeishuSection {
     /// 任务投递软超时阈值（秒）；超过后提示“仍在执行”，并继续轮询
     #[serde(default = "default_task_delivery_timeout")]
     task_delivery_timeout_seconds: u64,
+    #[serde(default)]
+    task_status_cards: bool,
+    #[serde(default)]
+    task_workbench_url: String,
     #[serde(default = "default_feishu_language")]
     language: String,
     #[serde(default = "default_feishu_i18n_path")]
@@ -1031,6 +1036,11 @@ async fn handle_text_message_to_clawd(
     let delivery_timeout_secs = state.config.feishu.task_delivery_timeout_seconds;
     let user_key_poll = user_key.clone();
 
+    let create_status_card = existing_task_id.is_none() && config.feishu.task_status_cards;
+    let reply_anchor = submit_req
+        .ingress
+        .as_ref()
+        .and_then(|ingress| ingress.feishu_reply_anchor.clone());
     let (task_id, owns_terminal_delivery) = if let Some(task_id) = existing_task_id {
         (task_id, true)
     } else {
@@ -1183,6 +1193,9 @@ async fn handle_text_message_to_clawd(
         let mut timeout_logged = false;
         let mut progress_projection =
             claw_core::channel_progress::ChannelProgressProjectionState::default();
+        let mut status_card = create_status_card
+            .then(|| task_card::TaskCard::new(&task_id, reply_anchor))
+            .flatten();
         loop {
             let url = format!("{}/v1/tasks/{}", clawd_base, task_id);
             let mut req = core_client.get(&url);
@@ -1310,6 +1323,11 @@ async fn handle_text_message_to_clawd(
                 continue;
             };
             last_seen_status = Some(task.status.clone());
+            if task.task_id == task_id {
+                if let Some(card) = status_card.as_mut() {
+                    card.observe(&config, &client, &token_cache, &chat_id_delivery, task).await;
+                }
+            }
             let msg_len = task
                 .result_json
                 .as_ref()

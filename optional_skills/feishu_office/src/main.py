@@ -1,0 +1,283 @@
+"""Execute a registered Feishu operation under a host-provisioned identity."""
+
+import base64
+import json
+import os
+import re
+import sys
+import time
+from string import Formatter
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlencode
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from uuid import UUID
+
+from operations import OPERATIONS
+
+SKILL = "feishu_office"
+OPEN_API = "https://open.feishu.cn/open-apis"
+MAX_REQUEST_BYTES = 256 * 1024
+MAX_RESPONSE_BYTES = 256 * 1024
+ID = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_:.@!-]{0,255}")
+TOKEN = re.compile(r"[!-~]{1,8192}")
+ARG_TYPES = {"str": str, "int": int, "bool": bool, "list": list, "object": dict}
+
+
+class Failure(Exception):
+    def __init__(self, code, retryable=False, provider_code=None):
+        self.code = code
+        self.retryable = retryable
+        self.provider_code = provider_code
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def provider_request(method, path, query=None, data=None, token=None, helpdesk=None, transcript=False):
+    url = OPEN_API + path
+    if query:
+        query = {key: str(value).lower() if type(value) is bool else value for key, value in query.items()}
+        url += "?" + urlencode(query, doseq=True)
+    headers = {"Accept": "application/json", "Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    if helpdesk:
+        headers["X-Lark-Helpdesk-Authorization"] = helpdesk
+    body = None if data is None else json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
+    request = Request(url, data=body, headers=headers, method=method)
+    try:
+        with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=8) as response:
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+            content_type = response.headers.get_content_type()
+    except HTTPError as error:
+        status = error.code
+        error.close()
+        if status in (401, 403):
+            raise Failure("provider_authorization_required", provider_code=status) from None
+        if 300 <= status < 400:
+            raise Failure("provider_redirect_rejected", provider_code=status) from None
+        if status == 429 or status >= 500:
+            raise Failure("provider_unavailable", retryable=True, provider_code=status) from None
+        raise Failure("provider_rejected", provider_code=status) from None
+    except (URLError, OSError):
+        raise Failure("provider_unavailable", retryable=True) from None
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise Failure("provider_response_too_large")
+    if transcript and content_type in ("text/plain", "application/octet-stream"):
+        try:
+            return {"code": 0, "data": {"transcript": raw.decode("utf-8-sig")}}
+        except UnicodeDecodeError:
+            raise Failure("provider_response_invalid") from None
+    try:
+        envelope = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise Failure("provider_response_invalid") from None
+    if type(envelope) is not dict or type(envelope.get("code")) is not int:
+        raise Failure("provider_response_invalid")
+    if envelope["code"] != 0:
+        raise Failure("provider_rejected", provider_code=envelope["code"])
+    return envelope
+
+
+def connection_for(name, request, action, op, credentials):
+    context = request.get("context")
+    if not isinstance(context, dict) or context.get("auth_role") != "admin":
+        raise Failure("admin_required")
+    try:
+        config = json.loads(credentials)
+    except (ValueError, TypeError):
+        raise Failure("connection_configuration_invalid") from None
+    connection = config.get(name) if isinstance(config, dict) else None
+    if not isinstance(connection, dict):
+        raise Failure("connection_unavailable")
+    owner = connection.get("owner_user_id")
+    if type(owner) is not int or owner <= 0 or owner != request.get("user_id"):
+        raise Failure("connection_unavailable")
+    if context.get("channel") != "ui":
+        raise Failure("connection_channel_denied")
+    actions = connection.get("actions")
+    if not isinstance(actions, list) or action not in actions:
+        raise Failure("operation_not_granted")
+    identity = connection.get("identity")
+    if identity not in ("tenant", "user") or op.identity not in ("either", identity):
+        raise Failure("identity_type_mismatch")
+    return connection
+
+
+def connection_token(connection, provider):
+    if connection["identity"] == "user":
+        token = connection.get("access_token")
+        expires_at = connection.get("expires_at")
+        if type(expires_at) is not int or expires_at <= int(time.time()) + 30:
+            raise Failure("user_authorization_expired")
+    else:
+        app_id = connection.get("app_id")
+        app_secret = connection.get("app_secret")
+        if not isinstance(app_id, str) or not ID.fullmatch(app_id) or not app_id.startswith("cli_"):
+            raise Failure("connection_configuration_invalid")
+        if not isinstance(app_secret, str) or not TOKEN.fullmatch(app_secret):
+            raise Failure("connection_configuration_invalid")
+        token = provider("POST", "/auth/v3/tenant_access_token/internal", data={
+            "app_id": app_id, "app_secret": app_secret,
+        }).get("tenant_access_token")
+    if not isinstance(token, str) or not TOKEN.fullmatch(token):
+        raise Failure("provider_authorization_required")
+    return token
+
+
+def helpdesk_header(connection):
+    identifier, secret = connection.get("helpdesk_id"), connection.get("helpdesk_token")
+    if (not isinstance(identifier, str) or not identifier.isascii() or not identifier.isdecimal()
+            or not isinstance(secret, str) or not TOKEN.fullmatch(secret)):
+        raise Failure("helpdesk_authorization_required")
+    return base64.b64encode(f"{identifier}:{secret}".encode()).decode("ascii")
+
+
+def fields(spec, values):
+    descriptors = {}
+    for token in spec.split():
+        name, kind = token.lstrip("!").split(":")
+        descriptors[name] = (ARG_TYPES[kind], token.startswith("!"))
+    if type(values) is not dict or values.keys() - descriptors.keys():
+        raise Failure("invalid_parameters")
+    for key, (kind, required) in descriptors.items():
+        if key not in values and not required:
+            continue
+        if type(values.get(key)) is not kind or (kind is str and not values[key].strip()):
+            raise Failure("invalid_parameters")
+    if "page_size" in values and not 1 <= values["page_size"] <= 50:
+        raise Failure("invalid_parameters")
+    return dict(values)
+
+
+def validate_operation(action, resource, query, data):
+    if action == "share_drive_file" and (
+        data["member_type"] != "openid" or not data["member_id"].startswith("ou_")
+        or data["perm"] not in ("view", "edit")
+    ):
+        raise Failure("invalid_parameters")
+    if action == "add_chat_members" and (
+        query["member_id_type"] != "open_id" or not 1 <= len(data["id_list"]) <= 20
+        or not all(isinstance(user, str) and user.startswith("ou_") and ID.fullmatch(user) for user in data["id_list"])
+    ):
+        raise Failure("invalid_parameters")
+    if action == "query_freebusy" and ("user_id" in data) == ("room_id" in data):
+        raise Failure("invalid_parameters")
+    if action == "write_sheet_cells":
+        value_range = data["valueRange"]
+        values = value_range.get("values")
+        cell_range = value_range.get("range")
+        if (value_range.keys() != {"range", "values"} or not isinstance(cell_range, str)
+                or not ID.fullmatch(cell_range) or not isinstance(values, list) or not values
+                or not all(isinstance(row, list) and 0 < len(row) <= 100 for row in values)
+                or len(values) > 100):
+            raise Failure("invalid_parameters")
+    if action in ("create_mail_draft", "get_mail", "send_mail_draft") and resource["user_mailbox_id"] != "me":
+        raise Failure("invalid_parameters")
+    if action in ("search_employees", "get_okrs", "query_attendance"):
+        target = data.get("employment_id_list", data.get("user_ids", query.get("okr_ids")))
+        if not 1 <= len(target) <= 20 or not all(isinstance(value, str) and ID.fullmatch(value) for value in target):
+            raise Failure("invalid_parameters")
+    if action == "list_audit_events" and not 0 < query["latest"] - query["oldest"] <= 86400:
+        raise Failure("invalid_parameters")
+    if action == "set_base_workflow_state" and data["status"] not in ("Enable", "Disable"):
+        raise Failure("invalid_parameters")
+
+
+def checked_request(action, op, args):
+    resource = args.get("resource", {})
+    placeholders = {name for _, name, _, _ in Formatter().parse(op.path) if name}
+    if type(resource) is not dict or resource.keys() != placeholders or not all(
+        isinstance(value, str) and ID.fullmatch(value) and ".." not in value for value in resource.values()
+    ):
+        raise Failure("invalid_resource")
+    path = op.path.format(**{key: quote(value, safe="") for key, value in resource.items()})
+    query = fields(op.query, args.get("query", {}))
+    data = fields(op.data, args.get("data", {}))
+    validate_operation(action, resource, query, data)
+    if op.dedup:
+        try:
+            stable_key = str(UUID(args.get("idempotency_key", "")))
+        except (ValueError, AttributeError, TypeError):
+            raise Failure("idempotency_key_required") from None
+        scope, field = op.dedup.split(".")
+        (query if scope == "query" else data)[field] = stable_key
+    elif "idempotency_key" in args:
+        raise Failure("invalid_parameters")
+    return path, query, data
+
+
+def result(request_id, action, *, data=None, error=None):
+    status = "error" if error else "ok"
+    response = {"schema_version": 1, "source_skill": SKILL, "status": status, "action": action}
+    if error:
+        response.update(error_code=error.code, message_key=f"skill.{SKILL}.{error.code}", retryable=error.retryable)
+        if error.provider_code is not None:
+            response["provider_code"] = error.provider_code
+    else:
+        response["data"] = data
+    return {
+        "request_id": request_id, "status": status,
+        "text": "" if error else "飞书操作成功。",
+        "error_text": f"飞书操作失败（{error.code}）。" if error else None,
+        "extra": response,
+    }
+
+
+def handle(request, provider=provider_request, credentials=None):
+    request_id = request.get("request_id", "") if isinstance(request, dict) else ""
+    if not isinstance(request_id, str):
+        request_id = ""
+    args = request.get("args") if isinstance(request, dict) else None
+    action = args.get("action") if isinstance(args, dict) else None
+    if action == "capabilities" and args.keys() == {"action"}:
+        listing = [{"action": key, "identity": item.identity, "write": item.write}
+                   for key, item in OPERATIONS.items()]
+        return result(request_id, action, data=listing)
+    try:
+        if (type(args) is not dict or not isinstance(action, str) or action not in OPERATIONS
+                or args.keys() - {"action", "connection", "resource", "query", "data", "idempotency_key"}):
+            raise Failure("invalid_operation")
+        name = args.get("connection")
+        if not isinstance(name, str) or not ID.fullmatch(name):
+            raise Failure("connection_unavailable")
+        op = OPERATIONS[action]
+        path, query, data = checked_request(action, op, args)
+        connection = connection_for(name, request, action, op, credentials)
+        options = {}
+        if path.startswith("/helpdesk/v1/"):
+            options["helpdesk"] = helpdesk_header(connection)
+        if action == "read_minutes_transcript":
+            options["transcript"] = True
+            query["file_format"] = "txt"
+        token = connection_token(connection, provider)
+        try:
+            envelope = provider(
+                op.method, path, query=query, data=data if op.method != "GET" else None, token=token, **options,
+            )
+        except Failure as error:
+            if op.write and not op.dedup and (error.retryable or error.code.startswith("provider_response_")):
+                raise Failure("write_outcome_unknown", provider_code=error.provider_code) from None
+            raise
+        return result(request_id, action, data=envelope.get("data"))
+    except Failure as error:
+        return result(request_id, action if isinstance(action, str) else None, error=error)
+
+
+def main():
+    try:
+        raw = sys.stdin.buffer.readline(MAX_REQUEST_BYTES + 1)
+        if len(raw) > MAX_REQUEST_BYTES:
+            raise ValueError()
+        request = json.loads(raw)
+        json.dumps(request, allow_nan=False)
+        response = handle(request, credentials=os.environ.get("FEISHU_OFFICE_CONNECTIONS"))
+    except (ValueError, RecursionError):
+        response = result("", None, error=Failure("invalid_operation"))
+    print(json.dumps(response, allow_nan=False, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    main()

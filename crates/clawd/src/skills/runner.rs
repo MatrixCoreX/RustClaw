@@ -1756,6 +1756,7 @@ pub(crate) fn build_runner_skill_context(
     let mut ctx = serde_json::Map::new();
     ctx.insert("source".to_string(), Value::String(source.to_string()));
     ctx.insert("kind".to_string(), Value::String("run_skill".to_string()));
+    ctx.insert("channel".to_string(), Value::String(task.channel.clone()));
     let auth_role = current_task_auth_role(state, task).unwrap_or_else(|| "unknown".to_string());
     let allow_path_outside_workspace = task_allows_path_outside_workspace(state, Some(task));
     let allow_sudo = task_allows_sudo(state, Some(task));
