@@ -41,6 +41,7 @@ import {
   readRecords,
   readState,
   readStatusState,
+  rebuildExports,
   requestStop,
   setPlatformControl,
   storageRoot,
