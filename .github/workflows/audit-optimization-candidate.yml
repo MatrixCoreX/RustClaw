@@ -1,0 +1,67 @@
+name: Verify runtime audit optimizations
+
+"on":
+  push:
+    branches: ["ci/audit-optimizations-20261202"]
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Verify the previously failing gates and release regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          for check in skill_prompts model_input_surface agent_hook_runtime_contracts context_compaction_runtime_contracts execution_lifecycle_contracts product_identity_coupling skill_registry_parity skill_storage_ownership rag_contracts long_files cross_platform_contracts; do
+            python3 "scripts/check_${check}.py"
+          done
+          python3 -m unittest discover -s scripts/tests -p 'test_release_backup_retention.py'
+          bash scripts/deploy_github_release_tests.sh
+      - name: Test media writer and browser regressions
+        run: |
+          npm ci --ignore-scripts --prefix optional_skills/media_discovery
+          node --test --test-concurrency=4 optional_skills/media_discovery/test/*.test.mjs
+          MEDIA_DISCOVERY_BROWSER_TEST=1 node --test optional_skills/media_discovery/test/browser_kuaishou_search.integration.test.mjs
+      - name: Verify the web UI and product identity projections
+        run: |
+          npm ci --ignore-scripts --prefix UI
+          npm run lint --prefix UI
+          npm test --prefix UI
+          bash scripts/product_identity_tests.sh --with-ui
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [clawd, kb-skill]
+    runs-on: ubuntu-22.04
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install runtime test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config clang libclang-dev protobuf-compiler ripgrep bubblewrap
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: audit-${{ matrix.package }}
+      - name: Verify Rust behavioral regressions
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          if [[ "$PACKAGE" == "clawd" ]]; then
+            cargo test --locked -p clawd --bin clawd 'http::ui_routes::aipp' -- --test-threads=2
+          else
+            cargo test --locked -p kb-skill
+          fi
