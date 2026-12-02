@@ -48,6 +48,19 @@ class ReleaseSkillSourcesTests(unittest.TestCase):
         source = (ROOT / "package-release.sh").read_text()
         self.assertLess(source.index("stage_release_skill_sources.py"), source.index('tar -czf "$OUT"'))
 
+    def test_compact_pi_updates_carry_python_skills_that_need_no_wheels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            stage_sources(ROOT, stage, "aarch64-unknown-linux-gnu", compact_update=True)
+            optional = stage / "optional_skills"
+            office = optional / "feishu_office"
+            self.assertTrue((office / "skill.toml").is_file())
+            self.assertTrue((office / "requirements.lock").is_file())
+            self.assertTrue((office / "src/meeting_drafts.py").is_file())
+            self.assertFalse((optional / "local_asr").exists())
+            self.assertFalse((optional / "media_download").exists())
+            self.assertFalse((stage / "data").exists())
+
     def test_news_app_accepts_canonical_and_recorded_fetch_actions(self):
         manifest = tomllib.loads((ROOT / "crates/skills/rss_fetch/skill.toml").read_text())
         refs = set(manifest["aipp"]["edition_action_refs"])

@@ -20,7 +20,7 @@ import tempfile
 import tomllib
 import zipfile
 
-from skill_store_packages import arch_for_target, platform_for_target, runner_specs, supports_platform
+from skill_store_packages import arch_for_target, platform_for_target, python_lock_is_dependency_free, runner_specs, supports_platform
 
 ROOT = Path(__file__).resolve().parents[1]
 PYPI_INDEX = "https://pypi.org/simple"
@@ -290,10 +290,7 @@ def prepare_wheels(lockfile: Path, target: str) -> None:
 def import_wheels(lockfile: Path, prepared_root: Path, relative: Path, target: str) -> None:
     original_lock = lockfile.read_bytes()
     expected_lock = hashlib.sha256(original_lock).hexdigest()
-    standard_library_only = all(
-        not line.strip() or line.lstrip().startswith(b"#")
-        for line in original_lock.splitlines()
-    )
+    standard_library_only = python_lock_is_dependency_free(original_lock)
     versions = set()
     destination = lockfile.parent / "release-wheels"
     destination.mkdir(exist_ok=True)

@@ -9,7 +9,10 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-from skill_store_packages import arch_for_target, needs_python_release_payload, platform_for_target, runner_specs, supports_platform
+from skill_store_packages import (
+    arch_for_target, needs_python_release_payload, platform_for_target,
+    python_lock_is_dependency_free, runner_specs, supports_platform,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,15 +48,22 @@ def stage_sources(root: Path, destination: Path, target: str, compact_update: bo
     for spec in runner_specs(root / "configs/skills_registry.toml"):
         if spec.install_mode != "on_demand" or spec.adapter == "cargo":
             continue
-        if compact_update and needs_python_release_payload(spec):
-            continue
         if not supports_platform(spec, platform_for_target(target), arch_for_target(target)):
             continue
         manifest = tomllib.loads(spec.manifest_path.read_text(encoding="utf-8"))
         source = (root / manifest["build"]["source_root"]).resolve(strict=True)
         if source != spec.manifest_path.parent.resolve():
             raise ValueError("release_skill_source_must_be_package_local")
-        files = copy_tracked_source(root, source, destination, manifest["build"].get("lockfile"))
+        lockfile = manifest["build"].get("lockfile")
+        if compact_update and needs_python_release_payload(spec):
+            if not lockfile:
+                continue
+            lock_path = source / lockfile
+            if (lock_path.is_symlink() or not lock_path.is_file()
+                    or not lock_path.resolve().is_relative_to(source)
+                    or not python_lock_is_dependency_free(lock_path.read_bytes())):
+                continue
+        files = copy_tracked_source(root, source, destination, lockfile)
         print(f"RELEASE_SKILL_SOURCE skill={spec.skill_name} adapter={spec.adapter} files={files}")
         count += 1
     return count

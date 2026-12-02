@@ -224,6 +224,10 @@ def needs_python_release_payload(spec: SkillBuildSpec) -> bool:
     return spec.install_mode == "on_demand" and spec.adapter == "python"
 
 
+def python_lock_is_dependency_free(contents: bytes) -> bool:
+    return all(not line.strip() or line.lstrip().startswith(b"#") for line in contents.splitlines())
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument(
