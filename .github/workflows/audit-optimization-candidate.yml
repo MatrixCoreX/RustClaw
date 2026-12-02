@@ -2,7 +2,7 @@ name: Verify runtime audit optimizations
 
 "on":
   push:
-    branches: ["ci/audit-optimizations-20261202"]
+    branches: ["ci/audit-optimizations-*"]
 
 permissions:
   contents: read
@@ -69,6 +69,7 @@ jobs:
         run: |
           if [[ "$PACKAGE" == "clawd" ]]; then
             cargo test --locked -p clawd --bin clawd 'http::ui_routes::aipp' -- --test-threads=2
+            cargo test --locked -p clawd --bin clawd remote_access::tests
           else
             cargo test --locked -p kb-skill
           fi
