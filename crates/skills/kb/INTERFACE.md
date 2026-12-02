@@ -40,6 +40,7 @@ Natural-language intent mapping:
   - caller should provide an explicit `namespace`
   - if the user names a target folder but not a namespace, prefer a short namespace derived from that folder name only when it is obvious and unambiguous; otherwise ask a concise clarification
 - `search`: deterministic hybrid retrieval over the KB-private FTS and local vector projections, with filters applied before candidate limits
+  - `stats.lexical_degradation` reports `lexical_search_failed` or `lexical_index_unavailable` when only the vector path is usable. An empty `retrieval_degraded` result means retrieval was incomplete; report the limitation instead of concluding that the knowledge base has no relevant material.
   - best for requests like `去 docs 知识库里搜部署步骤`、`在 faq 库里查退款`
   - caller should provide both `namespace` and `query`
   - if the user asks to search a knowledge base but does not identify which namespace to use, ask a concise clarification unless current context already binds exactly one namespace

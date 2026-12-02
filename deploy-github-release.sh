@@ -72,7 +72,8 @@ Options:
       Install from one signed Release bundle already present in DIR. This is
       used by the macOS desktop package and performs no Release download.
   --keep-backups N
-      Number of successful deployment backups to retain. Default: 1.
+      Number of managed deployment backups to retain. The current rollback
+      is always retained. Default: 1.
   -h, --help
       Show this help.
 
@@ -396,6 +397,8 @@ else
   WORK_PARENT_OWNED=1
 fi
 WORK_DIR="$(mktemp -d "$WORK_PARENT/agent-release-deploy.XXXXXX")"
+BACKUP_RETENTION_TOOL="$WORK_DIR/release_backup_retention.py"
+cp "$SCRIPT_DIR/scripts/release_backup_retention.py" "$BACKUP_RETENTION_TOOL"
 if [[ "$PACKAGE_MODE" -eq 1 ]]; then
   LOCK_DIR="$ROOT_PARENT/.${ROOT_NAME}-release-mode.lock"
 else
@@ -1443,6 +1446,7 @@ PY
     PACKAGE_MODE_ORIGINAL_MOVED=0
     die "release_package_activation_failed"
   fi
+  python3 "$BACKUP_RETENTION_TOOL" mark source "$BACKUP_ROOT" "$BACKUP_DIR"
   configure_bundled_toolchains "$ROOT_DIR"
 
   if [[ -x "$ROOT_DIR/build-ui-nginx.sh" && -f "$ROOT_DIR/UI/dist/index.html" ]]; then
@@ -1466,21 +1470,8 @@ PY
   printf 'deployed_release_tag=%s\n' "$TAG"
   printf 'release_package_backup=%s\n' "$BACKUP_DIR"
 
-  python3 - "$BACKUP_ROOT" "$KEEP_BACKUPS" <<'PY'
-from pathlib import Path
-import shutil
-import sys
-
-root = Path(sys.argv[1])
-keep = int(sys.argv[2])
-backups = sorted(
-    (path for path in root.iterdir() if path.is_dir() and path.name.startswith("source-")),
-    key=lambda path: path.stat().st_mtime,
-    reverse=True,
-)
-for path in backups[keep:]:
-    shutil.rmtree(path)
-PY
+  python3 "$BACKUP_RETENTION_TOOL" prune source "$BACKUP_ROOT" "$BACKUP_DIR" --keep "$KEEP_BACKUPS" --apply ||
+    printf 'release_backup_prune=failed\n' >&2
 
   printf 'release_package_status=enabled\n'
   printf 'release_update_status=deployed\n'
@@ -1647,6 +1638,7 @@ if [[ -d "$PACKAGE_DIR/configs" ]]; then
   done < <(find "$PACKAGE_DIR/configs" -type f | LC_ALL=C sort)
 fi
 cp "$NEW_CONFIG_PATHS_FILE" "$BACKUP_DIR/new-config-paths.txt"
+python3 "$BACKUP_RETENTION_TOOL" mark files "$ROOT_DIR/.release-backups" "$BACKUP_DIR"
 
 # Keep the running installer's helper available even when scripts is replaced.
 CAPACITY_TOOL="$WORK_DIR/release_disk_capacity.py"
@@ -1713,21 +1705,7 @@ DEPLOY_COMMITTED=1
 printf 'deployed_release_tag=%s\n' "$TAG"
 printf 'release_backup=%s\n' "$BACKUP_DIR"
 
-python3 - "$ROOT_DIR/.release-backups" "$KEEP_BACKUPS" <<'PY'
-from pathlib import Path
-import shutil
-import sys
-
-root = Path(sys.argv[1])
-keep = int(sys.argv[2])
-if root.is_dir():
-    backups = sorted(
-        (path for path in root.iterdir() if path.is_dir()),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    )
-    for path in backups[keep:]:
-        shutil.rmtree(path)
-PY
+python3 "$BACKUP_RETENTION_TOOL" prune files "$ROOT_DIR/.release-backups" "$BACKUP_DIR" --keep "$KEEP_BACKUPS" --apply ||
+  printf 'release_backup_prune=failed\n' >&2
 
 printf 'release_update_status=deployed\n'

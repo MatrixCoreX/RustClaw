@@ -1,12 +1,80 @@
 const AIPP_STORAGE_TASK_LIMIT: u64 = 5_000;
 const AIPP_STORAGE_FILE_LIMIT: usize = 20_000;
+const AIPP_STORAGE_CACHE_LIMIT: usize = 128;
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct AippDownloadStorage {
     schema_version: u8,
     used_bytes: u64,
     file_count: u64,
     partial: bool,
+}
+
+#[derive(Eq, Hash, PartialEq)]
+struct AippStorageCacheKey {
+    workspace: PathBuf,
+    skill: String,
+    communication_only: bool,
+    collection: bool,
+}
+
+type AippStorageCacheSlot = Arc<Mutex<Option<(std::time::Instant, AippDownloadStorage)>>>;
+
+fn aipp_storage_cache() -> &'static Mutex<HashMap<AippStorageCacheKey, AippStorageCacheSlot>> {
+    static CACHE: OnceLock<Mutex<HashMap<AippStorageCacheKey, AippStorageCacheSlot>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cached_aipp_download_storage(
+    workspace: &Path,
+    skill: &str,
+    communication_only: bool,
+    collection: bool,
+    read: impl FnOnce() -> anyhow::Result<AippDownloadStorage>,
+) -> anyhow::Result<AippDownloadStorage> {
+    let key = AippStorageCacheKey {
+        workspace: workspace.to_path_buf(),
+        skill: skill.to_owned(),
+        communication_only,
+        collection,
+    };
+    let slot = {
+        let mut cache = aipp_storage_cache().lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(slot) = cache.get(&key) {
+            Some(Arc::clone(slot))
+        } else {
+            if cache.len() >= AIPP_STORAGE_CACHE_LIMIT {
+                cache.retain(|_, slot| {
+                    slot.try_lock().map_or(true, |entry| {
+                        entry.as_ref().is_some_and(|(expires, _)| *expires > std::time::Instant::now())
+                    })
+                });
+            }
+            if cache.len() < AIPP_STORAGE_CACHE_LIMIT {
+                let slot = Arc::new(Mutex::new(None));
+                cache.insert(key, Arc::clone(&slot));
+                Some(slot)
+            } else {
+                None
+            }
+        }
+    };
+    let Some(slot) = slot else { return read() };
+    let mut entry = slot.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some((_, value)) = entry.as_ref().filter(|(expires, _)| *expires > std::time::Instant::now()) {
+        return Ok(value.clone());
+    }
+    let value = read()?;
+    let ttl = Duration::from_secs(if value.partial { 10 } else { 60 });
+    *entry = Some((std::time::Instant::now() + ttl, value.clone()));
+    Ok(value)
+}
+
+fn invalidate_aipp_download_storage(workspace: &Path) {
+    aipp_storage_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .retain(|key, _| key.workspace != workspace);
 }
 
 fn read_aipp_download_storage(
@@ -18,15 +86,19 @@ fn read_aipp_download_storage(
 ) -> anyhow::Result<AippDownloadStorage> {
     let sql = format!(
         r#"
-        SELECT tasks.task_id, CASE WHEN json_valid(tasks.result_json)
-                THEN json_extract(tasks.result_json, '$.artifacts') END
-          FROM tasks
-        {AIPP_TASK_ACTIVITY_MATCH_SQL}
-           AND CASE WHEN json_valid(tasks.result_json)
-                    THEN json_type(tasks.result_json, '$.artifacts') = 'array' ELSE 0 END
-           AND COALESCE(({AIPP_COLLECTION_RECEIPT_SQL}), 0) = :collection
-         ORDER BY tasks.rowid DESC
-         LIMIT :limit
+        WITH recent AS MATERIALIZED (
+            SELECT tasks.rowid AS sequence
+              FROM tasks
+            {AIPP_TASK_ACTIVITY_MATCH_SQL}
+               AND CASE WHEN json_valid(tasks.result_json)
+                        THEN json_type(tasks.result_json, '$.artifacts') = 'array' ELSE 0 END
+               AND COALESCE(({AIPP_COLLECTION_RECEIPT_SQL}), 0) = :collection
+             ORDER BY tasks.rowid DESC
+             LIMIT :limit
+        )
+        SELECT tasks.task_id, json_extract(tasks.result_json, '$.artifacts')
+          FROM recent JOIN tasks ON tasks.rowid = recent.sequence
+         ORDER BY recent.sequence DESC
         "#
     );
     let mut statement = db.prepare(&sql)?;

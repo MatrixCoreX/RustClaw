@@ -45,6 +45,14 @@ test("one-shot the agent explicitly requests downloading only for the saved batc
   const ordinary = await call({ action: "run_once", platform: "tiktok", max_items_per_run: 1 }, runtime);
   assert.equal(ordinary.extra.content_bundle, undefined);
   assert.equal(ordinary.extra.download_request, undefined);
+  const repeat = await call({ action: "run_once", platform: "tiktok", max_items_per_run: 1, download_originals: true }, runtime);
+  assert.equal(repeat.status, "ok", JSON.stringify(repeat));
+  assert.equal(repeat.extra.run.counts.duplicates, 1);
+  assert.equal(repeat.extra.run.capture_summary.records_saved, 0);
+  assert.equal(repeat.extra.download_request.eligible_count, 1);
+  const [post] = repeat.extra.content_bundle.followup_policy.steps[0].input_value;
+  assert.equal(post.share, share);
+  assert.equal(post.run_id, repeat.extra.run.run_id);
 });
 
 test("rendered Kuaishou video is delivered once and the other saved post goes to the downloader", async t => {

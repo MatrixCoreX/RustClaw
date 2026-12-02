@@ -56,6 +56,9 @@ Untitled
 **/dist/
 **/build/
 /UI/.vite/
+/UI/.dist-before-*/
+/UI/.dist-rollback-*/
+/UI/.dist-failed-*/
 /pi_app/dist/
 /pi_app/build/
 /pi_app/.agent_small_screen_config.json

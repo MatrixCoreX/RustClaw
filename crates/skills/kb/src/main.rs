@@ -436,7 +436,8 @@ fn do_search(runtime: &KbRuntime, args: &Value) -> Result<Value> {
                         total: elapsed_ms(search_started),
                         ..SearchLatencyMs::default()
                     },
-                    Some("query_projection_empty")
+                    Some("query_projection_empty"),
+                    None,
                 )
             }
         }));
@@ -479,6 +480,7 @@ fn do_search(runtime: &KbRuntime, args: &Value) -> Result<Value> {
         embedding_profile_id,
         vector_generation,
         vector_degradation,
+        lexical_degradation,
         lexical_latency_ms,
         semantic_latency_ms,
         materialization_latency_ms,
@@ -488,6 +490,11 @@ fn do_search(runtime: &KbRuntime, args: &Value) -> Result<Value> {
     let lexical_candidate_count = lexical_chunk_ids.len();
     let semantic_candidate_count = semantic_scores.len();
     let vector_maintenance = vector_maintenance_value(&s.namespace, vector_degradation.as_deref());
+    let empty_result_kind = if lexical_degradation.is_some() {
+        "retrieval_degraded"
+    } else {
+        "no_matching_evidence"
+    };
     let filtered_chunks = index.chunks.iter().collect::<Vec<_>>();
     let after_filters = filtered_chunks.len();
     let n_docs = filtered_chunks.len() as f64;
@@ -498,7 +505,7 @@ fn do_search(runtime: &KbRuntime, args: &Value) -> Result<Value> {
             "namespace": s.namespace,
             "namespace_revision": index.revision,
             "hits":[],
-            "result_kind":"no_matching_evidence",
+            "result_kind":empty_result_kind,
             "maintenance": vector_maintenance,
             "stats":{
                 "total_candidates": total_chunks,
@@ -510,6 +517,7 @@ fn do_search(runtime: &KbRuntime, args: &Value) -> Result<Value> {
                 "vector_candidate_backend": semantic_backend,
                 "vector_rows_scored": semantic_rows_scored,
                 "degradation": vector_degradation,
+                "lexical_degradation": lexical_degradation,
                 "retrieval_trace": search_trace(
                     &query_digest,
                     filter_count,
@@ -528,7 +536,8 @@ fn do_search(runtime: &KbRuntime, args: &Value) -> Result<Value> {
                         total: elapsed_ms(search_started),
                         ..SearchLatencyMs::default()
                     },
-                    vector_degradation.as_deref()
+                    vector_degradation.as_deref(),
+                    lexical_degradation,
                 ),
             }
         }));
@@ -669,6 +678,7 @@ fn do_search(runtime: &KbRuntime, args: &Value) -> Result<Value> {
             total: elapsed_ms(search_started),
         },
         vector_degradation.as_deref(),
+        lexical_degradation,
     );
 
     Ok(json!({
@@ -680,7 +690,7 @@ fn do_search(runtime: &KbRuntime, args: &Value) -> Result<Value> {
         "chunker_version": index.chunker_version,
         "embedding_version": index.embedding_version,
         "hits": hits,
-        "result_kind": if hits.is_empty() { "no_matching_evidence" } else { "evidence_found" },
+        "result_kind": if hits.is_empty() { empty_result_kind } else { "evidence_found" },
         "maintenance": vector_maintenance,
         "stats": {
             "corpus_chunks": total_chunks,
@@ -695,6 +705,7 @@ fn do_search(runtime: &KbRuntime, args: &Value) -> Result<Value> {
             "vector_candidate_backend": semantic_backend,
             "vector_rows_scored": semantic_rows_scored,
             "degradation": vector_degradation,
+            "lexical_degradation": lexical_degradation,
             "retrieval_trace": retrieval_trace
         }
     }))
@@ -740,6 +751,7 @@ fn search_trace(
     vector_generation: Option<u64>,
     latency_ms: SearchLatencyMs,
     degradation: Option<&str>,
+    lexical_degradation: Option<&str>,
 ) -> Value {
     json!({
         "schema_version": 1,
@@ -756,6 +768,7 @@ fn search_trace(
         "selected_hit_count": selected_hit_ids.len(),
         "token_projection": token_projection,
         "degradation": degradation,
+        "lexical_degradation": lexical_degradation,
         "no_answer": selected_hit_ids.is_empty(),
     })
 }

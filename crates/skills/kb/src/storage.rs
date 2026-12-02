@@ -119,6 +119,7 @@ pub(super) struct SearchCandidateSet {
     pub(super) embedding_profile_id: String,
     pub(super) vector_generation: Option<u64>,
     pub(super) vector_degradation: Option<String>,
+    pub(super) lexical_degradation: Option<&'static str>,
     pub(super) lexical_latency_ms: f64,
     pub(super) semantic_latency_ms: f64,
     pub(super) materialization_latency_ms: f64,

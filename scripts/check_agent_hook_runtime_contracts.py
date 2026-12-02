@@ -158,7 +158,8 @@ REQUIRED_FILE_TOKENS = {
     "crates/clawd/src/agent_engine/skill_execution_subagent.rs": (
         "record_subagent_hook_stage",
         "lifecycle_stage_outcome_for_state",
-        'machine_observations("subagent")',
+        'const SUBAGENT_SKILL: &str = "subagent";',
+        "machine_observations(SUBAGENT_SKILL)",
     ),
     "crates/clawd/src/agent_engine.rs": (
         "agent_loop.verifier_permission_request",

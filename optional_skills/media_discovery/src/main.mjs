@@ -23,7 +23,6 @@ import { supportedEngagementMetrics } from "./browser_engagement.mjs";
 import { capturedRunResults, getRunResults, resultOwner } from "./results.mjs";
 import { COLLECTION_DOWNLOAD_LIMIT, collectionDownloadPolicy, collectionDownloadPosts } from "./collection_download.mjs";
 import { saveKuaishouRenderedOriginal } from "./kuaishou_original.mjs";
-import { recordPostIdentity } from "./media_identity.mjs";
 import { parseSkillRequest } from "./request.mjs";
 import { accountStatus, logoutAccount } from "./account_sessions.mjs";
 import {
@@ -74,6 +73,8 @@ const ERROR_CODES = new Set([
   "run_lease_lost",
   "worker_lease_lost",
   "storage_upgrade_requires_idle",
+  "storage_state_unsupported",
+  "storage_export_failed",
   "challenge_required",
   "confirmation_required",
   "display_unavailable",
@@ -337,6 +338,7 @@ function errorResponse(action, error) {
     "collection_capacity_busy",
     "worker_lease_lost",
     "storage_upgrade_requires_idle",
+    "storage_state_unsupported",
     "confirmation_required",
     "invalid_args",
     "platform_allocation_too_small",
@@ -511,30 +513,31 @@ async function runOnce(request, args, runtime = {}) {
   }
   if (args.download_originals !== true) throw new Error("invalid_args");
   const browserOriginals = new Map();
+  const observedPosts = new Map();
+  const owner = resultOwner(request);
   const directory = request.context?.artifact_output_directory;
-  const captureOriginal = directory ? async (record, source) => {
-    const itemId = recordPostIdentity(record);
-    if (browserOriginals.has(itemId)) return;
-    const remaining = 512 * 1024 * 1024
-      - [...browserOriginals.values()].reduce((total, artifact) => total + artifact.size_bytes, 0);
-    const artifact = await saveKuaishouRenderedOriginal(directory, itemId, source, remaining, runtime.fetchOriginal);
-    if (artifact) browserOriginals.set(itemId, artifact);
-  } : null;
+  const recordDownloadPosts = async (records, runId, source) => {
+    for (const post of collectionDownloadPosts(records, [runId], owner)) {
+      const itemId = post.item_id;
+      if (!observedPosts.has(itemId)) observedPosts.set(itemId, post);
+      if (!directory || !source || browserOriginals.has(itemId)) continue;
+      const remaining = 512 * 1024 * 1024
+        - [...browserOriginals.values()].reduce((total, artifact) => total + artifact.size_bytes, 0);
+      const artifact = await saveKuaishouRenderedOriginal(directory, itemId, source, remaining, runtime.fetchOriginal);
+      if (artifact) browserOriginals.set(itemId, artifact);
+    }
+  };
   let result;
   let collectionError;
   try {
-    result = await collectOnce(request, args, { ...runtime, captureOriginal });
+    result = await collectOnce(request, args, { ...runtime, recordDownloadPosts, captureOriginal: Boolean(directory) });
   } catch (error) {
     if (!error.extra?.run && !Array.isArray(error.extra?.runs)) throw error;
     collectionError = error;
   }
   const extra = result?.extra ?? collectionError.extra;
-  const runs = extra.runs ?? (extra.run ? [extra.run] : []);
-  const posts = collectionDownloadPosts(
-    await readRecords(storageRoot(request)),
-    runs.map(run => run.run_id).filter(Boolean),
-    resultOwner(request),
-  );
+  const posts = [...observedPosts.values()];
+  if (posts.length > COLLECTION_DOWNLOAD_LIMIT) throw new Error("collection_download_limit_exceeded");
   if (!posts.length && collectionError) throw collectionError;
   const captured = posts.filter(post => browserOriginals.has(post.item_id));
   const policy = collectionDownloadPolicy(posts.filter(post => !browserOriginals.has(post.item_id)));
@@ -553,6 +556,7 @@ async function runOnce(request, args, runtime = {}) {
     ...(policy ? { content_bundle: { followup_policy: policy } } : {}),
     ...(renderedDownload ? {
       artifacts: captured.map(post => browserOriginals.get(post.item_id)),
+      side_effect_applied: true,
       delivery: { intent: "artifact", deliver_to_user: true },
       collection_download: {
         ...renderedDownload,
@@ -562,7 +566,7 @@ async function runOnce(request, args, runtime = {}) {
     model_observation: {
       ...extra.model_observation,
       download_request: downloadRequest,
-      ...(renderedDownload ? { collection_download: renderedDownload } : {}),
+      ...(renderedDownload ? { collection_download: renderedDownload, side_effect_applied: true } : {}),
     },
   });
 }
@@ -594,6 +598,7 @@ async function runPlatformBatch(request, args, runtime = {}) {
   let status = "completed_batch";
   let errorCode = null;
   let failureDiagnostic = null;
+  let exportPending = false;
   let deadline = Infinity;
   const leaseHeartbeat = setInterval(() => {
     heartbeat(root, run.run_id, counts).catch(() => {});
@@ -642,11 +647,11 @@ async function runPlatformBatch(request, args, runtime = {}) {
               await heartbeat(root, run.run_id, counts);
               return { skipped: true };
             }
-            const result = await commitPageRecords(root, records.map(record => ({ ...record,
-              run_id: run.run_id, owner_user_id: run.owner_user_id })), run.run_id);
-            if (config.capture_original && originalMediaUrl) {
-              for (const record of result.committed) await runtime.captureOriginal(record, originalMediaUrl);
-            }
+            const proposed = records.map(record => ({ ...record,
+              run_id: run.run_id, owner_user_id: run.owner_user_id }));
+            exportPending ||= proposed.length > 0;
+            const result = await commitPageRecords(root, proposed, run.run_id, { exportCsv: false });
+            await runtime.recordDownloadPosts?.(proposed, run.run_id, originalMediaUrl);
             rememberCompletedPost(completedPosts, records);
             counts.items += 1;
             for (const record of result.committed) counts[record.kind === "video" ? "videos" : "images"] += 1;
@@ -802,6 +807,17 @@ async function runPlatformBatch(request, args, runtime = {}) {
   } finally {
     clearInterval(leaseHeartbeat);
     progressReporter.stop();
+  }
+  if (exportPending) {
+    try {
+      await rebuildExports(root);
+    } catch {
+      if (!errorCode) {
+        status = "failed";
+        errorCode = "storage_export_failed";
+        if (counts.failures === 0) counts.failures = 1;
+      }
+    }
   }
   if (status === "completed_batch" && counts.items === 0) {
     if (counts.failures > 0

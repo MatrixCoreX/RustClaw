@@ -502,18 +502,32 @@ fn collection_download_view_requires_own_collection_and_projects_batch_failures(
     for (task_id, skill) in [
         ("collection-only", "fixture_collection"),
         ("combined", "fixture_collection"),
+        ("resumed-failure", "fixture_collection"),
         ("other-app", "different_collection"),
     ] {
         insert_task_activity(
             &db,
             task_id,
             "wechat",
-            "succeeded",
+            if task_id == "resumed-failure" { "failed" } else { "succeeded" },
             skill,
             &format!("{skill}.run_once"),
             false,
         );
     }
+    let resumed = json!({
+        "task_journal":{"summary":{"task_checkpoint":{"capability_results":[
+            {"data":{"extra":{"collection_download":{
+                "schema_version":1,"part":"downloader","requested":1,"succeeded":0,"failed":1,
+                "items":[{"platform":"kuaishou","status":"failed","error_code":"media_not_found"}]
+            }}}}
+        ]}}}
+    });
+    db.execute(
+        "UPDATE tasks SET result_json=?1 WHERE task_id='resumed-failure'",
+        [resumed.to_string()],
+    )
+    .unwrap();
     for id in ["combined", "other-app"] {
         let evidence = json!({
             "task_journal":{"trace":{"capability_results":[{"data":{"extra":{"collection_download":{
@@ -543,8 +557,12 @@ fn collection_download_view_requires_own_collection_and_projects_batch_failures(
         },
     )
     .unwrap();
-    assert_eq!(page["total_item_count"], 1);
-    let item = &page["items"][0];
+    assert_eq!(page["total_item_count"], 2);
+    let items = page["items"].as_array().unwrap();
+    let failed = items.iter().find(|item| item["task_id"] == "resumed-failure").unwrap();
+    assert_eq!(failed["status"], "failed");
+    assert_eq!(failed["collection_download"]["failed"], 1);
+    let item = items.iter().find(|item| item["task_id"] == "combined").unwrap();
     assert_eq!(item["task_id"], "combined");
     assert_eq!(item["artifacts"][0]["filename"], "01-video.mp4");
     assert_eq!(item["collection_download"]["requested"], 6);
@@ -568,16 +586,33 @@ fn collection_download_combines_rendered_and_downloader_receipts_once() {
     });
     let result = aipp_collection_download(&json!({
         "extra": {"collection_download": rendered},
-        "task_journal": {"trace": {"capability_results": [
-            {"data": {"extra": {"collection_download": rendered}}},
-            {"data": {"output": {"extra": {"collection_download": other}}}}
-        ]}}
+        "task_journal": {
+            "trace": {"capability_results": [{"data": {"extra": {"collection_download": rendered}}}]},
+            "summary": {"task_checkpoint": {"capability_results": [
+                {"data": {"extra": {"collection_download": rendered}}},
+                {"data": {"output": {"extra": {"collection_download": other}}}}
+            ]}}
+        }
     }))
     .unwrap();
     assert_eq!(result["requested"], 9);
     assert_eq!(result["succeeded"], 3);
     assert_eq!(result["failed"], 6);
     assert_eq!(result["items"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn download_storage_cache_reuses_a_read_and_invalidates_after_file_removal() {
+    let root = tempfile::tempdir().unwrap();
+    let read = |size| Ok(AippDownloadStorage {
+        schema_version: 1, used_bytes: size, file_count: u64::from(size > 0), partial: false,
+    });
+    let cached = |size| cached_aipp_download_storage(root.path(), "example", false, false, || read(size)).unwrap();
+    assert_eq!(cached(4096).used_bytes, 4096);
+    assert_eq!(cached(0).used_bytes, 4096);
+    invalidate_aipp_download_storage(root.path());
+    assert_eq!(cached(0).used_bytes, 0);
+    invalidate_aipp_download_storage(root.path());
 }
 
 #[test]
