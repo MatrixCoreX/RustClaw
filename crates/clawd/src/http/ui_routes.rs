@@ -176,6 +176,7 @@ pub(crate) fn build_ui_router() -> Router<AppState> {
         .route("/auth/ui-key/verify", post(verify_ui_key))
         .route("/auth/me", get(auth_me))
         .route("/internal/channel/resolve", post(resolve_channel_binding))
+        .route("/internal/channel/feishu/web-login", post(resolve_feishu_web_login))
         .route("/internal/channel/bind", post(bind_channel_key))
         .route(
             "/internal/channel/pending-request",

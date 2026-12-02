@@ -153,6 +153,7 @@ function readNumber(key: string, fallback: number): number {
 }
 
 function readPersistedAuthMode(): "webd" | null {
+  if (new URLSearchParams(window.location.search).get("signin") === "feishu") return "webd";
   return restorePersistedAuthMode(
     window.localStorage,
     STORAGE_KEYS.userKey,

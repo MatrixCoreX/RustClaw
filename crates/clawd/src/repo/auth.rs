@@ -1283,6 +1283,37 @@ pub(crate) fn resolve_channel_binding_identity(
     Ok(None)
 }
 
+pub(crate) fn resolve_unique_feishu_web_identity(
+    state: &AppState,
+    open_id: &str,
+) -> anyhow::Result<Option<AuthIdentity>> {
+    let db = state.core.db.get()?;
+    let mut query = db.prepare(
+        "SELECT DISTINCT k.user_key, b.principal_id
+         FROM channel_bindings b JOIN auth_keys k ON k.user_key = b.user_key
+         WHERE b.channel = 'feishu' AND b.external_user_id = ?1 AND k.enabled = 1
+           AND b.principal_id = k.principal_id
+         LIMIT 2",
+    )?;
+    let mut rows = query.query([open_id])?;
+    let Some(row) = rows.next()? else {
+        return Ok(None);
+    };
+    let key: String = row.get(0)?;
+    let binding_owner: String = row.get(1)?;
+    if rows.next()?.is_some() {
+        return Ok(None);
+    }
+    let Some((role, principal_id)) = auth_principal::active_auth_key_identity(&db, &key)? else {
+        return Ok(None);
+    };
+    if binding_owner != principal_id {
+        return Ok(None);
+    }
+    touch_auth_key_usage(&db, &key)?;
+    Ok(Some(build_auth_identity(&key, &principal_id, &role, "ui", None, Some("console"))))
+}
+
 pub(crate) fn has_channel_binding_for_user_key(
     state: &AppState,
     channel: &str,

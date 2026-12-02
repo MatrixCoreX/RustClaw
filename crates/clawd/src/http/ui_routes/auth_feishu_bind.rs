@@ -1466,6 +1466,39 @@ async fn resolve_channel_binding(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FeishuWebLoginRequest {
+    app_id: String,
+    open_id: String,
+}
+
+async fn resolve_feishu_web_login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<FeishuWebLoginRequest>,
+) -> (StatusCode, Json<ApiResponse<AuthIdentity>>) {
+    let app_matches = state.channels.feishu_send_config.as_ref().is_some_and(|app| app.app_id == request.app_id);
+    let id_valid = request.open_id.strip_prefix("ou_").is_some_and(|suffix| {
+        !suffix.is_empty() && suffix.len() <= 128
+            && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    });
+    if !has_channel_access(&state, &headers) || !app_matches || !id_valid {
+        return crate::api_err(StatusCode::FORBIDDEN, "feishu_web_login_denied");
+    }
+    match crate::repo::auth::resolve_unique_feishu_web_identity(&state, &request.open_id) {
+        Ok(Some(identity)) => (
+            StatusCode::OK,
+            Json(ApiResponse { ok: true, data: Some(identity), error: None }),
+        ),
+        Ok(None) => crate::api_err(StatusCode::FORBIDDEN, "feishu_web_login_binding_required"),
+        Err(error) => {
+            tracing::warn!(%error, "feishu web identity lookup failed");
+            crate::api_err(StatusCode::SERVICE_UNAVAILABLE, "feishu_web_login_unavailable")
+        }
+    }
+}
+
 async fn store_pending_channel_request_handler(
     State(state): State<AppState>,
     headers: HeaderMap,

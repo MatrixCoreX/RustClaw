@@ -59,6 +59,7 @@ fn login_test_state(failure_limit: u32, lockout_secs: u64) -> AppState {
         login_failure_limit: failure_limit,
         login_lockout_secs: lockout_secs,
         login_attempts: Arc::new(Mutex::new(HashMap::new())),
+        feishu_login: None,
         request_limits: RequestLimits::new(WebdRequestLimitsConfig::default(), 1024),
     }
 }
@@ -1453,6 +1454,7 @@ async fn install_wait_outlives_normal_proxy_deadline() {
         login_failure_limit: 6,
         login_lockout_secs: 900,
         login_attempts: Arc::new(Mutex::new(HashMap::new())),
+        feishu_login: None,
         request_limits: RequestLimits::new(WebdRequestLimitsConfig::default(), 1024),
     };
     let client_addr = SocketAddr::from(([127, 0, 0, 1], 41002));
@@ -1514,6 +1516,7 @@ async fn task_event_stream_outlives_normal_proxy_deadline() {
         login_failure_limit: 6,
         login_lockout_secs: 900,
         login_attempts: Arc::new(Mutex::new(HashMap::new())),
+        feishu_login: None,
         request_limits: RequestLimits::new(WebdRequestLimitsConfig::default(), 1024),
     };
     let request = Request::builder()
