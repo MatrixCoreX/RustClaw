@@ -896,6 +896,7 @@ async fn internal_extension_admission_uses_the_same_overlay_without_source_write
 #[tokio::test]
 async fn skill_store_http_api_removes_and_reinstalls_optional_skill() {
     let (state, workspace) = isolated_skill_store_state();
+    let expected_catalogue = state.get_skills_registry().unwrap().on_demand_names();
     let router = axum::Router::new()
         .nest("/v1", build_ui_router())
         .with_state(state);
@@ -933,20 +934,7 @@ async fn skill_store_http_api_removes_and_reinstalls_optional_skill() {
     );
     assert_eq!(
         store_item_names(&initial),
-        BTreeSet::from([
-            "chinese_almanac",
-            "crypto",
-            "git_forge",
-            "invest_copy",
-            "local_asr",
-            "map_merchant",
-            "media_discovery",
-            "media_download",
-            "photo_organize",
-            "stock",
-            "weather",
-            "x"
-        ]),
+        expected_catalogue.iter().map(String::as_str).collect(),
     );
 
     let (status, installed) = call_skill_store_api(

@@ -9,6 +9,16 @@ async fn accepted_meeting_event_queues_one_private_read_only_draft_for_the_bound
     let mut state = AppState::test_default_with_fixture_provider().with_seeded_db_schema();
     let root = tempfile::tempdir().unwrap();
     state.skill_rt.workspace_root = root.path().to_owned();
+    let registry_path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../configs/skills_registry.toml");
+    let registry = claw_core::skill_registry::SkillsRegistry::load_from_path(&registry_path)
+        .expect("load the configured capability mappings");
+    *state.core.skill_views_snapshot.write().unwrap() =
+        std::sync::Arc::new(crate::SkillViewsSnapshot {
+            binding: Default::default(),
+            registry: Some(std::sync::Arc::new(registry)),
+            skills_list: std::sync::Arc::new(["feishu_office".to_owned()].into_iter().collect()),
+        });
     state.channels.feishu_send_config = Some(crate::channel_send::FeishuSendConfig {
         app_id: "cli_fixture".into(),
         app_secret: "fixture".into(),

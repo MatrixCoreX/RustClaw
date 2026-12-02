@@ -26,6 +26,21 @@ fn small_disks_keep_absolute_reserve_and_large_disks_scale_it() {
 }
 
 #[test]
+fn temporary_volume_reports_quota_exhaustion_despite_available_filesystem_space() {
+    let normal = volume("temporary", Some(4 * GIB), Some(10 * GIB));
+    let failed = apply_temporary_probe(
+        normal.clone(),
+        Err(io::Error::from(io::ErrorKind::QuotaExceeded)),
+    );
+    assert_eq!(failed.state, "critical");
+    assert_eq!(failed.available_bytes, Some(0));
+    assert_eq!(failed.error_code.as_deref(), Some("storage_quota_exceeded"));
+    let recovered = apply_temporary_probe(normal, Ok(()));
+    assert_eq!(recovered.state, "normal");
+    assert_eq!(recovered.available_bytes, Some(4 * GIB));
+}
+
+#[test]
 fn system_disk_is_monitored_independently_of_the_configured_temporary_directory() {
     let state = crate::AppState::test_default_with_fixture_provider();
     let snapshot = collect(&state);

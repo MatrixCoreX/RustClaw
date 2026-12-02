@@ -1,5 +1,6 @@
 //! Host-wide free-space admission, separate from skill storage quotas.
 use claw_core::operations_health::{StoragePressureHealth, StorageVolumeHealth};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -42,12 +43,42 @@ fn sample(role: &str, path: &Path) -> StorageVolumeHealth {
     )
 }
 
+fn sample_temporary(path: &Path) -> StorageVolumeHealth {
+    let status = sample("temporary", path);
+    if matches!(status.state.as_str(), "unavailable" | "critical") {
+        return status;
+    }
+    // Filesystem-wide free space does not account for the service user's quota.
+    let probe = tempfile::tempfile_in(path).and_then(|mut file| {
+        file.write_all(&[0; 4096])?;
+        file.sync_data()
+    });
+    apply_temporary_probe(status, probe)
+}
+
+fn apply_temporary_probe(
+    mut status: StorageVolumeHealth,
+    probe: io::Result<()>,
+) -> StorageVolumeHealth {
+    if let Err(error) = probe {
+        let (state, code) = match error.kind() {
+            io::ErrorKind::QuotaExceeded => ("critical", "storage_quota_exceeded"),
+            io::ErrorKind::StorageFull => ("critical", "storage_space_exhausted"),
+            _ => ("unavailable", "storage_probe_failed"),
+        };
+        status.state = state.into();
+        status.available_bytes = (state == "critical").then_some(0);
+        status.error_code = Some(code.into());
+    }
+    status
+}
+
 pub(crate) fn collect(state: &crate::AppState) -> StoragePressureHealth {
     let mut volumes = vec![
         // Protect the system filesystem even when TMPDIR and data live on another volume.
         sample("system", Path::new(std::path::MAIN_SEPARATOR_STR)),
         sample("workspace", &state.skill_rt.workspace_root),
-        sample("temporary", &std::env::temp_dir()),
+        sample_temporary(&std::env::temp_dir()),
     ];
     for (role, pool) in [
         ("database", &state.core.db),

@@ -80,6 +80,24 @@ async fn submit_feishu_meeting_followup(
         Ok(None) => {}
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE,
     }
+    let capability = "feishu.preview_minutes_followups";
+    let Some(crate::AgentAction::CallSkill { skill, args }) =
+        crate::capability_resolver::resolve_capability_action_for_state(
+            &state,
+            capability,
+            json!({
+                "connection": rule.connection,
+                "resource": {"minute_token": event.event.minute_token},
+                "data": {
+                    "tenant_key": event.header.tenant_key,
+                    "owner_open_id": rule.owner_open_id,
+                    "app_id": app.app_id,
+                }
+            }),
+        )
+    else {
+        return StatusCode::SERVICE_UNAVAILABLE;
+    };
     let request = SubmitTaskRequest {
         user_id: Some(identity.user_id),
         chat_id: Some(identity.chat_id),
@@ -91,17 +109,8 @@ async fn submit_feishu_meeting_followup(
         idempotency_key: Some(idempotency_key),
         kind: TaskKind::RunSkill,
         payload: json!({
-            "skill_name": "feishu_office",
-            "args": {
-                "action": "preview_minutes_followups",
-                "connection": rule.connection,
-                "resource": {"minute_token": event.event.minute_token},
-                "data": {
-                    "tenant_key": event.header.tenant_key,
-                    "owner_open_id": rule.owner_open_id,
-                    "app_id": app.app_id,
-                }
-            },
+            "skill_name": skill,
+            "args": args,
         }),
     };
     let mut policy = HeaderMap::new();

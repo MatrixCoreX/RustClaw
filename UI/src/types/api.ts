@@ -71,7 +71,7 @@ export interface HealthResponse {
     state: "normal" | "warning" | "critical" | "unavailable";
     write_admission: boolean;
     sampled_at_ts: number;
-    volumes: Array<{ role: string; state: string; available_bytes: number | null }>;
+    volumes: Array<{ role: string; state: string; available_bytes: number | null; error_code?: string | null }>;
   } | null;
   version: string;
   queue_length: number;
