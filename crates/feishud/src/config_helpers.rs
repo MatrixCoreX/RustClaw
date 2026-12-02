@@ -20,6 +20,10 @@ pub(super) fn default_task_delivery_timeout() -> u64 {
     600
 }
 
+pub(super) fn default_group_require_mention() -> bool {
+    true
+}
+
 pub(super) fn default_feishu_language() -> String {
     "zh-CN".to_string()
 }

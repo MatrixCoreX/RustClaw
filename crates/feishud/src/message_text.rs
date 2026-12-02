@@ -9,12 +9,12 @@ pub(super) fn message_text(message_type: &str, content: &Value) -> Option<String
     (!text.is_empty()).then_some(text)
 }
 
-fn rich_text(content: &Value) -> Option<String> {
+fn post_body(content: &Value) -> Option<&Value> {
     fn has_paragraphs(value: &Value) -> bool {
         value.get("content").is_some_and(Value::is_array)
     }
-    let post = if has_paragraphs(content) {
-        content
+    if has_paragraphs(content) {
+        Some(content)
     } else {
         // Incoming posts can be flattened by the platform or wrapped by
         // locale. Prefer Chinese on this channel, then an available locale.
@@ -26,8 +26,44 @@ fn rich_text(content: &Value) -> Option<String> {
                     .as_object()?
                     .values()
                     .find(|value| has_paragraphs(value))
-            })?
-    };
+            })
+    }
+}
+
+pub(super) fn post_image_keys(content: &Value) -> Vec<String> {
+    let mut keys = Vec::new();
+    if let Some(paragraphs) = post_body(content)
+        .and_then(|post| post.get("content"))
+        .and_then(Value::as_array)
+    {
+        for element in paragraphs.iter().filter_map(Value::as_array).flatten() {
+            if element.get("tag").and_then(Value::as_str) != Some("img") {
+                continue;
+            }
+            let Some(key) = element.get("image_key").and_then(Value::as_str) else {
+                continue;
+            };
+            if !key.starts_with("img_")
+                || key.len() > 256
+                || !key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+            {
+                continue;
+            }
+            if !keys.iter().any(|existing| existing == key) {
+                keys.push(key.to_owned());
+                if keys.len() == 8 {
+                    break;
+                }
+            }
+        }
+    }
+    keys
+}
+
+fn rich_text(content: &Value) -> Option<String> {
+    let post = post_body(content)?;
     let mut paragraphs = Vec::new();
     if let Some(title) = post.get("title").and_then(Value::as_str) {
         let title = title.trim();

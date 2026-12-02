@@ -40,7 +40,19 @@ impl ChannelReplyTarget {
 pub struct FeishuReplyAnchor {
     message_id: String,
     in_thread: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thread_id: Option<String>,
     signature: String,
+}
+
+pub fn valid_feishu_thread_id(value: &str) -> bool {
+    value.strip_prefix("omt_").is_some_and(|suffix| {
+        !suffix.is_empty()
+            && suffix.len() <= 128
+            && suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    })
 }
 
 impl FeishuReplyAnchor {
@@ -52,6 +64,7 @@ impl FeishuReplyAnchor {
         sender_id: &str,
         message_id: &str,
         in_thread: bool,
+        thread_id: Option<&str>,
     ) -> Option<Vec<u8>> {
         let suffix = message_id.strip_prefix("om_")?;
         if suffix.is_empty()
@@ -63,15 +76,21 @@ impl FeishuReplyAnchor {
         {
             return None;
         }
-        serde_json::to_vec(&(
+        let route = (
             "feishu-result-reply",
             app_id,
             chat_id,
             sender_id,
             message_id,
             in_thread,
-        ))
-        .ok()
+        );
+        match thread_id {
+            Some(thread) if in_thread && valid_feishu_thread_id(thread) => {
+                serde_json::to_vec(&(route, thread)).ok()
+            }
+            Some(_) => None,
+            None => serde_json::to_vec(&route).ok(),
+        }
     }
 
     pub fn sign(
@@ -82,12 +101,46 @@ impl FeishuReplyAnchor {
         message_id: &str,
         in_thread: bool,
     ) -> Option<Self> {
-        let body = Self::body(app_id, chat_id, sender_id, message_id, in_thread)?;
+        Self::sign_route(
+            secret, app_id, chat_id, sender_id, message_id, in_thread, None,
+        )
+    }
+
+    pub fn sign_topic(
+        secret: &str,
+        app_id: &str,
+        chat_id: &str,
+        sender_id: &str,
+        message_id: &str,
+        thread_id: &str,
+    ) -> Option<Self> {
+        Self::sign_route(
+            secret,
+            app_id,
+            chat_id,
+            sender_id,
+            message_id,
+            true,
+            Some(thread_id),
+        )
+    }
+
+    fn sign_route(
+        secret: &str,
+        app_id: &str,
+        chat_id: &str,
+        sender_id: &str,
+        message_id: &str,
+        in_thread: bool,
+        thread_id: Option<&str>,
+    ) -> Option<Self> {
+        let body = Self::body(app_id, chat_id, sender_id, message_id, in_thread, thread_id)?;
         let signature =
             sign_admission_request(secret.trim(), Self::SIGNATURE_VERSION, &body).ok()?;
         Some(Self {
             message_id: message_id.to_string(),
             in_thread,
+            thread_id: thread_id.map(str::to_owned),
             signature,
         })
     }
@@ -95,16 +148,22 @@ impl FeishuReplyAnchor {
     pub fn verify(&self, secret: &str, app_id: &str, chat_id: &str, sender_id: &str) -> bool {
         let secret = secret.trim();
         !secret.is_empty()
-            && Self::body(app_id, chat_id, sender_id, &self.message_id, self.in_thread).is_some_and(
-                |body| {
-                    verify_admission_request_signature(
-                        secret,
-                        Self::SIGNATURE_VERSION,
-                        &body,
-                        &self.signature,
-                    )
-                },
+            && Self::body(
+                app_id,
+                chat_id,
+                sender_id,
+                &self.message_id,
+                self.in_thread,
+                self.thread_id.as_deref(),
             )
+            .is_some_and(|body| {
+                verify_admission_request_signature(
+                    secret,
+                    Self::SIGNATURE_VERSION,
+                    &body,
+                    &self.signature,
+                )
+            })
     }
 
     pub fn message_id(&self) -> &str {
@@ -114,6 +173,18 @@ impl FeishuReplyAnchor {
     pub fn in_thread(&self) -> bool {
         self.in_thread
     }
+
+    pub fn topic_conversation_id(&self, chat_id: &str) -> Option<String> {
+        self.thread_id
+            .as_deref()
+            .map(|thread_id| feishu_topic_conversation_id(chat_id, thread_id))
+    }
+}
+
+pub fn feishu_topic_conversation_id(chat_id: &str, thread_id: &str) -> String {
+    let digest =
+        crate::channel_event_admission::sha256_hex(format!("{chat_id}\0{thread_id}").as_bytes());
+    format!("feishu-topic-v1:{digest}")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

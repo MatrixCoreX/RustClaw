@@ -13,6 +13,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from uuid import UUID
 
 from operations import OPERATIONS
+from asset_files import DOWNLOAD, MAX_FILE_BYTES, UPLOAD, save_download, upload_form
 
 SKILL = "feishu_office"
 OPEN_API = "https://open.feishu.cn/open-apis"
@@ -37,7 +38,8 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def provider_request(method, path, query=None, data=None, token=None, helpdesk=None, transcript=False, project_user=None):
+def provider_request(method, path, query=None, data=None, token=None, helpdesk=None,
+                     transcript=False, project_user=None, multipart=None, binary=False):
     is_project = path.startswith("/open_api/")
     url = (PROJECT if is_project else OPEN_API) + path
     if query:
@@ -52,12 +54,17 @@ def provider_request(method, path, query=None, data=None, token=None, helpdesk=N
             headers["Authorization"] = "Bearer " + token
     if helpdesk:
         headers["X-Lark-Helpdesk-Authorization"] = helpdesk
-    body = None if data is None else json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
+    if multipart:
+        body, headers["Content-Type"] = multipart
+    else:
+        body = None if data is None else json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
     request = Request(url, data=body, headers=headers, method=method)
+    response_limit = MAX_FILE_BYTES if binary else MAX_RESPONSE_BYTES
     try:
         with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=8) as response:
-            raw = response.read(MAX_RESPONSE_BYTES + 1)
+            raw = response.read(response_limit + 1)
             content_type = response.headers.get_content_type()
+            disposition = response.headers.get_content_disposition()
     except HTTPError as error:
         status = error.code
         error.close()
@@ -70,8 +77,10 @@ def provider_request(method, path, query=None, data=None, token=None, helpdesk=N
         raise Failure("provider_rejected", provider_code=status) from None
     except (URLError, OSError):
         raise Failure("provider_unavailable", retryable=True) from None
-    if len(raw) > MAX_RESPONSE_BYTES:
+    if len(raw) > response_limit:
         raise Failure("provider_response_too_large")
+    if binary and (disposition == "attachment" or content_type != "application/json"):
+        return {"code": 0, "data": raw}
     if transcript and content_type in ("text/plain", "application/octet-stream"):
         try:
             return {"code": 0, "data": {"transcript": raw.decode("utf-8-sig")}}
@@ -224,6 +233,14 @@ def validate_operation(action, resource, query, data):
         raise Failure("invalid_parameters")
     if action == "set_base_workflow_state" and data["status"] not in ("Enable", "Disable"):
         raise Failure("invalid_parameters")
+    if action == "add_whiteboard_nodes":
+        if not 1 <= len(data["nodes"]) <= 100 or not all(
+            isinstance(node, dict) and node.get("type") for node in data["nodes"]
+        ):
+            raise Failure("invalid_parameters")
+        data["overwrite"] = False
+    if action == "start_recording" and not -12 <= data.get("timezone", 0) <= 12:
+        raise Failure("invalid_parameters")
     if action == "read_project_items" and (
         not 1 <= len(data["work_item_ids"]) <= 20
         or not all(type(item) is int and 0 < item < 2**63 for item in data["work_item_ids"])
@@ -254,7 +271,7 @@ def checked_request(action, op, args):
     return path, query, data
 
 
-def result(request_id, action, *, data=None, error=None):
+def result(request_id, action, *, data=None, error=None, artifact=None):
     status = "error" if error else "ok"
     response = {"schema_version": 1, "source_skill": SKILL, "status": status, "action": action}
     if error:
@@ -263,6 +280,8 @@ def result(request_id, action, *, data=None, error=None):
             response["provider_code"] = error.provider_code
     else:
         response["data"] = data
+        if artifact:
+            response["artifacts"] = [artifact]
     return {
         "request_id": request_id, "status": status,
         "text": "" if error else "飞书操作成功。",
@@ -307,6 +326,13 @@ def handle(request, provider=provider_request, credentials=None):
         if action == "read_minutes_transcript":
             options["transcript"] = True
             query["file_format"] = "txt"
+        try:
+            if action in UPLOAD:
+                options["multipart"] = upload_form(action, request["context"], data)
+            if action in DOWNLOAD:
+                options["binary"] = True
+        except (ValueError, OSError):
+            raise Failure("workspace_attachment_unavailable") from None
         token = connection_token(connection, provider)
         try:
             envelope = provider(
@@ -316,7 +342,14 @@ def handle(request, provider=provider_request, credentials=None):
             if op.write and not op.dedup and (error.retryable or error.code.startswith("provider_response_")):
                 raise Failure("write_outcome_unknown", provider_code=error.provider_code) from None
             raise
-        return result(request_id, action, data=envelope.get("data"))
+        value = envelope.get("data")
+        if action in DOWNLOAD:
+            try:
+                artifact = save_download(request["context"], data, value)
+            except (ValueError, OSError):
+                raise Failure("artifact_save_failed") from None
+            return result(request_id, action, data={"file_token": args["resource"]["file_token"]}, artifact=artifact)
+        return result(request_id, action, data=value)
     except Failure as error:
         return result(request_id, action if isinstance(action, str) else None, error=error)
 

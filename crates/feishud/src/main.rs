@@ -37,6 +37,7 @@ use tracing::{debug, info, warn};
 mod binding_api;
 mod config_helpers;
 mod event_inbox;
+mod inbound_context;
 mod media_helpers;
 mod message_text;
 mod task_card;
@@ -111,6 +112,7 @@ struct AppState {
     core_client: Client,
     /// Region/API/app-scoped tenant_access_token cache.
     token_cache: Arc<OpenPlatformTokenCache>,
+    bot_open_id: Arc<tokio::sync::OnceCell<String>>,
     /// 工作区根目录（用于解析相对落盘路径）
     workspace_root: PathBuf,
     /// 未绑定用户等待 key 回填状态（按 chat_id）
@@ -164,6 +166,10 @@ struct FeishuSection {
     task_status_cards: bool,
     #[serde(default)]
     task_workbench_url: String,
+    #[serde(default = "default_group_require_mention")]
+    group_require_mention: bool,
+    #[serde(default)]
+    bot_open_id: String,
     #[serde(default = "default_feishu_language")]
     language: String,
     #[serde(default = "default_feishu_i18n_path")]
@@ -231,10 +237,14 @@ struct FeishuMediaCtx {
     metadata: FeishuMessageMetadata,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct FeishuMessageMetadata {
     reply_in_thread: Option<bool>,
+    thread_id: Option<String>,
     received_at_ts: Option<u64>,
+    image_keys: Vec<String>,
+    parent_message_id: Option<String>,
+    forwarded: bool,
 }
 
 impl FeishuMessageMetadata {
@@ -242,13 +252,11 @@ impl FeishuMessageMetadata {
         let Some(message) = body.pointer("/event/message") else {
             return Self::default();
         };
-        let reply_in_thread = (message.get("chat_type").and_then(Value::as_str) == Some("group"))
-            .then(|| {
-                message
-                    .get("thread_id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|id| id.starts_with("omt_") && id.len() > 4)
-            });
+        let group = message.get("chat_type").and_then(Value::as_str) == Some("group");
+        let thread_id = message.get("thread_id").and_then(Value::as_str)
+            .filter(|id| group && claw_core::channel_ingress::valid_feishu_thread_id(id))
+            .map(str::to_owned);
+        let reply_in_thread = group.then_some(thread_id.is_some());
         // Use the event timestamp so replay sends the same conversation input.
         let received_at_ts = message
             .get("create_time")
@@ -256,9 +264,26 @@ impl FeishuMessageMetadata {
             .and_then(|value| value.parse::<u64>().ok())
             .map(|milliseconds| milliseconds / 1000)
             .filter(|seconds| *seconds > 0);
+        let message_id = message.get("message_id").and_then(Value::as_str);
+        let parent_message_id = message.get("parent_id").and_then(Value::as_str)
+            .filter(|id| Some(*id) != message_id && inbound_context::valid_message_id(id))
+            .map(str::to_owned);
+        let message_type = message.get("message_type").and_then(Value::as_str);
+        let image_keys = if message_type == Some("post") {
+            message.get("content").and_then(Value::as_str)
+                .and_then(|raw| serde_json::from_str(raw).ok())
+                .map(|post| message_text::post_image_keys(&post))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         Self {
             reply_in_thread,
+            thread_id,
             received_at_ts,
+            image_keys,
+            parent_message_id,
+            forwarded: message_type == Some("merge_forward"),
         }
     }
 }
@@ -293,7 +318,10 @@ fn feishu_id_to_i64(s: &str) -> i64 {
 /// Extract plain text or a rich-text post from a received message.
 fn parse_im_text_from_event_body(body: &Value) -> Option<(String, String, String, String, bool)> {
     let (open_id, chat_id, message_id, message_type, content) = parse_im_receive_v1(body)?;
-    let text = message_text::message_text(&message_type, &content)?;
+    let text = message_text::message_text(&message_type, &content).or_else(|| {
+        (message_type == "merge_forward" || (message_type == "post" && !message_text::post_image_keys(&content).is_empty()))
+            .then(String::new)
+    })?;
     let is_group = body
         .pointer("/event/message/chat_type")
         .and_then(Value::as_str)
@@ -430,13 +458,23 @@ async fn handle_incoming_feishu_text(
             "feishud: binding resolve result bound=true external_chat_id={}",
             chat_id
         );
+        let (text, attachments) = match inbound_context::prepare_input(
+            &state, &chat_id, &message_id, text, &metadata,
+        ).await {
+            Ok((text, attachments)) => (text, attachments),
+            Err(()) => return false,
+        };
+        if text.is_empty() && attachments.is_empty() {
+            let msg = feishu_t(&config, FEISHU_I18N_MEDIA_DOWNLOAD_FAILED_KEY, FEISHU_MEDIA_DOWNLOAD_FAILED_FALLBACK);
+            return send_feishu_text(&config, &client, &token_cache, &chat_id, &msg).await.is_ok();
+        }
         return handle_text_message_to_clawd(
             state,
             open_id,
             chat_id,
             message_id,
             text,
-            Vec::new(),
+            attachments,
             Some(ident.user_key),
             None,
             metadata,
@@ -770,6 +808,14 @@ async fn handle_incoming_feishu_media(state: AppState, ctx: FeishuMediaCtx) -> b
 
 /// webhook / 长连接统一分发：文本走绑定与 ask；媒体先落盘再 ask。
 async fn dispatch_im_incoming_event(state: AppState, body: Value) -> bool {
+    match inbound_context::should_dispatch(&state, &body).await {
+        Ok(true) => {}
+        Ok(false) => return true,
+        Err(()) => {
+            warn!("feishu bot identity unavailable for group mention");
+            return false;
+        }
+    }
     if let Some((open_id, chat_id, message_id, text, is_group)) =
         parse_im_text_from_event_body(&body)
     {
@@ -936,6 +982,9 @@ async fn handle_text_message_to_clawd(
     existing_task_id: Option<String>,
     metadata: FeishuMessageMetadata,
 ) -> bool {
+    let conversation_id = metadata.thread_id.as_deref().map(|thread_id| {
+        claw_core::channel_ingress::feishu_topic_conversation_id(&chat_id, thread_id)
+    }).unwrap_or_else(|| chat_id.clone());
     let cancel_expected_task_id = existing_task_id
         .is_none()
         .then(|| channel_command_catalog().match_command(&text, "feishu"))
@@ -952,7 +1001,7 @@ async fn handle_text_message_to_clawd(
             schema_version: claw_core::conversation_control::CONVERSATION_CONTROL_SCHEMA_VERSION,
             client_request_id: format!("feishu_cancel:{message_id}"),
             scope: claw_core::conversation_input::ConversationInputScopeRef {
-                conversation_id: chat_id.clone(),
+                conversation_id: conversation_id.clone(),
                 agent_id: "main".to_string(),
                 channel: "feishu".to_string(),
                 channel_account_id: state.config.feishu.app_id.clone(),
@@ -1014,14 +1063,18 @@ async fn handle_text_message_to_clawd(
     if let (Some(in_thread), Some(ingress)) =
         (metadata.reply_in_thread, submit_req.ingress.as_mut())
     {
-        let Some(anchor) = claw_core::channel_ingress::FeishuReplyAnchor::sign(
-            &state.config.feishu.app_secret,
-            &state.config.feishu.app_id,
-            &chat_id,
-            &open_id,
-            &message_id,
-            in_thread,
-        ) else {
+        use claw_core::channel_ingress::FeishuReplyAnchor;
+        let section = &state.config.feishu;
+        let anchor = if let Some(thread_id) = metadata.thread_id.as_deref() {
+            FeishuReplyAnchor::sign_topic(
+                &section.app_secret, &section.app_id, &chat_id, &open_id, &message_id, thread_id,
+            )
+        } else {
+            FeishuReplyAnchor::sign(
+                &section.app_secret, &section.app_id, &chat_id, &open_id, &message_id, in_thread,
+            )
+        };
+        let Some(anchor) = anchor else {
             warn!("feishu group reply anchor could not be created");
             return false;
         };
@@ -1075,7 +1128,7 @@ async fn handle_text_message_to_clawd(
             ConversationInputClientTaskRequest::channel_text(
                 submit_req.clone(),
                 format!("feishu:{message_id}"),
-                chat_id.clone(),
+                conversation_id.clone(),
                 "main",
                 ChannelKind::Feishu,
                 state.config.feishu.app_id.clone(),
@@ -1086,7 +1139,7 @@ async fn handle_text_message_to_clawd(
                     .unwrap_or_default(),
                 ConversationInputSource {
                     provider_message_id: Some(message_id.clone()),
-                    reply_to_message_id: None,
+                    reply_to_message_id: metadata.parent_message_id.clone(),
                     received_at_ts: metadata.received_at_ts,
                 },
             )
@@ -1799,6 +1852,7 @@ async fn main() -> anyhow::Result<()> {
         client: client.clone(),
         core_client,
         token_cache: Arc::new(OpenPlatformTokenCache::default()),
+        bot_open_id: Arc::default(),
         workspace_root,
         pending_key_bind_by_chat: Arc::new(Mutex::new(HashSet::new())),
     };

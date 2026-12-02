@@ -207,6 +207,26 @@ fn task_count_by_status_scoped(
     Ok(count as usize)
 }
 
+pub(crate) fn feishu_topic_scope(state: &AppState, request: &SubmitTaskRequest) -> Option<String> {
+    let ingress = request.ingress.as_ref()?;
+    if request.channel != Some(ChannelKind::Feishu) || ingress.channel != ChannelKind::Feishu {
+        return None;
+    }
+    let app = state.channels.feishu_send_config.as_ref()?;
+    let chat = request.external_chat_id.as_deref()?;
+    let sender = request.external_user_id.as_deref()?;
+    let anchor = ingress.feishu_reply_anchor.as_ref()?;
+    if ingress.account_id.as_deref() != Some(app.app_id.as_str())
+        || ingress.external_chat_id.as_deref() != Some(chat)
+        || ingress.external_user_id.as_deref() != Some(sender)
+        || ingress.message_id.as_deref() != Some(anchor.message_id())
+        || !anchor.verify(&app.app_secret, &app.app_id, chat, sender)
+    {
+        return None;
+    }
+    anchor.topic_conversation_id(chat)
+}
+
 pub(crate) fn resolve_submit_task_context(
     state: &AppState,
     req: &SubmitTaskRequest,
@@ -246,6 +266,7 @@ pub(crate) fn resolve_submit_task_context(
     };
     let normalized_external_user_id = normalize_external_id_opt(req.external_user_id.as_deref());
     let normalized_external_chat_id = normalize_external_id_opt(req.external_chat_id.as_deref());
+    let verified_topic = feishu_topic_scope(state, req);
     let public_conversation_seed = format!(
         "public:{}:{}",
         requested_user_id
@@ -259,7 +280,7 @@ pub(crate) fn resolve_submit_task_context(
         build_conversation_chat_id(
             channel_kind_name(channel),
             normalized_external_user_id.as_deref(),
-            normalized_external_chat_id.as_deref(),
+            verified_topic.as_deref().or(normalized_external_chat_id.as_deref()),
             &identity.principal_id,
         )
     } else if channel_allows_public_access(channel)

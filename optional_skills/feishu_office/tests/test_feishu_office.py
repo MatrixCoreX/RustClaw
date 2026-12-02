@@ -2,6 +2,7 @@ import json
 import pathlib
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 import unittest
@@ -45,10 +46,10 @@ class FeishuOfficeTests(unittest.TestCase):
             return {"error": {"code": 0}, "data": {"token": "fixture-project"}}
         return {"code": 0, "data": {"value": "fixture-output"}}
 
-    def call(self, action, *, connection="work", role="admin", channel="ui", owner=7, **args):
+    def call(self, action, *, connection="work", role="admin", channel="ui", owner=7, locations=None, **args):
         request = {
             "request_id": "test", "user_id": owner, "chat_id": 123,
-            "context": {"auth_role": role, "channel": channel},
+            "context": {"auth_role": role, "channel": channel, **(locations or {})},
             "args": {"action": action, "connection": connection, **args},
         }
         return handle(request, self.provider, json.dumps(self.connections))
@@ -152,6 +153,53 @@ class FeishuOfficeTests(unittest.TestCase):
             "POST", "/approval/v4/tasks/approve", query={"user_id_type": "open_id"},
             data={**data, "user_id": "ou_controller"}, token="fixture-tenant",
         )
+
+    def test_upload_confines_source_to_the_workspace_and_prepares_multipart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / "fixture.txt").write_text("report")
+            (root / "alias.txt").symlink_to(root / "fixture.txt")
+            locations = {"workspace_root": directory}
+            for path in ("../fixture.txt", "alias.txt", str(root / "fixture.txt")):
+                result = self.call("upload_drive_file", locations=locations, data={
+                    "file_path": path, "parent_node": "folder_fixture",
+                })
+                self.assertEqual(result["extra"]["error_code"], "workspace_attachment_unavailable")
+            self.provider.assert_not_called()
+            response = self.call("upload_drive_file", locations=locations, data={
+                "file_path": "fixture.txt", "parent_node": "folder_fixture",
+            })
+            self.assertEqual(response["status"], "ok")
+            body, content_type = self.provider.call_args.kwargs["multipart"]
+            self.assertTrue(content_type.startswith("multipart/form-data; boundary="))
+            self.assertIn(b'filename="fixture.txt"', body)
+            self.assertIn(b"report", body)
+
+    def test_download_writes_only_a_host_artifact_and_never_returns_raw_bytes(self):
+        def provider(method, path, **kwargs):
+            if kwargs.get("binary"):
+                return {"code": 0, "data": b"attachment contents"}
+            return self.provider_response(method, path)
+        self.provider.side_effect = provider
+        with tempfile.TemporaryDirectory() as directory:
+            response = self.call("download_drive_file", locations={"artifact_output_directory": directory},
+                                 resource={"file_token": "feishu_demo"}, data={"file_name": "report.txt"})
+            self.assertEqual(response["status"], "ok")
+            artifact = response["extra"]["artifacts"][0]
+            path = pathlib.Path(artifact["path"])
+            self.assertEqual(path.parent, pathlib.Path(directory))
+            self.assertEqual(path.read_bytes(), b"attachment contents")
+            self.assertEqual(response["extra"]["data"], {"file_token": "feishu_demo"})
+            self.assertEqual(len(list(path.parent.iterdir())), 1)
+
+    def test_whiteboard_append_rejects_replace_and_sets_overwrite_false(self):
+        resource = {"whiteboard_id": "whiteboard_fixture"}
+        nodes = [{"type": "text_shape", "text": {"text": "Sample"}}]
+        self.assertEqual(self.call("add_whiteboard_nodes", resource=resource, data={"nodes": nodes, "overwrite": True})
+                         ["extra"]["error_code"], "invalid_parameters")
+        self.provider.assert_not_called()
+        self.assertEqual(self.call("add_whiteboard_nodes", resource=resource, data={"nodes": nodes})["status"], "ok")
+        self.assertEqual(self.provider.call_args.kwargs["data"], {"nodes": nodes, "overwrite": False})
 
     def test_provider_redirect_rejects_and_hides_upstream_details(self):
         opener = Mock()

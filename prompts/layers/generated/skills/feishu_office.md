@@ -71,12 +71,21 @@ Only `action` is needed to list capabilities. All operations take `connection`. 
 | `set_base_workflow_state` | either | app_token, workflow_id | — | !status:str |
 | `read_minutes_transcript` | either | minute_token | need_speaker:bool need_timestamp:bool | — |
 | `get_okrs` | either | — | !okr_ids:list lang:str | — |
+| `upload_drive_file` | either | — | — | !file_path:str !parent_node:str file_name:str |
+| `upload_document_media` | either | — | — | !file_path:str !parent_node:str !parent_type:str file_name:str |
+| `download_drive_file` | either | file_token | — | !file_name:str |
+| `download_document_media` | either | file_token | — | !file_name:str |
+| `add_whiteboard_nodes` | either | whiteboard_id | — | !nodes:list |
+| `start_recording` | user | meeting_id | — | timezone:int |
+| `stop_recording` | user | meeting_id | — | — |
 | `get_application` | tenant | app_id | !lang:str | — |
 | `list_audit_events` | tenant | — | !oldest:int !latest:int page_size:int page_token:str event_name:str event_module:int | — |
 
 Supply the same UUID `idempotency_key` when retrying `append_document_blocks`, `create_base_record`, `create_calendar_event`, `create_task`, or `create_approval` with the same destination and content. After `write_outcome_unknown`, inspect provider state before requesting another write.
 
 Read operations give the resource identifiers needed for citations and follow-up edits. For example, search and read the selected knowledge page before summarizing it, find a target folder before creating a report, and locate the Base table before entering a media record. Use the exact source identifiers returned by the provider.
+
+Upload paths are relative to the authenticated workspace. Attachments up to 20 MiB are supported. Use the returned file token when referencing an uploaded document asset. Downloads return an owned file in `extra.artifacts`.
 
 ## Error Contract (from interface)
 Failures use `extra.error_code`, `extra.message_key`, and `extra.retryable`. The optional `extra.provider_code` reports only a numeric error. Report permission and product availability failures directly.

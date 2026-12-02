@@ -88,3 +88,31 @@ fn channel_defaults_choose_the_delivery_address_shape() {
         ChannelReplyTargetKind::Chat
     );
 }
+
+#[test]
+fn feishu_topics_bind_the_distinct_conversation_to_verified_transport_metadata() {
+    use super::FeishuReplyAnchor;
+    let first =
+        FeishuReplyAnchor::sign_topic("secret", "app", "chat", "sender", "om_a", "omt_a").unwrap();
+    let second =
+        FeishuReplyAnchor::sign_topic("secret", "app", "chat", "sender", "om_b", "omt_b").unwrap();
+    let another_message =
+        FeishuReplyAnchor::sign_topic("secret", "app", "chat", "sender", "om_c", "omt_a").unwrap();
+    assert!(first.verify("secret", "app", "chat", "sender"));
+    assert_ne!(
+        first.topic_conversation_id("chat"),
+        second.topic_conversation_id("chat")
+    );
+    assert_eq!(
+        first.topic_conversation_id("chat"),
+        another_message.topic_conversation_id("chat")
+    );
+    let mut forged = serde_json::to_value(first).unwrap();
+    forged["thread_id"] = json!("omt_b");
+    let forged: FeishuReplyAnchor = serde_json::from_value(forged).unwrap();
+    assert!(!forged.verify("secret", "app", "chat", "sender"));
+    assert!(
+        FeishuReplyAnchor::sign_topic("secret", "app", "chat", "sender", "om_a", "omt_../b")
+            .is_none()
+    );
+}

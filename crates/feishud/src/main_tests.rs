@@ -471,6 +471,7 @@ async fn feishu_pending_bind_requires_explicit_token() {
             .build()
             .unwrap(),
         token_cache: Arc::new(OpenPlatformTokenCache::default()),
+        bot_open_id: Arc::default(),
         workspace_root: std::env::temp_dir(),
         pending_key_bind_by_chat: Arc::new(Mutex::new(std::collections::HashSet::new())),
     };

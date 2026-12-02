@@ -63,11 +63,11 @@ pub(crate) async fn accept_client_task(
     request.task.user_key = Some(identity.user_key.clone());
     if !matches!(request.task.kind, TaskKind::Ask)
         || request.task.channel.is_some_and(|value| value != channel)
-        || request
+        || (channel != ChannelKind::Feishu && request
             .task
             .external_chat_id
             .as_deref()
-            .is_some_and(|value| value != request.input.scope.conversation_id.as_str())
+            .is_some_and(|value| value != request.input.scope.conversation_id.as_str()))
         || request
             .task
             .payload
@@ -85,7 +85,7 @@ pub(crate) async fn accept_client_task(
             return crate::api_err(StatusCode::BAD_REQUEST, code);
         }
     }
-    if let Err(code) = validate_task_template(&request, channel, &input_text) {
+    if let Err(code) = validate_task_template(&state, &request, channel, &input_text) {
         return crate::api_err(StatusCode::BAD_REQUEST, code);
     }
     let attachment_root = match state.identity_files_root(&identity) {
@@ -365,14 +365,13 @@ fn prepare_ui_task_ingress(
 }
 
 fn validate_task_template(
+    state: &AppState,
     request: &ConversationInputClientTaskRequest,
     channel: ChannelKind,
     input_text: &str,
 ) -> Result<(), &'static str> {
     if !matches!(request.task.kind, TaskKind::Ask)
         || request.task.channel != Some(channel)
-        || request.task.external_chat_id.as_deref()
-            != Some(request.input.scope.conversation_id.as_str())
         || request
             .task
             .payload
@@ -385,10 +384,18 @@ fn validate_task_template(
     let Some(ingress) = request.task.ingress.as_ref() else {
         return Err("conversation_input_task_ingress_required");
     };
+    let raw_chat = request.task.external_chat_id.as_deref();
+    let topic = crate::repo::submit::feishu_topic_scope(state, &request.task);
+    if topic.is_some()
+        && request.input.source.provider_message_id.as_deref() != ingress.message_id.as_deref()
+    {
+        return Err("conversation_input_task_ingress_mismatch");
+    }
     if ingress.channel != channel
         || ingress.account_id.as_deref().unwrap_or_default()
             != request.input.scope.channel_account_id
-        || ingress.external_chat_id.as_deref() != Some(request.input.scope.conversation_id.as_str())
+        || ingress.external_chat_id.as_deref() != raw_chat
+        || topic.as_deref().or(raw_chat) != Some(request.input.scope.conversation_id.as_str())
     {
         return Err("conversation_input_task_ingress_mismatch");
     }

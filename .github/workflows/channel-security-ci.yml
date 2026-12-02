@@ -61,6 +61,7 @@ jobs:
           cargo test --locked -p clawd --bin clawd principal_identity_lifecycle_tests
           cargo test --locked -p clawd --bin clawd nni_
           cargo test --locked -p claw-core channel_http
+          cargo test --locked -p claw-core feishu_topics_bind
       - name: Verify all native adapters and Web sessions
         run: >
           cargo test --locked -p webd -p wechatd -p telegramd -p feishud
