@@ -22,11 +22,13 @@ REQUIRED_FRAGMENTS: dict[str, tuple[str, ...]] = {
         "cmd_terminate_grace_seconds =",
     ),
     "crates/clawd/src/skills/runner.rs": (
+        '"durable_background"',
+        "skill_secret_token_ttl(",
+    ),
+    "crates/clawd/src/skills/runner_startup.rs": (
         '"runtime_deadline_at": null',
         '"APP_DURABLE_BACKGROUND", "1"',
         '"expected_execution_binding.json"',
-        '"durable_background"',
-        "skill_secret_token_ttl(",
     ),
     "crates/skill-runner/src/main.rs": (
         "runtime_deadline_enabled = false",

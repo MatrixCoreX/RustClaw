@@ -18,6 +18,7 @@ import {
   readRecords,
   readState,
   rebuildExports,
+  requestStop,
 } from "../src/storage.mjs";
 
 test("state reads retire legacy scheduler and OCR configuration fields", async (t) => {
@@ -64,6 +65,36 @@ async function temporaryRoot(t) {
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   return root;
 }
+
+test("an unsupported state version is preserved even when stopping a collection", async (t) => {
+  const root = await temporaryRoot(t);
+  const file = path.join(root, "state.json");
+  const content = JSON.stringify({ schema_version: 99, runs: [{ run_id: "retained" }] });
+  await fs.writeFile(file, content);
+  await assert.rejects(requestStop(root, ["kuaishou"]), /storage_state_unsupported/u);
+  assert.equal(await fs.readFile(file, "utf8"), content);
+});
+
+test("deferred CSV stays recoverable and the cached index observes external atomic record publication", async (t) => {
+  const root = await temporaryRoot(t);
+  const first = { kind: "video", platform: "douyin", dedup_key: "first" };
+  await commitPageRecords(root, [first]);
+  const csv = path.join(root, "exports", "videos.csv");
+  const before = await fs.readFile(csv, "utf8");
+  const insertion = await commitPageRecords(root, [{ ...first, dedup_key: "second" }], null, { exportCsv: false });
+  assert.equal(insertion.committed[0].global_sequence, 2);
+  assert.equal(await fs.readFile(csv, "utf8"), before);
+  const external = { ...insertion.committed[0], global_sequence: 3, sequence: 3, dedup_key: "external" };
+  const file = path.join(root, "records", "000000000003.json");
+  await fs.writeFile(`${file}.part`, JSON.stringify(external));
+  await fs.rename(`${file}.part`, file);
+  const repeat = await commitPageRecords(root, [external], null, { exportCsv: false });
+  assert.equal(repeat.duplicateCount, 1);
+  const next = await commitPageRecords(root, [{ ...first, dedup_key: "fourth" }], null, { exportCsv: false });
+  assert.equal(next.committed[0].global_sequence, 4);
+  assert.equal((await rebuildExports(root)).videoCount, 4);
+  assert.notEqual(await fs.readFile(csv, "utf8"), before);
+});
 
 test("immutable records keep global, type, post, and image order", async (t) => {
   const root = await temporaryRoot(t);

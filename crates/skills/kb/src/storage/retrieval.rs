@@ -43,8 +43,10 @@ pub(crate) fn load_search_candidates(
     )?;
     let source_prefix = format!("kb:{}:{}:", runtime.scope_user_key.trim(), namespace.trim());
     let lexical_started = Instant::now();
-    let lexical_chunk_ids = if has_fts(&db)? && !terms.is_empty() {
-        fts_candidate_chunk_ids(
+    let (lexical_chunk_ids, lexical_degradation) = if terms.is_empty() {
+        (Vec::new(), None)
+    } else if has_fts(&db)? {
+        match fts_candidate_chunk_ids(
             &db,
             &runtime.scope_user_key,
             namespace,
@@ -52,10 +54,12 @@ pub(crate) fn load_search_candidates(
             terms,
             filters,
             limit,
-        )
-        .unwrap_or_default()
+        ) {
+            Ok(ids) => (ids, None),
+            Err(_) => (Vec::new(), Some("lexical_search_failed")),
+        }
     } else {
-        Vec::new()
+        (Vec::new(), Some("lexical_index_unavailable"))
     };
     let lexical_latency_ms = elapsed_ms(lexical_started);
     let semantic_started = Instant::now();
@@ -95,6 +99,7 @@ pub(crate) fn load_search_candidates(
         (false, false) => "hybrid_candidates",
         (false, true) => "fts5_candidates",
         (true, false) => "semantic_candidates",
+        (true, true) if lexical_degradation.is_some() => "degraded_no_candidates",
         (true, true) => "no_match",
     };
     let materialization_started = Instant::now();
@@ -117,6 +122,7 @@ pub(crate) fn load_search_candidates(
         embedding_profile_id: semantic_candidates.profile_id,
         vector_generation: semantic_candidates.generation,
         vector_degradation: semantic_candidates.degradation,
+        lexical_degradation,
         lexical_latency_ms,
         semantic_latency_ms,
         materialization_latency_ms,

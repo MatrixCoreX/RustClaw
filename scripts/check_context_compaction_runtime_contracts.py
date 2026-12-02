@@ -97,7 +97,7 @@ REQUIRED_FILE_TOKENS = {
     ),
     "crates/clawd/src/answer_verifier_runtime.rs": (
         "local_compacted_machine_ref_answer_verifier_gap(journal, candidate_answer)",
-        "if !should_verify_answer(route_result, journal, candidate_answer)",
+        "!should_verify_answer(route_result, journal, candidate_answer)",
         "answer_verifier_local_compacted_machine_ref_gap",
     ),
     "crates/clawd/src/answer_verifier_runtime/compacted_machine_ref_gap.rs": (
@@ -257,7 +257,7 @@ def evaluate_texts(texts: dict[str, str]) -> list[str]:
         "local_compacted_machine_ref_answer_verifier_gap(journal, candidate_answer)"
     )
     verifier_skip_position = answer_verifier_runtime.find(
-        "if !should_verify_answer(route_result, journal, candidate_answer)"
+        "!should_verify_answer(route_result, journal, candidate_answer)"
     )
     if (
         machine_ref_gap_position < 0

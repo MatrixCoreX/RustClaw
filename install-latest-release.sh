@@ -71,7 +71,7 @@ PY
 for relative in deploy-github-release.sh scripts/shell_compat.sh \
   scripts/product_identity.sh \
   scripts/verify_release_binary.py scripts/release_asset_parts.py scripts/release_disk_capacity.py \
-  scripts/security/release_manifest.py \
+  scripts/release_backup_retention.py scripts/security/release_manifest.py \
   configs/product_identity.toml configs/release_allowed_signers; do
   mkdir -p "$BOOTSTRAP/$(dirname "$relative")"
   download "https://raw.githubusercontent.com/$REPOSITORY/$COMMIT/$relative" "$BOOTSTRAP/$relative"

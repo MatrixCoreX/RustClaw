@@ -66,7 +66,7 @@ export async function withLock(root, operation) {
 
 async function readStateUnlocked(root) {
   const state = await readJson(path.join(root, "state.json"), initialState());
-  if (state?.schema_version !== STATE_SCHEMA_VERSION) return initialState();
+  if (state?.schema_version !== STATE_SCHEMA_VERSION) throw new Error("storage_state_unsupported");
   if (!Object.hasOwn(state, "background_worker")) state.background_worker = null;
   if (!Object.hasOwn(state, "active_runs")) {
     // An old binary must finish before adopting the new lease ownership model.
@@ -344,11 +344,38 @@ export async function finishRun(root, run, status, errorCode = null) {
 
 export async function readRecords(root) {
   await ensureLayout(root);
+  return (await loadRecordIndex(root)).records.slice();
+}
+
+// Record files are immutable and published by rename. The directory stamp
+// invalidates the process-local index after changes by another worker.
+let cachedRecordIndex;
+
+async function recordDirectoryStamp(directory) {
+  const { dev, ino, mtimeNs, ctimeNs } = await fs.stat(directory, { bigint: true });
+  return `${dev}:${ino}:${mtimeNs}:${ctimeNs}`;
+}
+
+async function loadRecordIndex(root) {
   const directory = path.join(root, "records");
+  const stamp = await recordDirectoryStamp(directory);
+  if (cachedRecordIndex?.directory === directory && cachedRecordIndex.stamp === stamp) return cachedRecordIndex;
   const names = (await fs.readdir(directory)).filter((name) => /^\d{12}\.json$/u.test(name)).sort();
   const records = [];
-  for (const name of names) records.push(await readJson(path.join(directory, name), null));
-  return records.filter(Boolean);
+  for (let i = 0; i < names.length; i += 32) {
+    const batch = await Promise.all(names.slice(i, i + 32).map(name => readJson(path.join(directory, name), null)));
+    records.push(...batch.filter(Boolean));
+  }
+  const index = {
+    directory, stamp, records,
+    dedup: new Set(records.map(recordIdentity)),
+    postSequences: new Map(records.filter(record => record.kind === "image")
+      .map(record => [recordPostIdentity(record), record.post_sequence])
+      .filter(([post, sequence]) => post && Number.isSafeInteger(sequence) && sequence > 0)),
+    maxima: recordMaxima(records),
+  };
+  if (stamp === await recordDirectoryStamp(directory)) cachedRecordIndex = index;
+  return index;
 }
 
 async function directoryBytes(directory) {
@@ -406,7 +433,7 @@ function recordMaxima(records) {
   );
 }
 
-export async function commitPageRecords(root, proposedRecords, runId = null) {
+export async function commitPageRecords(root, proposedRecords, runId = null, { exportCsv = true } = {}) {
   return withLock(root, async () => {
     if (runId) {
       const state = await readStateUnlocked(root);
@@ -415,12 +442,9 @@ export async function commitPageRecords(root, proposedRecords, runId = null) {
         throw new Error("run_lease_lost");
       }
     }
-    const existing = await readRecords(root);
-    const dedup = new Set(existing.map(recordIdentity));
-    const postSequences = new Map(existing.filter(record => record.kind === "image")
-      .map(record => [recordPostIdentity(record), record.post_sequence])
-      .filter(([post, sequence]) => post && Number.isSafeInteger(sequence) && sequence > 0));
-    const maxima = recordMaxima(existing);
+    const index = await loadRecordIndex(root);
+    if (cachedRecordIndex === index) cachedRecordIndex = undefined;
+    const { records, dedup, postSequences, maxima } = index;
     const committed = [];
     let duplicateCount = 0;
     let anonymousPostSequence = null;
@@ -454,10 +478,12 @@ export async function commitPageRecords(root, proposedRecords, runId = null) {
       const fileName = `${String(record.global_sequence).padStart(12, "0")}.json`;
       await writeAtomic(path.join(root, "records", fileName), `${JSON.stringify(record, null, 2)}\n`);
       dedup.add(identity);
-      existing.push(record);
+      records.push(record);
       committed.push(record);
     }
-    const exported = await exportRecordCsv(root, existing);
+    if (committed.length) index.stamp = await recordDirectoryStamp(index.directory);
+    cachedRecordIndex = index;
+    const exported = exportCsv ? await exportRecordCsv(root, records) : null;
     return { committed, duplicateCount, exported };
   });
 }

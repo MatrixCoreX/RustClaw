@@ -1178,16 +1178,16 @@ fn read_aipp_items(
             "skill_task_activity_v1" => false,
             _ => return aipp_api_error(StatusCode::BAD_REQUEST, "aipp_view_invalid"),
         };
-        let db = match state.core.db.get() {
-            Ok(db) => db,
-            Err(_) => return aipp_api_error(StatusCode::INTERNAL_SERVER_ERROR, "aipp_download_storage_unavailable"),
-        };
-        return match read_aipp_download_storage(
-            &db,
+        let communication_only = active.aipp.task_channel_scope.as_deref() == Some("communication");
+        return match cached_aipp_download_storage(
             &state.skill_rt.workspace_root,
             skill_name,
-            active.aipp.task_channel_scope.as_deref() == Some("communication"),
+            communication_only,
             collection,
+            || {
+                let db = state.core.db.get()?;
+                read_aipp_download_storage(&db, &state.skill_rt.workspace_root, skill_name, communication_only, collection)
+            },
         ) {
             Ok(usage) => crate::api_ok(json!(usage)),
             Err(error) => {
@@ -1428,11 +1428,13 @@ fn remove_aipp_items_inner(
         };
         drop(db);
         if payload.delete_files {
-            match crate::task_artifacts::aipp_removal::remove_task_download_files(
+            let removed = crate::task_artifacts::aipp_removal::remove_task_download_files(
                 &state.skill_rt.workspace_root,
                 &tasks,
                 |task_id| state.stored_task_files_root(task_id).ok(),
-            ) {
+            );
+            invalidate_aipp_download_storage(&state.skill_rt.workspace_root);
+            match removed {
                 Ok(files) => files,
                 Err(error) => return aipp_file_removal_failed(error),
             }

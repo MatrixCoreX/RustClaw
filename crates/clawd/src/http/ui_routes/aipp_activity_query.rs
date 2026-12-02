@@ -3,7 +3,12 @@ CASE WHEN json_valid(tasks.result_json) THEN
                     json_extract(tasks.result_json, '$.extra.collection_download.schema_version') = 1
                     OR EXISTS (
                         SELECT 1
-                          FROM json_each(tasks.result_json, '$.task_journal.trace.capability_results') AS result
+                          FROM json_each('[
+                              "$.task_journal.trace.capability_results",
+                              "$.task_journal.summary.task_checkpoint.capability_results",
+                              "$.task_checkpoint.capability_results"
+                          ]') AS projection
+                          JOIN json_each(tasks.result_json, projection.value) AS result
                          WHERE CASE WHEN result.type = 'object' THEN
                                    json_extract(result.value, '$.data.extra.collection_download.schema_version') = 1
                                    OR json_extract(result.value, '$.data.output.extra.collection_download.schema_version') = 1
@@ -86,23 +91,24 @@ fn aipp_task_activity_page_sql(oldest: bool) -> String {
 
 fn aipp_collection_download(result: &Value) -> Option<Value> {
     let top = result.pointer("/extra/collection_download");
-    let trace = result
-        .pointer("/task_journal/trace/capability_results")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .rev()
-        .filter_map(|entry| {
-            entry
-                .pointer("/data/extra/collection_download")
-                .or_else(|| entry.pointer("/data/output/extra/collection_download"))
-        });
+    let receipts = [
+        "/task_journal/trace/capability_results",
+        "/task_journal/summary/task_checkpoint/capability_results",
+        "/task_checkpoint/capability_results",
+    ]
+    .into_iter()
+    .flat_map(|path| result.pointer(path).and_then(Value::as_array).into_iter().flatten().rev())
+    .filter_map(|entry| {
+        entry
+            .pointer("/data/extra/collection_download")
+            .or_else(|| entry.pointer("/data/output/extra/collection_download"))
+    });
 
     let mut parts = std::collections::BTreeSet::new();
     let mut requested = 0;
     let mut succeeded = 0;
     let mut items = Vec::new();
-    for batch in top.into_iter().chain(trace) {
+    for batch in top.into_iter().chain(receipts) {
         if batch.get("schema_version").and_then(Value::as_u64) != Some(1) {
             continue;
         }

@@ -1309,6 +1309,34 @@ fn path_policy_confines_regular_users_and_allows_verified_admin_absolute_sources
 }
 
 #[test]
+fn lexical_failure_reports_degraded_retrieval_instead_of_no_evidence() {
+    let root = std::env::temp_dir().join(format!("kb-lexical-failure-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("guide.md"), "alpha reference notes").unwrap();
+    let runtime = runtime(&root, "user:test");
+    let ingest = json!({"namespace": "docs", "paths": ["guide.md"]});
+    do_ingest(&runtime, &ingest).unwrap();
+
+    let db = rusqlite::Connection::open(&runtime.storage_database_path).unwrap();
+    db.execute_batch(
+        "UPDATE kb_namespaces SET active_vector_generation = NULL;
+         DROP TABLE memory_retrieval_index_fts;
+         CREATE TABLE memory_retrieval_index_fts (search_text TEXT);
+         INSERT INTO memory_retrieval_index_fts(rowid, search_text)
+         SELECT id, search_text FROM memory_retrieval_index;",
+    ).unwrap();
+    drop(db);
+
+    let result = do_search(&runtime, &json!({"namespace": "docs", "query": "alpha", "top_k": 2})).unwrap();
+    assert_eq!(result["result_kind"], "retrieval_degraded");
+    assert_eq!(result["stats"]["retrieval_mode"], "degraded_no_candidates");
+    assert_eq!(result["stats"]["lexical_degradation"], "lexical_search_failed");
+    assert_eq!(result["stats"]["retrieval_trace"]["lexical_degradation"], "lexical_search_failed");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn document_management_actions_are_structured_and_transactional() {
     let root = std::env::temp_dir().join(format!(
         "agent-runtime-kb-document-management-{}",
