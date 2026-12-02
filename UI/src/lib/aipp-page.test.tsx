@@ -489,6 +489,35 @@ test("renders cross-channel media task input, processed content, links, and safe
   assert.doesNotMatch(markup, /删除这条记录/);
 });
 
+test("media activity cards list platforms above the content and session notes below the files", () => {
+  const item: AippTaskActivityItem = {
+    schema_version: 1, sequence: 1, task_id: "media-session", channel: "ui", status: "succeeded",
+    actions: [], input_text: "下载这条视频", result_text: "", error_text: null, source_urls: [],
+    created_at: "1788846460", updated_at: "1788846461", event_at_ms: 1788846461000,
+    artifacts: [{
+      schema_version: 1, id: "video", filename: "clip.mp4", kind: "video", mime_type: "video/mp4",
+      size_bytes: 10, download_url: "/v1/tasks/media-session/artifacts/video/content", preview_url: null,
+    }],
+  };
+  const render = (accountUse?: AippTaskActivityItem["account_use"], lang: "zh" | "en" = "zh") =>
+    renderToStaticMarkup(<AippTaskActivityCard item={{ ...item, account_use: accountUse }}
+      apiFetch={async () => new Response()} t={(zh, en) => lang === "zh" ? zh : en} lang={lang} showAccountUse />);
+  const douyin = { schema_version: 1, platform: "douyin", mode: "unknown" } as const;
+  const single = render([douyin]);
+  assert.match(single, /<header[^>]*><span>抖音<\/span><\/header>/u);
+  assert.match(single, /生成文件[\s\S]*<footer[^>]*>[\s\S]*无法确认是否使用登录会话/u);
+  assert.doesNotMatch(single.slice(0, single.indexOf("<footer")), /无法确认是否使用登录会话/u);
+  assert.doesNotMatch(single.slice(single.indexOf("<footer")), /抖音/u);
+
+  const mixed = render([douyin, { schema_version: 1, platform: "kuaishou", mode: "authenticated_browser" }], "en");
+  assert.match(mixed, /<header[^>]*><span>Douyin<\/span><span>Kuaishou<\/span><\/header>/u);
+  assert.match(mixed, /<footer[^>]*>[\s\S]*Douyin · Login-session use could not be confirmed[\s\S]*Kuaishou · Requests included login credentials/u);
+
+  const legacy = render();
+  assert.doesNotMatch(legacy, /<header/u);
+  assert.match(legacy, /<footer[^>]*>[\s\S]*本次账号使用情况未记录/u);
+});
+
 test("renders resource pressure as readable copy and hides redundant cancellation errors", () => {
   const base: AippTaskActivityItem = {
     schema_version: 1,

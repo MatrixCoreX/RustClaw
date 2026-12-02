@@ -24,12 +24,15 @@ export function accountStatusLabel(status: AippAccountSnapshot["status"], t: Tra
   }[status];
 }
 
-export function AippAccountUse({ uses, t }: { uses?: AccountUse[]; t: Translate }) {
+export function AippAccountUse({ uses, t, showPlatform = true }: {
+  uses?: AccountUse[]; t: Translate; showPlatform?: boolean;
+}) {
   if (!uses?.length) return <p className="mt-2 text-xs text-white/45">{t("本次账号使用情况未记录", "Account use was not recorded for this task")}</p>;
   return <div className="mt-2 space-y-1 text-xs text-white/55">{uses.map((row, index) => {
     const account = accountRows([row.account])[0];
     return <p key={`${row.platform}-${index}`}>
-      {platformLabel(row.platform, t)} · {row.mode === "authenticated_browser" ? t("请求携带了登录会话", "Requests included login credentials") : t("无法确认是否使用登录会话", "Login-session use could not be confirmed")}
+      {showPlatform ? `${platformLabel(row.platform, t)} · ` : null}
+      {row.mode === "authenticated_browser" ? t("请求携带了登录会话", "Requests included login credentials") : t("无法确认是否使用登录会话", "Login-session use could not be confirmed")}
       {account?.display_name ? ` · ${account.display_name}` : ""}
     </p>;
   })}</div>;
