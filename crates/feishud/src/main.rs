@@ -1904,7 +1904,7 @@ async fn main() -> anyhow::Result<()> {
             validate_webhook_security(&config.feishu)?;
             let app = Router::new()
                 .route("/", post(callback_handler))
-                .route("/v1/internal/channel/feishu/status", get(channel_events::status))
+                .route("/v1/internal/channel/feishu/status", post(channel_events::status))
                 .with_state(state);
             let listen = config
                 .feishu
@@ -1925,7 +1925,7 @@ async fn main() -> anyhow::Result<()> {
                 .map_err(|e| anyhow::anyhow!("listen address {}: {}", config.feishu.listen, e))?;
             let health_app = Router::new()
                 .route("/health", get(|| async { "ok" }))
-                .route("/v1/internal/channel/feishu/status", get(channel_events::status))
+                .route("/v1/internal/channel/feishu/status", post(channel_events::status))
                 .with_state(state.clone());
             let listener = tokio::net::TcpListener::bind(listen).await?;
             tokio::spawn(async move {

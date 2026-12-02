@@ -1,6 +1,7 @@
 import { Database, Loader2, LogOut, Power, QrCode, RefreshCw, RotateCcw, Server, Square } from "lucide-react";
 
 import type {
+  FeishuRuntimeStatus,
   ServiceActionNotice,
   TelegramBotConfigItem,
   WhatsappWebLoginStatus,
@@ -68,9 +69,53 @@ export interface AgentAppSetupState {
   bindLoading: boolean;
   resetLoading: boolean;
   serviceHealthy: boolean;
+  runtimeStatus?: FeishuRuntimeStatus;
   canControlService: boolean;
   onBeginBind: () => unknown | Promise<unknown>;
   onResetSetup: () => unknown | Promise<unknown>;
+}
+
+const feishuEventLabels: Record<string, readonly [string, string]> = {
+  "im.message.receive_v1": ["收到消息", "Message received"],
+  "im.message.reaction.created_v1": ["添加消息表情", "Reaction added"],
+  "im.message.reaction.deleted_v1": ["撤回消息表情", "Reaction removed"],
+  "drive.file.edit_v1": ["云文档编辑", "Document edited"],
+  "drive.file.bitable_field_changed_v1": ["多维表格字段变更", "Base field changed"],
+  "drive.file.bitable_record_changed_v1": ["多维表格记录变更", "Base record changed"],
+  "approval.instance.status_changed_v4": ["审批单状态变更", "Approval status changed"],
+  "approval.task.status_changed_v4": ["审批任务状态变更", "Approval task changed"],
+  "task.task.update_user_access_v2": ["任务访问权限更新", "Task access updated"],
+  "vc.meeting.recording_ready_v1": ["会议录制就绪", "Recording ready"],
+};
+
+function FeishuDeliveryStatus({ status, lang, t }: { status: FeishuRuntimeStatus; lang: UiLanguage; t: Translate }) {
+  const timestamp = (seconds: number | null | undefined) =>
+    seconds ? new Date(seconds * 1000).toLocaleString(lang === "zh" ? "zh-CN" : "en-US") : t("暂无记录", "No activity yet");
+  const connection = status.connection === "connected"
+    ? t("已连接", "Connected")
+    : status.connection === "listening" ? t("等待飞书回调", "Listening for callbacks") : t("正在连接", "Connecting");
+  const events = Object.entries(feishuEventLabels).filter(([key]) =>
+    key === "im.message.receive_v1" || status.observed_event_types.includes(key),
+  );
+  return (
+    <details className="mt-3 rounded-lg border border-white/10 px-3 py-2 text-xs text-white/70">
+      <summary className="cursor-pointer font-medium text-white/85">
+        {t("飞书收发状态", "Feishu activity")} · {connection}
+      </summary>
+      <dl className="mt-2 space-y-1">
+        {events.map(([key, labels]) => (
+          <div key={key} className="flex flex-wrap justify-between gap-x-3">
+            <dt>{t(...labels)}</dt>
+            <dd>{timestamp(status.last_received[key])}</dd>
+          </div>
+        ))}
+        <div className="flex flex-wrap justify-between gap-x-3">
+          <dt>{t("最近交付结果", "Latest result delivered")}</dt>
+          <dd>{timestamp(status.last_delivery)}</dd>
+        </div>
+      </dl>
+    </details>
+  );
 }
 
 function ChannelServiceControls({
@@ -242,6 +287,7 @@ function AgentAppSetupCard({
         {lang === "zh" ? setup.setupGuidance.zhHint : setup.setupGuidance.enHint}
       </p>
 
+      {setup.runtimeStatus ? <FeishuDeliveryStatus status={setup.runtimeStatus} lang={lang} t={t} /> : null}
       {!setup.currentKeyBound && setup.bindQrDataUrl ? (
         <div className="mt-3 rounded-2xl border border-white/10 bg-black/18 p-3">
           <p className="text-sm font-medium text-white/92">

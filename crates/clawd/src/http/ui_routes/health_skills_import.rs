@@ -1389,6 +1389,14 @@ struct WechatConfigResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct FeishuRuntimeStatus {
+    connection: String,
+    observed_event_types: Vec<String>,
+    last_received: BTreeMap<String, u64>,
+    last_delivery: Option<u64>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct FeishuConfigResponse {
     config_path: String,
     enabled: bool,
@@ -1403,6 +1411,8 @@ struct FeishuConfigResponse {
     bind_ready: bool,
     current_key_bound: bool,
     restart_required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    runtime: Option<FeishuRuntimeStatus>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

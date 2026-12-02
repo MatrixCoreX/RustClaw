@@ -274,7 +274,7 @@ pub(super) async fn start(
         .request_limits
         .validate_headers(&headers, RequestClass::Login)
     {
-        return request_limit_response(rejection, None);
+        return request_envelope_error_response(rejection, None);
     }
     let client_ip = login_client_ip(&headers, address, state.forward_x_forwarded);
     let _lease = match state.request_limits.try_acquire(
@@ -313,7 +313,7 @@ pub(super) async fn callback(
         .request_limits
         .validate_headers(&headers, RequestClass::Login)
     {
-        return request_limit_response(rejection, None);
+        return request_envelope_error_response(rejection, None);
     }
     let client_ip = login_client_ip(&headers, address, state.forward_x_forwarded);
     let _lease = match state.request_limits.try_acquire(

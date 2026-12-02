@@ -1802,6 +1802,13 @@ export interface WechatConfigResponse {
   restart_required: boolean;
 }
 
+export interface FeishuRuntimeStatus {
+  connection: "listening" | "connected" | "connecting";
+  observed_event_types: string[];
+  last_received: Record<string, number>;
+  last_delivery: number | null;
+}
+
 export interface FeishuConfigResponse {
   config_path: string;
   enabled: boolean;
@@ -1816,6 +1823,7 @@ export interface FeishuConfigResponse {
   bind_ready: boolean;
   current_key_bound: boolean;
   restart_required: boolean;
+  runtime?: FeishuRuntimeStatus;
 }
 
 export type LarkConfigResponse = FeishuConfigResponse;

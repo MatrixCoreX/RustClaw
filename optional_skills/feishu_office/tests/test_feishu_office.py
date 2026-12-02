@@ -154,6 +154,87 @@ class FeishuOfficeTests(unittest.TestCase):
             data={**data, "user_id": "ou_controller"}, token="fixture-tenant",
         )
 
+    def test_recording_share_is_a_per_person_viewer_grant_and_can_be_revoked(self):
+        self.connections["mail"]["recording_recipients"] = ["ou_allowed"]
+        args = {"connection": "mail", "resource": {"meeting_id": "123"}}
+        denied = self.call("set_recording_viewer", data={"open_id": "ou_outside", "allow": True}, **args)
+        self.assertEqual(denied["extra"]["error_code"], "operation_not_granted")
+        self.provider.assert_not_called()
+        for allow in (True, False):
+            with self.subTest(allow=allow):
+                allowed = self.call("set_recording_viewer", data={"open_id": "ou_allowed", "allow": allow}, **args)
+                self.assertEqual(allowed["status"], "ok")
+                self.provider.assert_called_with(
+                    "PATCH", "/vc/v1/meetings/123/recording/set_permission", query={"user_id_type": "open_id"},
+                    data={"action_type": 0 if allow else 1, "permission_objects": [
+                        {"id": "ou_allowed", "type": 1, "permission": 1},
+                    ]},
+                    token="fixture-user",
+                )
+
+    def test_user_grant_refresh_survives_restart_and_is_bound_to_the_exact_tenant(self):
+        def oauth_response(method, path, **kwargs):
+            if path == "/oauth/v3/token":
+                return {"code": 0, "access_token": "updated-access", "refresh_token": "updated-refresh",
+                        "expires_in": 1000, "refresh_token_expires_in": 1600}
+            if path == "/authen/v1/user_info":
+                return {"code": 0, "data": {"tenant_key": "tenant_a", "open_id": "ou_grantee"}}
+            return self.provider_response(method, path, **kwargs)
+
+        self.provider.side_effect = oauth_response
+        self.connections["mail"].update(
+            expires_at=1, app_id="cli_fixture", app_secret="fixture-oauth", refresh_token="seed-refresh",
+            refresh_expires_at=int(time.time()) + 300, tenant_key="tenant_a", actor_open_id="ou_grantee",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            context = {"skill_storage": {"storage_kind": "directory", "skill_name": "feishu_office",
+                                         "directory_path": directory}}
+            resource = {"user_mailbox_id": "me", "message_id": "message"}
+            self.assertEqual(self.call("get_mail", connection="mail", resource=resource, locations=context)["status"], "ok")
+            self.assertEqual(self.provider.call_args.kwargs["token"], "updated-access")
+            self.assertEqual(self.call("get_mail", connection="mail", resource=resource, locations=context)["status"], "ok")
+            calls = [call.args[1] for call in self.provider.call_args_list]
+            self.assertEqual(calls.count("/oauth/v3/token"), 1)
+            self.assertEqual(calls.count("/authen/v1/user_info"), 1)
+            for path in pathlib.Path(directory).iterdir():
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.connections["mail"]["tenant_key"] = "tenant_wrong"
+            mismatch = self.call("get_mail", connection="mail", resource=resource, locations=context)
+            self.assertEqual(mismatch["extra"]["error_code"], "user_authorization_identity_mismatch")
+            self.assertEqual(self.provider.call_args.args[1], "/authen/v1/user_info")
+            self.assertNotIn("updated-refresh", json.dumps(mismatch))
+
+    def test_followups_verify_the_original_quote_and_reuse_the_provider_key(self):
+        def meeting_response(method, path, **kwargs):
+            if path == "/minutes/v1/minutes/minute_example/transcript":
+                return {"code": 0, "data": {"transcript": "议题一：\n周五之前更新户外物料和报价。"}}
+            return self.provider_response(method, path, **kwargs)
+
+        self.provider.side_effect = meeting_response
+        self.connections["mail"]["followup_assignees"] = ["ou_owner"]
+        data = {"minute_token": "minute_example", "source_quote": "周五之前更新户外物料和报价。",
+                "summary": "更新户外物料和报价", "assignee_open_id": "ou_owner"}
+        bad = self.call("create_minutes_followup", connection="mail", data={**data, "source_quote": "周六之前更新户外物料和报价。"})
+        self.assertEqual(bad["extra"]["error_code"], "minutes_source_quote_not_found")
+        self.provider.assert_called_once()
+        self.assertEqual(self.call("create_minutes_followup", connection="mail", data=data)["status"], "ok")
+        request = self.provider.call_args
+        self.assertEqual(request.args, ("POST", "/task/v2/tasks"))
+        self.assertEqual(request.kwargs["data"]["members"], [{"id": "ou_owner", "type": "user", "role": "assignee"}])
+        self.assertEqual(self.call("create_minutes_followup", connection="mail", data=data)["status"], "ok")
+        self.assertEqual(self.provider.call_args, request)
+
+    def test_department_rename_cannot_escape_the_host_resource_allowlist(self):
+        self.connections["work"]["writable_department_ids"] = ["od-team"]
+        denied = self.call("rename_department", resource={"department_id": "od-other"}, data={"name": "运营"})
+        self.assertEqual(denied["extra"]["error_code"], "operation_not_granted")
+        self.provider.assert_not_called()
+        renamed = self.call("rename_department", resource={"department_id": "od-team"}, data={"name": "运营"})
+        self.assertEqual(renamed["status"], "ok")
+        self.provider.assert_called_with("PATCH", "/contact/v3/departments/od-team",
+                                         query={"department_id_type": "open_department_id"},
+                                         data={"name": "运营"}, token="fixture-tenant")
+
     def test_upload_confines_source_to_the_workspace_and_prepares_multipart(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)

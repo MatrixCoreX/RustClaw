@@ -8,6 +8,10 @@ Use a specific `feishu.*` capability for the supported Feishu operation. Operate
 
 The host grants the named connection to one console administrator and lists its permitted operations. The connection credential comes from the host broker reference `feishu_office_connections`. For a tenant connection, the administrator configures an app ID and secret. For a user connection, the administrator installs an authorized access token and its Unix expiry. Tool arguments never contain connection credentials.
 
+To enable offline renewal, the host also provisions `app_id`, `app_secret`, `actor_open_id`, `tenant_key`, `refresh_token`, and `refresh_expires_at` (Unix seconds) from an authorization that granted `offline_access`. The skill validates the user and tenant and stores the rotated grant under its private storage descriptor with owner-only permissions. Reauthorization is required when the provider revokes or expires that grant. These values are never task arguments or results.
+
+`set_recording_viewer` requires an exact user in the connection's `recording_recipients`. `rename_department` requires an exact department in `writable_department_ids`. `create_minutes_followup` verifies the supplied quote in the original transcript before creating a task and requires any explicit assignee to be in `followup_assignees`. Read the transcript first, present the proposed tasks with their original quotes, and confirm each external write. The operation uses a deterministic provider key for retries within Feishu's idempotency window.
+
 For Help Desk, the connection also contains `helpdesk_id` and `helpdesk_token` granted by the same tenant. The JSON object is keyed by connection name. Each credential record has an `identity` of `tenant` or `user`, a positive `owner_user_id` from the console account, and an `actions` array of exact action names. Tenant records use `app_id` and `app_secret`. User records use `access_token` and integer `expires_at`.
 
 For Feishu Project, create a separate `project` connection with `plugin_id`, `plugin_secret`, `project_user_key` and an explicit `projects` array. The host uses the plugin and user credentials only with Feishu Project. For approval writes, provision `approval_actor_open_id` and `approval_codes` on the tenant connection. The approved actor is fixed in that connection. A local confirmation still precedes the external write.
@@ -54,6 +58,7 @@ Only `action` is needed to list capabilities. All operations take `connection`. 
 | `update_helpdesk_ticket` | user | ticket_id | — | status:int comment:str |
 | `get_meeting` | either | meeting_id | — | — |
 | `get_recording` | either | meeting_id | — | — |
+| `set_recording_viewer` | user | meeting_id | — | !open_id:str !allow:bool |
 | `get_minutes` | either | minute_token | — | — |
 | `get_mail` | user | user_mailbox_id, message_id | — | — |
 | `create_mail_draft` | user | user_mailbox_id | — | !raw:str |
@@ -62,11 +67,13 @@ Only `action` is needed to list capabilities. All operations take `connection`. 
 | `get_chat` | either | chat_id | user_id_type:str | — |
 | `add_chat_members` | either | chat_id | !member_id_type:str | !id_list:list |
 | `get_department` | either | department_id | department_id_type:str user_id_type:str | — |
+| `rename_department` | tenant | department_id (open_department_id) | — | !name:str |
 | `search_employees` | tenant | — | page_size:int page_token:str | !employment_id_list:list !fields:list |
 | `query_attendance` | either | — | !employee_type:str | !user_ids:list !check_date_from:int !check_date_to:int |
 | `list_base_workflows` | either | app_token | page_size:int page_token:str | — |
 | `set_base_workflow_state` | either | app_token, workflow_id | — | !status:str |
 | `read_minutes_transcript` | either | minute_token | need_speaker:bool need_timestamp:bool | — |
+| `create_minutes_followup` | user | — | — | !minute_token:str !source_quote:str !summary:str assignee_open_id:str |
 | `get_okrs` | either | — | !okr_ids:list lang:str | — |
 | `upload_drive_file` | either | — | — | !file_path:str !parent_node:str file_name:str |
 | `upload_document_media` | either | — | — | !file_path:str !parent_node:str !parent_type:str file_name:str |

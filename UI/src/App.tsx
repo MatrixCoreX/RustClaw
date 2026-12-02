@@ -2471,6 +2471,7 @@ export default function App() {
                 bindLoading: feishuBindLoading,
                 resetLoading: feishuResetLoading,
                 serviceHealthy: health?.feishud_healthy === true,
+                runtimeStatus: feishuConfigData?.runtime,
                 canControlService: canControlFeishuService,
                 onBeginBind: beginFeishuBind,
                 onResetSetup: resetFeishuSetup,

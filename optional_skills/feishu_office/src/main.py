@@ -5,15 +5,16 @@ import json
 import os
 import re
 import sys
-import time
 from string import Formatter
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from operations import OPERATIONS
 from asset_files import DOWNLOAD, MAX_FILE_BYTES, UPLOAD, save_download, upload_form
+from errors import Failure
+from oauth_tokens import REFRESH_PATH, TOKEN, user_token
 
 SKILL = "feishu_office"
 OPEN_API = "https://open.feishu.cn/open-apis"
@@ -22,15 +23,7 @@ PROJECT_AUTH = "/open_api/authen/plugin_token"
 MAX_REQUEST_BYTES = 256 * 1024
 MAX_RESPONSE_BYTES = 256 * 1024
 ID = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_:.@!-]{0,255}")
-TOKEN = re.compile(r"[!-~]{1,8192}")
 ARG_TYPES = {"str": str, "int": int, "bool": bool, "list": list, "object": dict}
-
-
-class Failure(Exception):
-    def __init__(self, code, retryable=False, provider_code=None):
-        self.code = code
-        self.retryable = retryable
-        self.provider_code = provider_code
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -41,7 +34,8 @@ class NoRedirect(HTTPRedirectHandler):
 def provider_request(method, path, query=None, data=None, token=None, helpdesk=None,
                      transcript=False, project_user=None, multipart=None, binary=False):
     is_project = path.startswith("/open_api/")
-    url = (PROJECT if is_project else OPEN_API) + path
+    base = "https://accounts.feishu.cn" if path == REFRESH_PATH else PROJECT if is_project else OPEN_API
+    url = base + path
     if query:
         query = {key: str(value).lower() if type(value) is bool else value for key, value in query.items()}
         url += "?" + urlencode(query, doseq=True)
@@ -130,12 +124,9 @@ def connection_for(name, request, action, op, credentials):
     return connection
 
 
-def connection_token(connection, provider):
+def connection_token(name, connection, context, provider):
     if connection["identity"] == "user":
-        token = connection.get("access_token")
-        expires_at = connection.get("expires_at")
-        if type(expires_at) is not int or expires_at <= int(time.time()) + 30:
-            raise Failure("user_authorization_expired")
+        token = user_token(name, connection, context, provider)
     elif connection["identity"] == "project":
         plugin_id = connection.get("plugin_id")
         plugin_secret = connection.get("plugin_secret")
@@ -259,7 +250,7 @@ def checked_request(action, op, args):
     query = fields(op.query, args.get("query", {}))
     data = fields(op.data, args.get("data", {}))
     validate_operation(action, resource, query, data)
-    if op.dedup:
+    if op.dedup and action != "create_minutes_followup":
         try:
             stable_key = str(UUID(args.get("idempotency_key", "")))
         except (ValueError, AttributeError, TypeError):
@@ -269,6 +260,60 @@ def checked_request(action, op, args):
     elif "idempotency_key" in args:
         raise Failure("invalid_parameters")
     return path, query, data
+
+
+def restricted_target(value, prefix, allowed):
+    if not value.startswith(prefix) or len(value) <= len(prefix) or not ID.fullmatch(value):
+        raise Failure("invalid_parameters")
+    if not isinstance(allowed, list) or value not in allowed:
+        raise Failure("operation_not_granted")
+
+
+def prepare_scoped_write(action, connection, resource, query, data):
+    if action == "set_recording_viewer":
+        open_id = data["open_id"]
+        restricted_target(open_id, "ou_", connection.get("recording_recipients"))
+        query["user_id_type"] = "open_id"
+        return {
+            "action_type": 0 if data["allow"] else 1,
+            "permission_objects": [{"id": open_id, "type": 1, "permission": 1}],
+        }
+    if action == "rename_department":
+        restricted_target(resource["department_id"], "od-", connection.get("writable_department_ids"))
+        if len(data["name"]) > 64 or any(ord(character) < 32 for character in data["name"]):
+            raise Failure("invalid_parameters")
+        query["department_id_type"] = "open_department_id"
+    if action == "create_minutes_followup":
+        if (not ID.fullmatch(data["minute_token"]) or ".." in data["minute_token"]
+                or not 12 <= len(data["source_quote"].strip()) <= 300
+                or len(data["summary"].strip()) > 200):
+            raise Failure("invalid_parameters")
+        if assignee := data.get("assignee_open_id"):
+            restricted_target(assignee, "ou_", connection.get("followup_assignees"))
+    return data
+
+
+def followup_payload(data, provider, token):
+    minute_token = data["minute_token"]
+    quote_text = " ".join(data["source_quote"].split())
+    summary = data["summary"].strip()
+    transcript = provider(
+        "GET", f"/minutes/v1/minutes/{quote(minute_token, safe='')}/transcript",
+        query={"file_format": "txt"}, token=token, transcript=True,
+    ).get("data")
+    source = transcript.get("transcript") if isinstance(transcript, dict) else None
+    if not isinstance(source, str) or quote_text not in " ".join(source.split()):
+        raise Failure("minutes_source_quote_not_found")
+    assignee = data.get("assignee_open_id")
+    source_key = json.dumps([minute_token, quote_text, summary, assignee], ensure_ascii=False, separators=(",", ":"))
+    payload = {
+        "summary": summary,
+        "description": f"飞书妙记 {minute_token}\n原文：{quote_text}",
+        "client_token": str(uuid5(NAMESPACE_URL, "feishu:minutes-followup:v1:" + source_key)),
+    }
+    if assignee:
+        payload["members"] = [{"id": assignee, "type": "user", "role": "assignee"}]
+    return payload
 
 
 def result(request_id, action, *, data=None, error=None, artifact=None):
@@ -310,6 +355,7 @@ def handle(request, provider=provider_request, credentials=None):
         op = OPERATIONS[action]
         path, query, data = checked_request(action, op, args)
         connection = connection_for(name, request, action, op, credentials)
+        data = prepare_scoped_write(action, connection, args.get("resource", {}), query, data)
         options = {}
         if op.identity == "project":
             project_user = connection.get("project_user_key")
@@ -333,7 +379,9 @@ def handle(request, provider=provider_request, credentials=None):
                 options["binary"] = True
         except (ValueError, OSError):
             raise Failure("workspace_attachment_unavailable") from None
-        token = connection_token(connection, provider)
+        token = connection_token(name, connection, request["context"], provider)
+        if action == "create_minutes_followup":
+            data = followup_payload(data, provider, token)
         try:
             envelope = provider(
                 op.method, path, query=query, data=data if op.method != "GET" else None, token=token, **options,

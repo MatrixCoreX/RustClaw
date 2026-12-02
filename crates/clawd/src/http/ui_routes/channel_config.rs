@@ -465,6 +465,7 @@ fn load_feishu_config_response(
         bind_ready: channel_configuration_is_ready(state, AgentAppChannel::Feishu, &app_id, &app_secret),
         current_key_bound,
         restart_required: true,
+        runtime: None,
     })
 }
 
@@ -580,14 +581,19 @@ async fn get_feishu_config(
         }
     };
     match load_feishu_config_response(&state, Some(&identity.user_key)) {
-        Ok(data) => (
-            StatusCode::OK,
-            Json(ApiResponse {
-                ok: true,
-                data: Some(data),
-                error: None,
-            }),
-        ),
+        Ok(mut data) => {
+            if data.enabled && identity.role.eq_ignore_ascii_case("admin") {
+                data.runtime = fetch_feishu_runtime_status(&data.listen).await;
+            }
+            (
+                StatusCode::OK,
+                Json(ApiResponse {
+                    ok: true,
+                    data: Some(data),
+                    error: None,
+                }),
+            )
+        }
         Err(_) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ApiResponse {
@@ -597,6 +603,28 @@ async fn get_feishu_config(
             }),
         ),
     }
+}
+
+async fn fetch_feishu_runtime_status(listen: &str) -> Option<FeishuRuntimeStatus> {
+    let address = listen.parse::<std::net::SocketAddr>().ok()?;
+    if !address.ip().is_loopback() && !address.ip().is_unspecified() {
+        return None;
+    }
+    let host = if address.is_ipv4() { "127.0.0.1" } else { "[::1]" };
+    let url = format!("http://{host}:{}/v1/internal/channel/feishu/status", address.port());
+    let client = claw_core::channel_http::core_api_client_builder()
+        .timeout(Duration::from_millis(750))
+        .build()
+        .ok()?;
+    claw_core::channel_http::channel_control_post(&client, &url)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json()
+        .await
+        .ok()
 }
 
 async fn get_lark_config(
