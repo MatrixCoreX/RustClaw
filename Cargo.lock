@@ -837,6 +837,7 @@ dependencies = [
  "wechat-ilink",
  "zeroize",
  "zhhz",
+ "zip",
 ]
 
 [[package]]

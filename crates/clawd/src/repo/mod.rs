@@ -1,5 +1,6 @@
 pub(crate) mod approval_scope;
 pub(crate) mod audit;
+pub(crate) mod automation_workflow;
 pub(crate) mod auth;
 pub(crate) mod channel_delivery_outbox;
 pub(crate) mod channel_delivery_receipt;

@@ -156,6 +156,7 @@ pub(crate) fn spawn_cleanup_worker(state: AppState) {
 }
 
 pub(crate) fn spawn_schedule_worker(state: AppState) {
+    spawn_workflow_worker(state.clone());
     let worker_state = state.clone();
     super::worker_supervision::spawn_background_loop(
         &state,
@@ -165,6 +166,25 @@ pub(crate) fn spawn_schedule_worker(state: AppState) {
             let state = worker_state.clone();
             async move {
                 schedule_tick(state).await?;
+                Ok(false)
+            }
+        },
+    );
+}
+
+fn spawn_workflow_worker(state: AppState) {
+    let worker_state = state.clone();
+    super::worker_supervision::spawn_background_loop(
+        &state,
+        "saved_workflows".into(),
+        Duration::from_secs(1),
+        move || {
+            let state = worker_state.clone();
+            async move {
+                run_blocking_tick("saved_workflows", move || {
+                    crate::repo::automation_workflow::store::tick(&state)
+                })
+                .await?;
                 Ok(false)
             }
         },

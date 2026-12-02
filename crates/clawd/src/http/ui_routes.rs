@@ -173,6 +173,7 @@ static WORKSPACE_UPDATE_CONTROL: OnceLock<Arc<Mutex<WorkspaceUpdateControl>>> = 
 
 pub(crate) fn build_ui_router() -> Router<AppState> {
     Router::new()
+        .merge(super::automation_workflows::router())
         .route("/system/remote-access", get(remote_access_status).put(update_remote_access))
         .route("/system/remote-access/key", post(create_remote_access_key))
         .route("/auth/ui-key/verify", post(verify_ui_key))

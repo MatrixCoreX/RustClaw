@@ -145,6 +145,7 @@ pub(crate) fn init_db(config: &AppConfig) -> anyhow::Result<DbPool> {
         .map_err(|e| anyhow::anyhow!("get db conn: {e}"))?;
     crate::event_json_chunks::sidecar::verify_startup(&conn)?;
     conn.execute_batch(crate::INIT_SQL)?;
+    crate::repo::automation_workflow::store::ensure_schema(&conn)?;
     crate::task_event_transport::ensure_event_schema(&conn)?;
     apply_private_sqlite_permissions(database_path)?;
     Ok(pool)

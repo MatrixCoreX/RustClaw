@@ -1,3 +1,4 @@
+pub(crate) mod automation_workflows;
 pub(crate) mod conversation_history;
 pub(crate) mod conversation_input_events;
 pub(crate) mod conversation_inputs;

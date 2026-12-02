@@ -549,6 +549,35 @@ input_schema = { type = "object", required = ["action"], properties = { deliver_
 output_schema = { type = "object", required = ["text"], properties = { text = { type = "string" }, extra = { type = "object" } } }
 
 [[skills]]
+name = "task_files"
+enabled = true
+fixed_on = true
+planner_eager_load = false
+kind = "builtin"
+planner_kind = "tool"
+group = "filesystem"
+resource_request = { class = "disk_io", cpu_cores = 1, memory_mb = 128, disk_io_weight = 40 }
+timeout_seconds = 90
+prompt_file = "prompts/skills/task_files.md"
+output_kind = "text"
+description = "Find delivered files from your own prior tasks and package exact artifact references for download."
+description_zh = "查找自己历史任务已交付的文件，并按所选文件引用打包下载。"
+semantic_tags = ["task_artifacts", "file_history", "bundle"]
+risk_level = "medium"
+auto_invocable = true
+requires_confirmation = false
+side_effect = false
+retryable = false
+capabilities = ["fs.read", "fs.write"]
+supported_os = ["linux", "macos"]
+planner_capabilities = [
+  { name = "artifact.search", action = "search", effect = "observe", optional = ["query", "kind", "from_ts", "to_ts", "limit", "cursor"], risk_level = "low", preferred = true, idempotent = true, dedup_scope = "args", execution_mode = "sync_short", isolation_profile = "read_only", network_access = false, filesystem_write = false, external_publish = false, credential_access = false },
+  { name = "artifact.bundle", action = "bundle", effect = "mutate", required = ["artifact_refs"], risk_level = "medium", preferred = true, once_per_task = true, idempotent = false, dedup_scope = "args", execution_mode = "sync_short", isolation_profile = "local_current_workspace", network_access = false, filesystem_write = true, external_publish = false, credential_access = false },
+]
+input_schema = { type = "object", required = ["action"], additionalProperties = false, properties = { action = { type = "string", enum = ["search", "bundle"] }, query = { type = "string", maxLength = 160 }, kind = { type = "string", enum = ["video", "audio", "image", "pdf", "document", "archive", "file"] }, from_ts = { type = "integer", minimum = 0 }, to_ts = { type = "integer", minimum = 1 }, limit = { type = "integer", minimum = 1, maximum = 64 }, cursor = { type = "string" }, artifact_refs = { type = "array", minItems = 1, maxItems = 32, items = { type = "string", maxLength = 250 } } } }
+output_schema = { type = "object", required = ["text"], properties = { text = { type = "string" }, extra = { type = "object" } } }
+
+[[skills]]
 name = "code_index"
 resource_request = { class = "disk_io", cpu_cores = 1, memory_mb = 256, disk_io_weight = 40 }
 enabled = true

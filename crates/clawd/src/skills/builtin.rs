@@ -27,6 +27,8 @@ mod builtin_task_plan;
 mod builtin_workspace_checkpoint_json;
 #[path = "builtin_workspace_mutation.rs"]
 mod builtin_workspace_mutation;
+#[path = "builtin_task_files.rs"]
+mod builtin_task_files;
 #[path = "builtin_workspace_patch.rs"]
 mod builtin_workspace_patch;
 #[path = "builtin_workspace_replace.rs"]
@@ -264,6 +266,7 @@ async fn execute_builtin_skill_with_task_and_resource_lease(
 
     let map = ensure_args_object(args)?;
     match skill_name {
+        builtin_task_files::TOOL_NAME => builtin_task_files::execute(state, task, args).await,
         "browser_session" => {
             builtin_browser_session::execute(state, task, map, resource_lease).await
         }

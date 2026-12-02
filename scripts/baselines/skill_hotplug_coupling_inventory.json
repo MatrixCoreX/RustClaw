@@ -488,6 +488,7 @@
     "host_tool_dispatch|crates/clawd/src/skills/builtin_run_cmd.rs|run_cmd": 2,
     "host_tool_dispatch|crates/clawd/src/skills/builtin_run_cmd_artifact.rs|run_cmd": 1,
     "host_tool_dispatch|crates/clawd/src/skills/builtin_schedule.rs|schedule": 5,
+    "host_tool_dispatch|crates/clawd/src/skills/builtin_task_files.rs|task_files": 1,
     "host_tool_dispatch|crates/clawd/src/skills/builtin_workspace_patch.rs|workspace_patch": 1,
     "host_tool_dispatch|crates/clawd/src/skills/builtin_workspace_replace.rs|workspace_patch": 1
   }

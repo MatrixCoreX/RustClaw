@@ -1132,7 +1132,7 @@ fn sha256_file(path: &Path) -> io::Result<String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-fn decode_task_artifact_manifest(value: Value) -> Option<TaskArtifactManifest> {
+pub(crate) fn decode_task_artifact_manifest(value: Value) -> Option<TaskArtifactManifest> {
     let mut manifest = serde_json::from_value::<TaskArtifactManifest>(value).ok()?;
     if manifest.schema_version == LEGACY_TASK_ARTIFACT_SCHEMA_VERSION
         && manifest.artifact_ref.is_empty()
@@ -1203,7 +1203,7 @@ fn derived_artifact_id(task_id: &str, path: &str) -> String {
     format!("artifact-{}", &format!("{digest:x}")[..24])
 }
 
-fn safe_filename(value: &str) -> String {
+pub(crate) fn safe_filename(value: &str) -> String {
     let mut name = value
         .trim()
         .chars()

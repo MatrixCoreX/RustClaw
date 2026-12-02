@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Activity, ArrowLeft, FileText, History, Wrench } from "lucide-react";
+import { Activity, ArrowLeft, FileText, History, Workflow, Wrench } from "lucide-react";
 
+import { AutomationWorkflowsPanel } from "./AutomationWorkflowsPanel";
 import { ActiveTasksPanel, type ActiveTasksPanelProps } from "./ActiveTasksPanel";
 import { ApprovalScopeGrantsPanel, type ApprovalScopeGrantsPanelProps } from "./ApprovalScopeGrantsPanel";
 import { ManualTaskSubmitPanel, type ManualTaskSubmitPanelProps } from "./ManualTaskSubmitPanel";
@@ -20,7 +21,7 @@ export type TasksPageProps = ActiveTasksPanelProps &
     onInitialReportOpened?: () => void;
   };
 
-export type TasksPageTab = "active" | "history" | "manual" | "report";
+export type TasksPageTab = "active" | "history" | "manual" | "workflows" | "report";
 type TasksPageListTab = Exclude<TasksPageTab, "report">;
 
 export function taskReportReturnTab(activeTab: TasksPageTab): TasksPageListTab {
@@ -81,7 +82,7 @@ export function TasksPage(props: TasksPageProps) {
       <div
         role="tablist"
         aria-label={props.t("任务页面", "Task pages")}
-        className="mb-5 grid gap-2 rounded-lg border border-white/10 bg-black/20 p-1 sm:inline-grid sm:grid-cols-4"
+        className="mb-5 grid gap-2 rounded-lg border border-white/10 bg-black/20 p-1 sm:inline-grid sm:grid-flow-col"
       >
         <button
           type="button"
@@ -136,6 +137,18 @@ export function TasksPage(props: TasksPageProps) {
           <Wrench className="h-4 w-4" />
           {props.t("高级手动任务", "Advanced manual tasks")}
         </button>
+        {props.scheduleApiFetch && <button
+          type="button"
+          role="tab"
+          aria-controls="automation-workflows-panel"
+          aria-selected={activeTab === "workflows"}
+          onClick={() => setActiveTab("workflows")}
+          className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition ${
+            activeTab === "workflows" ? "theme-primary-btn" : "text-white/65 hover:bg-white/10 hover:text-white"
+          }`}
+        >
+          <Workflow className="h-4 w-4" />{props.t("自动化流程", "Workflows")}
+        </button>}
         <button
           type="button"
           role="tab"
@@ -160,6 +173,10 @@ export function TasksPage(props: TasksPageProps) {
       ) : activeTab === "history" ? (
         <div id="task-history-panel" role="tabpanel" className="space-y-5">
           <TaskHistoryPanel {...props} onViewTask={openTaskReport} />
+        </div>
+      ) : activeTab === "workflows" && props.scheduleApiFetch ? (
+        <div id="automation-workflows-panel" role="tabpanel">
+          <AutomationWorkflowsPanel key={props.scheduleRequestScope} apiFetch={props.scheduleApiFetch} t={props.t} openTask={openTaskReport} />
         </div>
       ) : activeTab === "manual" ? (
         <div id="manual-tasks-panel" role="tabpanel" className="space-y-5">
