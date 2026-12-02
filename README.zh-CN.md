@@ -4,17 +4,19 @@
 
 [RustClaw 官方网页（中文）](https://rustclaw.matrixai.one/zh/) · [RustClaw official website](https://rustclaw.matrixai.one/) · [GitHub Pages 展示页](https://matrixcorex.github.io/RustClaw/zh/) · [English README](README.md)
 
+[安装指南](https://rustclaw.matrixai.one/zh/installation/)提供了[64 位树莓派](https://rustclaw.matrixai.one/zh/raspberry-pi-install/)、[Ubuntu x86_64](https://rustclaw.matrixai.one/zh/installation/#ubuntu) 和 [macOS（Apple 芯片或 Intel）](https://rustclaw.matrixai.one/zh/installation/#macos) 的安装步骤。手动下载时，在 [GitHub 发布列表](https://github.com/MatrixCoreX/RustClaw/releases) 中按操作系统和 CPU 架构选择最新的匹配版本，再按[签名发布包说明](docs/release_installation.zh-CN.md)验证安装包。
+
 通过 MCP（模型上下文协议）接入外部工具，通过 RAG（检索增强生成）让 Agent 查阅你导入的知识库。比如，Agent 可以调用工具查订单状态，也可以从售后手册里找规则并给出出处。
 
-[安装指南](https://rustclaw.matrixai.one/zh/installation/) · [树莓派安装指南](https://rustclaw.matrixai.one/zh/raspberry-pi-install/) · [MCP 接入指南](https://rustclaw.matrixai.one/zh/mcp/) · [RAG 知识库指南](https://rustclaw.matrixai.one/zh/rag/) · [订单售后案例](https://rustclaw.matrixai.one/zh/order-support/)
+[MCP 接入指南](https://rustclaw.matrixai.one/zh/mcp/) · [RAG 知识库指南](https://rustclaw.matrixai.one/zh/rag/) · [订单售后案例](https://rustclaw.matrixai.one/zh/order-support/)
 
 [快速开始](#快速开始) · [知识库使用步骤](#知识库设计流程)
 
-按[签名发布包安装说明](docs/release_installation.zh-CN.md)选择与设备匹配的安装包，支持 64 位树莓派、Ubuntu x86_64，以及配备 Apple 芯片或 Intel 处理器的 Mac。项目采用[非商业源码可用许可](LICENSE)，商业使用须事先取得版权所有者的书面许可。
+项目采用[非商业源码可用许可](LICENSE)，商业使用须事先取得版权所有者的书面许可。
 
 ![项目吉祥物旁，Agent 聊天页展示采集露营装备帖子的请求，AiAPP「媒体发现」页展示对应的两条结果。](site/assets/examples/zh/project-overview.jpg)
 
-[查看原版封面](site/assets/examples/zh/project-overview-original.jpg)
+[跟着媒体采集示例，在 Agent 里发起任务并到 AiAPP 查看结果](https://rustclaw.matrixai.one/zh/skills/#media-discovery) · [查看原版封面](site/assets/examples/zh/project-overview-original.jpg)
 
 <!-- ai-learning-stage: foundations -->
 - 磁盘写入保护与增长预测、后台任务监督、记忆错误分类、模型审核后的未变化摘要复用、增量加密备份与失败补跑、重启日志留存：[运行保护说明](docs/runtime_operations_protection.md)。

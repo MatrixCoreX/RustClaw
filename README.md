@@ -4,17 +4,19 @@ MatrixCoreX develops this self-hosted AI agent platform in Rust for Raspberry Pi
 
 [RustClaw official website](https://rustclaw.matrixai.one/) · [RustClaw 官方网页（中文）](https://rustclaw.matrixai.one/zh/) · [GitHub Pages mirror](https://matrixcorex.github.io/RustClaw/) · [简体中文 README](README.zh-CN.md)
 
+The [installation guide](https://rustclaw.matrixai.one/installation/) has steps for [64-bit Raspberry Pi](https://rustclaw.matrixai.one/raspberry-pi-install/), [Ubuntu x86_64](https://rustclaw.matrixai.one/installation/#ubuntu), and [macOS on Apple silicon or Intel](https://rustclaw.matrixai.one/installation/#macos). For a manual download, choose the newest release for your operating system and CPU architecture from [GitHub Releases](https://github.com/MatrixCoreX/RustClaw/releases) and [verify the signed package](docs/release_installation.md).
+
 Connect external tools through the Model Context Protocol (MCP) and import your own documents into a retrieval-augmented generation (RAG) knowledge base. The agent can use a connected tool to look up a current order or cite your support handbook when answering a policy question.
 
-[Installation guides](https://rustclaw.matrixai.one/installation/) · [Raspberry Pi installation](https://rustclaw.matrixai.one/raspberry-pi-install/) · [MCP setup](https://rustclaw.matrixai.one/mcp/) · [RAG guide](https://rustclaw.matrixai.one/rag/) · [Order support example](https://rustclaw.matrixai.one/order-support/)
+[MCP setup](https://rustclaw.matrixai.one/mcp/) · [RAG guide](https://rustclaw.matrixai.one/rag/) · [Order support example](https://rustclaw.matrixai.one/order-support/)
 
 [Quick start](#quick-start) · [Knowledge base setup](#knowledge-base-design-flow)
 
-Use the [signed Release installation guide](docs/release_installation.md) to select a package for a 64-bit Raspberry Pi, Ubuntu x86_64, or an Apple silicon or Intel Mac. The source is available under a [non-commercial license](LICENSE). Commercial use requires prior written permission from the copyright holders.
+The source is available under a [non-commercial license](LICENSE). Commercial use requires prior written permission from the copyright holders.
 
 ![The project mascot beside an Agent chat about camping gear and the two posts it found, shown in AiAPP’s Media Discovery results.](site/assets/examples/en/project-overview.jpg)
 
-[View the original cover](site/assets/examples/en/project-overview-original.jpg)
+[Follow the Media Discovery example from Agent chat to AiAPP](https://rustclaw.matrixai.one/skills/#media-discovery) · [View the original cover](site/assets/examples/en/project-overview-original.jpg)
 
 <!-- ai-learning-stage: foundations -->
 - Host free-space admission and growth estimates, supervised jobs, typed memory failures, model-reviewed unchanged-summary reuse, incremental encrypted backups with retry recovery, and restart-safe log retention: [operations protection](docs/runtime_operations_protection.md).

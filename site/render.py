@@ -14,10 +14,13 @@ import subprocess
 from urllib.parse import urljoin, urlsplit
 from xml.etree.ElementTree import Element, SubElement, ElementTree, register_namespace
 
+from PIL import Image
+
 
 SOURCE = Path(__file__).resolve().parent
 REPOSITORY_ROOT = SOURCE.parent
 IMAGE_NAMESPACE = "http://www.google.com/schemas/sitemap-image/1.1"
+OG_LOCALES = {"en": "en_US", "zh-CN": "zh_CN"}
 
 
 class PageImages(HTMLParser):
@@ -110,8 +113,6 @@ def read_product_identity():
 
 
 def write_mobile_previews(examples: Path):
-    from PIL import Image
-
     for source in examples.glob("*/*"):
         if source.suffix not in {".jpg", ".png"}:
             continue
@@ -250,13 +251,22 @@ def build(output: Path):
                 f'  <link rel="alternate" hreflang="{locale}" href="{escape(site + path, quote=True)}">'
                 for locale, path in (("en", en_path), ("zh-CN", zh_path), ("x-default", en_path))
             )
+            other_lang = "zh-CN" if lang == "en" else "en"
+            alternates += f'\n  <meta property="og:locale:alternate" content="{OG_LOCALES[other_lang]}">'
+        with Image.open(SOURCE / "assets" / example_path / preview_file) as preview:
+            preview_width, preview_height = preview.size
+            preview_type = preview.get_format_mimetype()
         local = shared | {
             "lang": lang,
+            "og_locale": OG_LOCALES[lang],
             "intro_name": intro_names[language],
             "title": title,
             "canonical": site + directory,
             "description": description,
             "preview_alt": preview_alt,
+            "preview_width": str(preview_width),
+            "preview_height": str(preview_height),
+            "preview_type": preview_type,
             "preview_image": site + "assets/" + example_path + preview_file,
             "preview_src": assets_path + example_path + preview_file,
             "preview_mobile_src": assets_path + example_path + Path(preview_file).stem + ".mobile.webp",

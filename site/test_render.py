@@ -33,6 +33,7 @@ class Page(HTMLParser):
         self.title = ""
         self.preview_image = ""
         self.preview_alt = ""
+        self.og_metadata = {}
         self.project_preview = None
         self.links = []
         self.assets = []
@@ -70,6 +71,8 @@ class Page(HTMLParser):
             self.lang = attributes["lang"]
         if tag == "meta" and attributes.get("name") == "description":
             self.description = attributes["content"]
+        if tag == "meta" and attributes.get("property", "").startswith("og:"):
+            self.og_metadata[attributes["property"]] = attributes["content"]
         if tag == "meta" and attributes.get("property") == "og:image":
             self.preview_image = attributes["content"]
         if tag == "meta" and attributes.get("property") == "og:image:alt":
@@ -140,6 +143,9 @@ class ProjectSiteTest(unittest.TestCase):
                     source = path.read_text(encoding="utf-8")
                     page = Page(source)
                     self.assertEqual(page.lang, locale)
+                    og_locale, other_locale = ("en_US", "zh_CN") if locale == "en" else ("zh_CN", "en_US")
+                    self.assertEqual(page.og_metadata["og:locale"], og_locale)
+                    self.assertEqual(page.og_metadata["og:locale:alternate"], other_locale)
                     self.assertEqual(page.headings, 1)
                     self.assertIn(brand, page.title)
                     self.assertTrue(page.description)
@@ -170,6 +176,7 @@ class ProjectSiteTest(unittest.TestCase):
                         self.assertEqual(trail[0]["item"], base + ("zh/" if locale == "zh-CN" else ""))
                         home_label = f"{brand} official website" if locale == "en" else f"{brand} 中文官网"
                         self.assertIn(f'<a href="{trail[0]["item"]}">{home_label}</a>', source)
+                        self.assertIn('href="../installation/#platforms"', source)
                         self.assertTrue(trail[1]["name"])
                         self.assertEqual(trail[1]["item"], canonical)
                     else:
@@ -218,7 +225,10 @@ class ProjectSiteTest(unittest.TestCase):
                     self.assertEqual(page.preview_image, base + example_dir + preview)
                     self.assertTrue(page.preview_alt)
                     self.assertIn(page.preview_image, sitemap_images[canonical])
-                    self.assertGreater((output / example_dir / preview).stat().st_size, 0)
+                    with Image.open(output / example_dir / preview) as asset:
+                        self.assertEqual(page.og_metadata["og:image:type"], asset.get_format_mimetype())
+                        self.assertEqual(int(page.og_metadata["og:image:width"]), asset.width)
+                        self.assertEqual(int(page.og_metadata["og:image:height"]), asset.height)
                     alternates = {"en": base + topic, "zh-CN": base + "zh/" + topic, "x-default": base + topic}
                     if topic == install_guide:
                         self.assertLessEqual(topic_sections[topic], page.ids)

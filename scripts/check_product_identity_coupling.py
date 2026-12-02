@@ -11,7 +11,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LEGACY_LITERAL = re.compile(r"rustclaw", re.IGNORECASE)
-PUBLIC_SITE_LINK = re.compile(r"(?<=\]\()https://rustclaw\.matrixai\.one/(?:[a-z0-9-]+/)*(?=\))")
+PUBLIC_SITE_LINK = re.compile(
+    r"(?<=\]\()https://rustclaw\.matrixai\.one/"
+    r"(?:(?:[a-z0-9-]+/)*|(?:zh/)?(?:installation/#(?:ubuntu|macos)|skills/#media-discovery))(?=\))"
+)
 EN_HOMEPAGE_LINK = "[RustClaw official website](https://rustclaw.matrixai.one/)"
 ZH_HOMEPAGE_LINK = "[RustClaw 官方网页（中文）](https://rustclaw.matrixai.one/zh/)"
 README_HOME_LINKS = {
@@ -19,11 +22,13 @@ README_HOME_LINKS = {
         EN_HOMEPAGE_LINK,
         ZH_HOMEPAGE_LINK,
         "[GitHub Pages mirror](https://matrixcorex.github.io/RustClaw/)",
+        "[GitHub Releases](https://github.com/MatrixCoreX/RustClaw/releases)",
     ),
     "README.zh-CN.md": (
         ZH_HOMEPAGE_LINK,
         EN_HOMEPAGE_LINK,
         "[GitHub Pages 展示页](https://matrixcorex.github.io/RustClaw/zh/)",
+        "[GitHub 发布列表](https://github.com/MatrixCoreX/RustClaw/releases)",
     ),
     "README_cn.md": (ZH_HOMEPAGE_LINK,),
 }
@@ -167,6 +172,9 @@ def self_test() -> int:
     assert classify("README.zh-CN.md", official_link) is None
     assert classify("README.md", official_link + " rustclaw-service") == "unclassified"
     assert classify("docs/setup.md", official_link) == "unclassified"
+    anchored_guide = "[Ubuntu](https://rustclaw.matrixai.one/zh/installation/#ubuntu)"
+    assert classify("README.zh-CN.md", anchored_guide) is None
+    assert classify("README.zh-CN.md", anchored_guide.replace("#ubuntu", "#unknown")) == "unclassified"
     for path, links in README_HOME_LINKS.items():
         for link in links:
             assert classify(path, link) is None
