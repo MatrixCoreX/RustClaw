@@ -288,7 +288,12 @@ def prepare_wheels(lockfile: Path, target: str) -> None:
 
 
 def import_wheels(lockfile: Path, prepared_root: Path, relative: Path, target: str) -> None:
-    expected_lock = hashlib.sha256(lockfile.read_bytes()).hexdigest()
+    original_lock = lockfile.read_bytes()
+    expected_lock = hashlib.sha256(original_lock).hexdigest()
+    standard_library_only = all(
+        not line.strip() or line.lstrip().startswith(b"#")
+        for line in original_lock.splitlines()
+    )
     versions = set()
     destination = lockfile.parent / "release-wheels"
     destination.mkdir(exist_ok=True)
@@ -300,10 +305,15 @@ def import_wheels(lockfile: Path, prepared_root: Path, relative: Path, target: s
         record = json.loads(record_path.read_text())
         if record.get("schema_version") != 1 or record.get("target") != target or record.get("source_lock_sha256") != expected_lock:
             raise ValueError("release_wheel_bundle_mismatch")
-        if not record.get("wheels"):
+        wheels = record.get("wheels")
+        if not isinstance(wheels, list):
+            raise ValueError("release_wheel_bundle_invalid")
+        if not wheels and not standard_library_only:
             raise ValueError("release_wheel_bundle_empty")
+        if wheels and standard_library_only:
+            raise ValueError("release_wheel_bundle_unexpected_dependencies")
         versions.add(record["python_version"])
-        for item in record["wheels"]:
+        for item in wheels:
             name = item["name"]
             if Path(name).name != name or not name.endswith(".whl"):
                 raise ValueError("release_wheel_path_invalid")
@@ -321,7 +331,8 @@ def import_wheels(lockfile: Path, prepared_root: Path, relative: Path, target: s
                 shutil.copy2(source, destination / name)
     if versions != {"3.13", "3.14"}:
         raise ValueError("release_wheel_python_coverage_missing")
-    add_wheel_hashes(lockfile, destination)
+    if not standard_library_only:
+        add_wheel_hashes(lockfile, destination)
     print(f"RELEASE_WHEELS_IMPORTED target={target} files={len(list(destination.glob('*.whl')))}")
 
 

@@ -220,6 +220,36 @@ class ReleaseWheelTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "digest_mismatch"):
                 import_wheels(lock, prepared, relative, record["target"])
 
+    def test_standard_library_skill_imports_valid_empty_bundles_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            prepared = root / "prepared"
+            relative = Path("optional_skills/fixture")
+            lock = root / "requirements.lock"
+            original = b"# Standard library only.\n"
+            lock.write_bytes(original)
+            target = "aarch64-unknown-linux-gnu"
+            for version in ("3.13", "3.14"):
+                bundle = prepared / version / relative
+                bundle.mkdir(parents=True)
+                record = {"schema_version": 1, "target": target, "python_version": version,
+                          "source_lock_sha256": hashlib.sha256(original).hexdigest(), "wheels": []}
+                (bundle / "release-wheels.json").write_text(json.dumps(record))
+                if version == "3.13":
+                    with self.assertRaisesRegex(ValueError, "coverage_missing"):
+                        import_wheels(lock, prepared, relative, target)
+            import_wheels(lock, prepared, relative, target)
+            self.assertEqual(lock.read_bytes(), original)
+            self.assertEqual(list((root / "release-wheels").iterdir()), [])
+
+            changed = b"fixture-pkg==1.0 --hash=sha256:locked\n"
+            lock.write_bytes(changed)
+            record["source_lock_sha256"] = hashlib.sha256(changed).hexdigest()
+            record["python_version"] = "3.13"
+            (prepared / "3.13" / relative / "release-wheels.json").write_text(json.dumps(record))
+            with self.assertRaisesRegex(ValueError, "bundle_empty"):
+                import_wheels(lock, prepared, relative, target)
+
 
 if __name__ == "__main__":
     unittest.main()
