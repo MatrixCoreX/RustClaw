@@ -29,7 +29,7 @@ type WorkflowRun = {
 
 type Props = {
   apiFetch: ApiFetch;
-  openTask: (id: string) => void | Promise<unknown>;
+  openTask: (id: string) => unknown;
   t: Translate;
 };
 
