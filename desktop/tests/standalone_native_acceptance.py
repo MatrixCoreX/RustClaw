@@ -44,13 +44,13 @@ def run(native, execute, rpc, sid, switch, main, wallet, account, second, fixtur
     assert execute("return document.querySelectorAll('[data-home-open]').length") == 1
     options = execute("return [...document.querySelector('#home-asset-account').options].map(o=>({id:o.value,label:o.textContent}))")
     assert len(options)==2 and all(any(o['id']==a['id'] and a['name'] in o['label'] for o in options) for a in [account,second])
-    assert all('共 2 个' in option['label'] for option in options)
+    assert all('共 2 个' in option['label'] and 'PUB_K1_' in option['label'] for option in options)
     theme_before = execute('return document.documentElement.dataset.theme')
     click('[data-desktop-language-toggle]')
     wait("return document.querySelector('#home-accounts-title').textContent.includes('Local asset accounts')")
     assert execute("return document.querySelector('#home-asset-account').selectedOptions[0].textContent.includes('2 total')")
     assert execute('return document.documentElement.dataset.theme') == theme_before
-    assert execute("return document.querySelector('[data-home-account] code').textContent") == account['public_key']
+    assert execute("return document.querySelector('[data-home-account] code').textContent") == 'PUB_K1_' + account['public_key']
     screenshot('home-english')
     switch(wallet)
     wait("return document.querySelector('.wallet-manager h1').textContent==='Local asset accounts'")
@@ -66,10 +66,11 @@ def run(native, execute, rpc, sid, switch, main, wallet, account, second, fixtur
     for selected in [second,account]:
         execute('const s=document.querySelector("#home-asset-account");s.value=arguments[0];s.dispatchEvent(new Event("change",{bubbles:true}));return true;',[selected['id']])
         wait('return document.querySelector("[data-home-account]").dataset.homeAccount===' + repr(selected['id']))
-        wait('return document.querySelector("[data-home-account] code")?.textContent===' + repr(selected['public_key']))
+        display_key = 'PUB_K1_' + selected['public_key']
+        wait('return document.querySelector("[data-home-account] code")?.textContent===' + repr(display_key))
         assert execute('return document.querySelector("[data-home-account] .desktop-badge").textContent') == ('备份已验证' if selected['id']==account['id'] else '尚未备份')
         click(selector + ' button[aria-label="复制完整公钥"]')
-        assert subprocess.check_output(['xsel','--clipboard','--output'],text=True,timeout=5) == selected['public_key']
+        assert subprocess.check_output(['xsel','--clipboard','--output'],text=True,timeout=5) == display_key
     screenshot('standalone-home-' + execute('return document.documentElement.dataset.theme'))
     click('[data-desktop-theme-toggle]')
     screenshot('standalone-home-' + execute('return document.documentElement.dataset.theme'))
@@ -91,6 +92,7 @@ def run(native, execute, rpc, sid, switch, main, wallet, account, second, fixtur
     assert native('wallet_read', {'sessionId':initial['id'],'accountId':account['id'],'service':'assets','page':None})['node_url'] == fixture.local_origin
     select = 'select[aria-label="桌面资产账户"]'
     assert execute('return document.querySelector(arguments[0]).value', [select]) == account['id']
+    assert execute("return document.querySelector('[data-assets-account-selector] code').textContent") == 'PUB_K1_' + account['public_key']
     assert not execute('return [...document.querySelector(arguments[0]).options].some(o=>o.value==="")',[select])
     wait("return !!document.querySelector('[data-asset-transfer-history]')")
     for page in range(2, 12):
