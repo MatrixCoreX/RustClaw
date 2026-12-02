@@ -1,11 +1,14 @@
 # Raspberry Pi aarch64 Release Package
 
-Install from the signed prebuilt package using the [Release installation guide](release_installation.md). Do not compile on the Pi during installation. The build/publish steps below are for maintainers only.
+## Install on a Raspberry Pi
 
-Agent Runtime can publish a prebuilt Raspberry Pi package through GitHub Actions so
-the Pi does not need to run `cargo build`.
+For a first installation on 64-bit Raspberry Pi OS, follow the [Raspberry Pi installation guide](https://rustclaw.matrixai.one/raspberry-pi-install/). On the Pi, run [install-latest-release.sh](../install-latest-release.sh) with `--check-only` and confirm the release tag starts with `pi-aarch64-`. The guide walks you through installing the signed package and checking that the service is running. For manual signature verification, see the [release installation instructions](release_installation.md).
+
+For the [December 1, 2026 Pi release](https://github.com/MatrixCoreX/RustClaw/releases/tag/pi-aarch64-2dcbe83a82e8), the compressed full installation package was 843,932,674 bytes (about 805 MiB). The update package for an existing installation was 212,187,512 bytes (about 202 MiB). Allow extra disk space for extraction. To measure memory use during a task, see the [runtime memory guide](architecture/runtime_memory_profile.md).
 
 ## Build And Publish
+
+Maintainers build and publish the prebuilt package with GitHub Actions.
 
 Preferred release command:
 

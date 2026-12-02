@@ -1,6 +1,6 @@
     <p class="byline"><a href="$profile">Maintained by $owner</a></p>
     <h1 id="guide-title">Install $brand on Ubuntu, macOS, or Raspberry Pi</h1>
-    <p class="guide-intro">Choose the signed release that matches your system and processor. Check the selected package before installing, then open the web console and run your first task.</p>
+    <p class="guide-intro"><a href="$repo/releases">$release_repository on GitHub</a> publishes signed packages for each supported system and processor. On the device you plan to use, run <a href="$repo/blob/main/install-latest-release.sh"><code>install-latest-release.sh</code></a> with <a href="#install"><code>--check-only</code></a> to see which release and archive it selects.</p>
     <nav class="guide-nav" aria-label="On this page">
       <a href="#platforms">Supported platforms</a>
       <a href="#ubuntu">Ubuntu</a>
@@ -20,11 +20,14 @@
           <tr><th scope="row"><a href="../raspberry-pi-install/">64-bit Raspberry Pi OS</a></th><td><code>aarch64</code></td><td><code>pi-aarch64-</code></td></tr>
         </tbody>
       </table>
-      <p>Check the operating system requirements in the release notes. The installer needs Bash, Python 3.11 or later, curl, tar, and OpenSSH’s <code>ssh-keygen</code>. Leave space for the downloaded package, extracted files, and installed copy.</p>
+      <p>Check the operating system requirements in the release notes. The installer needs Bash, Python 3.11 or later, curl, tar, and OpenSSH’s <code>ssh-keygen</code>.</p>
       <pre><code>uname -s
 uname -m
 python3 --version
 df -h "$$HOME"</code></pre>
+      <h3 id="package-size">How much disk space and memory will I need?</h3>
+      <p>Open the selected release and look under <strong>Assets</strong> for the size of the <code>.tar.gz</code> archive. For a split archive, <code>file_size</code> in its <code>.parts.json</code> gives the total download size in bytes. Allow disk space for the archive, extracted files, and installed copy.</p>
+      <p>To check memory use, run a typical task and watch the agent and its active services in <code>top</code> on Linux or Activity Monitor on macOS. The skills and local models you run affect the result.</p>
     </section>
 
     <section id="ubuntu" aria-labelledby="ubuntu-title">
@@ -41,7 +44,7 @@ df -h "$$HOME"</code></pre>
 
     <section id="install" aria-labelledby="install-title">
       <h2 id="install-title">Verify and install the signed release</h2>
-      <p>Download the installer from the project’s GitHub repository. Run <code>--check-only</code> to see which package it selects before you install.</p>
+      <p>Run these commands on the target device. The check prints <code>release_tag</code> and <code>release_asset</code>, then exits before installation.</p>
       <pre><code>curl -fL -o install-latest-release.sh \
   https://raw.githubusercontent.com/$release_repository/main/install-latest-release.sh
 bash install-latest-release.sh --repo $release_repository --check-only</code></pre>

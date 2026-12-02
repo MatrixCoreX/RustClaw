@@ -1,6 +1,6 @@
     <p class="byline"><a href="$profile">由 $owner 维护</a></p>
     <h1 id="guide-title">在 Ubuntu、macOS 或树莓派上安装 $brand</h1>
-    <p class="guide-intro">按系统和处理器选择签名发布包。先确认脚本选中的版本，安装后打开网页控制台并发送第一个任务。</p>
+    <p class="guide-intro">官方 GitHub 仓库 <a href="$repo/releases">$release_repository</a> 按操作系统和处理器架构提供签名发布包。在准备安装的设备上，给 <a href="$repo/blob/main/install-latest-release.sh"><code>install-latest-release.sh</code></a> 加上 <a href="#install"><code>--check-only</code></a> 参数，即可查看脚本选中的版本和压缩包。</p>
     <nav class="guide-nav" aria-label="本页目录">
       <a href="#platforms">支持的平台</a>
       <a href="#ubuntu">Ubuntu</a>
@@ -20,11 +20,14 @@
           <tr><th scope="row"><a href="../raspberry-pi-install/">64 位 Raspberry Pi OS</a></th><td><code>aarch64</code></td><td><code>pi-aarch64-</code></td></tr>
         </tbody>
       </table>
-      <p>请查看对应版本的发布说明，确认系统要求。安装脚本需要 Bash、Python 3.11 或更新版本、curl、tar 以及 OpenSSH 的 <code>ssh-keygen</code>。磁盘需要留出下载、解压和安装的空间。</p>
+      <p>请查看对应版本的发布说明，确认系统要求。安装脚本需要 Bash、Python 3.11 或更新版本、curl、tar 以及 OpenSSH 的 <code>ssh-keygen</code>。</p>
       <pre><code>uname -s
 uname -m
 python3 --version
 df -h "$$HOME"</code></pre>
+      <h3 id="package-size">需要多少磁盘空间和运行内存？</h3>
+      <p>打开所选版本的发布页，在 <strong>Assets</strong> 中查看 <code>.tar.gz</code> 压缩包的大小。如果压缩包分卷发布，对应 <code>.parts.json</code> 中的 <code>file_size</code> 是完整压缩包的下载字节数。磁盘还需要容纳解压文件和安装后的副本。</p>
+      <p>要查看实际内存占用，可以运行一次常用任务，在 Linux 的 <code>top</code> 或 macOS 的「活动监视器」中观察 Agent 及其运行中的服务。启用的技能和在本机运行的模型都会影响结果。</p>
     </section>
 
     <section id="ubuntu" aria-labelledby="ubuntu-title">
@@ -41,7 +44,7 @@ df -h "$$HOME"</code></pre>
 
     <section id="install" aria-labelledby="install-title">
       <h2 id="install-title">校验并安装签名发布包</h2>
-      <p>从项目的 GitHub 仓库下载安装脚本，再用 <code>--check-only</code> 查看脚本选中的发布包。</p>
+      <p>在准备安装的设备上执行以下命令。脚本会输出发布标签 <code>release_tag</code> 和压缩包名称 <code>release_asset</code>，随后结束预检。</p>
       <pre><code>curl -fL -o install-latest-release.sh \
   https://raw.githubusercontent.com/$release_repository/main/install-latest-release.sh
 bash install-latest-release.sh --repo $release_repository --check-only</code></pre>

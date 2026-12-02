@@ -113,6 +113,7 @@ class ProjectSiteTest(unittest.TestCase):
                 identity = tomllib.loads(config.read_text(encoding="utf-8"))
                 brand = identity["display_name"]
                 owner, repo = identity["release_repository"].split("/")
+                repository = f"https://github.com/{owner}/{repo}"
                 base = identity.get("public_site_url", f"https://{owner.lower()}.github.io/{repo}/").rstrip("/") + "/"
                 subprocess.run(
                     [sys.executable, str(SOURCE / "render.py"), directory],
@@ -129,7 +130,7 @@ class ProjectSiteTest(unittest.TestCase):
                     "mcp/": {"connect", "demo", "permissions", "test", "troubleshooting"},
                     "rag/": {"prepare", "import", "ask", "test", "scenarios", "troubleshooting"},
                     "order-support/": {"setup", "ask", "verify", "troubleshooting"},
-                    install_guide: {"platforms", "ubuntu", "macos", "install", "console"},
+                    install_guide: {"platforms", "package-size", "ubuntu", "macos", "install", "console"},
                     pi_guide: {"requirements", "install", "console", "troubleshooting"},
                 }
                 pages = [("", "en"), ("zh/", "zh-CN")]
@@ -142,6 +143,7 @@ class ProjectSiteTest(unittest.TestCase):
                     path = output / part / "index.html"
                     source = path.read_text(encoding="utf-8")
                     page = Page(source)
+                    hrefs = {link["href"] for link in page.links}
                     self.assertEqual(page.lang, locale)
                     og_locale, other_locale = ("en_US", "zh_CN") if locale == "en" else ("zh_CN", "en_US")
                     self.assertEqual(page.og_metadata["og:locale"], og_locale)
@@ -180,7 +182,6 @@ class ProjectSiteTest(unittest.TestCase):
                         self.assertTrue(trail[1]["name"])
                         self.assertEqual(trail[1]["item"], canonical)
                     else:
-                        repository = f"https://github.com/{owner}/{repo}"
                         self.assertEqual(set(nodes), {"WebPage", "WebSite", "SoftwareSourceCode"})
                         alias = identity.get("alternate_name")
                         self.assertEqual(nodes["SoftwareSourceCode"].get("alternateName"), alias)
@@ -239,13 +240,18 @@ class ProjectSiteTest(unittest.TestCase):
                         self.assertIn(f"install-latest-release.sh --repo {identity['release_repository']} --check-only", source)
                         self.assertIn('df -h "$HOME"', source)
                         self.assertEqual(page.section_assets["console"], [example_path + "pi-first-task.png"])
-                        self.assertIn("../" + pi_guide, {link["href"] for link in page.links})
+                        self.assertLessEqual(
+                            {"../" + pi_guide, repository + "/releases", repository + "/blob/main/install-latest-release.sh"},
+                            hrefs,
+                        )
                     elif topic == pi_guide:
                         self.assertLessEqual(topic_sections[topic], page.ids)
                         self.assertIn("Raspberry Pi", page.title)
                         self.assertIn(f"install-latest-release.sh --repo {identity['release_repository']} --check-only", source)
                         self.assertIn('df -h "$HOME"', source)
                         self.assertEqual(page.section_assets["console"], [example_path + "pi-first-task.png"])
+                        record = "pi_aarch64_release.md" if locale == "en" else "pi_aarch64_release.zh-CN.md"
+                        self.assertLessEqual({repository + "/releases", f"{repository}/blob/main/docs/{record}"}, hrefs)
                     elif not topic:
                         official_label = "Official Website" if locale == "en" else "官方网站"
                         self.assertTrue(page.title.startswith(f"{brand} {official_label} | "))
@@ -297,7 +303,14 @@ class ProjectSiteTest(unittest.TestCase):
                         )
                         for section_id in example_sections:
                             self.assertEqual(page.section_assets[section_id], example_images[section_id])
-                        hrefs = {link["href"] for link in page.links}
+                        self.assertLessEqual(
+                            {
+                                install_guide + "#package-size",
+                                repository + "/blob/main/install-latest-release.sh",
+                                repository + "/blob/main/configs/product_identity.toml",
+                            },
+                            hrefs,
+                        )
                         self.assertLessEqual(set(topic_sections), hrefs)
                         self.assertLessEqual({f"skills/#{name}" for name in skill_examples}, hrefs)
                         self.assertIn("rag/#scenarios", hrefs)

@@ -176,7 +176,7 @@
   </div>
   <section id="install" class="install" aria-labelledby="install-heading">
     <h2 id="install-heading">安装到你的设备</h2>
-    <p>选择设备查看对应的安装说明。安装后打开网页控制台配置模型，就可以发送第一条消息。</p>
+    <p>安装 $brand 时，请使用 $release_repository 仓库中的 <a href="$repo/blob/main/install-latest-release.sh"><code>install-latest-release.sh</code></a>。先在目标设备上用 <code>--check-only</code> 查看与操作系统和处理器匹配的发布包。正式安装时，脚本会校验签名，再启动服务。</p>
     <fieldset class="platform-picker">
       <legend>设备平台</legend>
       <input type="radio" id="install-pi" name="install-platform" checked>
@@ -200,7 +200,8 @@
     <p>你可以在网页控制台选择模型。项目提供了 DeepSeek、通义千问（Qwen）、MiniMax、OpenAI 和 Anthropic 等服务的配置。智能体运行在自己的设备上。选择云端模型时，模型请求会发送到相应服务商的接口。</p>
     <p><a href="$repo/blob/main/configs/config.toml">查看仓库里的模型服务配置</a></p>
     <h3 id="source-and-license">$brand 的中文官网在哪里？从哪里下载？</h3>
-    <p>$brand 官方网页的中文入口是 <a href="$canonical">$canonical</a>。$owner 在 GitHub 仓库 <a href="$repo">$release_repository</a> 维护源码。你可以下载适合设备的<a href="$repo/releases">签名安装包</a>，并按<a href="installation/">中文安装指南</a>完成安装。</p>
+    <p>$brand 官方网页的中文入口是 <a href="$canonical">$canonical</a>。$owner 在 GitHub 仓库 <a href="$repo">$release_repository</a> 维护源码。官网域名和发布仓库都可以在<a href="$repo/blob/main/configs/product_identity.toml">项目身份配置</a>中核对。</p>
+    <p>首次安装请下载适合设备的<a href="$repo/releases">签名发布包</a>。中文安装指南说明了<a href="installation/#package-size">如何查看下载大小、预留磁盘空间，以及测量智能体执行任务时的内存占用</a>。</p>
     <p><a href="$repo/blob/main/LICENSE.zh-CN.md">项目许可证</a>允许个人学习、研究等非商业用途。商业使用需要事先获得著作权人的书面许可。</p>
   </section>
 </main>

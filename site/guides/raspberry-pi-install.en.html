@@ -1,6 +1,6 @@
     <p class="byline"><a href="$profile">Maintained by $owner</a></p>
     <h1 id="guide-title">Install $brand on Raspberry Pi</h1>
-    <p class="guide-intro">Install the signed ARM64 release on 64-bit Raspberry Pi OS, open the web console, and send your first message to the agent.</p>
+    <p class="guide-intro">On 64-bit Raspberry Pi OS, install $brand from <a href="$repo/releases">$release_repository releases</a>. Run <code>install-latest-release.sh</code> with <code>--check-only</code> on the Pi and look for a tag starting with <code>pi-aarch64-</code>. The instructions below take you from that check to your first message in the web console.</p>
     <nav class="guide-nav" aria-label="On this page">
       <a href="#requirements">Check requirements</a>
       <a href="#install">Download and install</a>
@@ -18,7 +18,7 @@ df -h "$$HOME"</code></pre>
       <ul>
         <li>The first two commands should return <code>aarch64</code> and <code>64</code>. If your system is 32-bit, use Raspberry Pi Imager to write Raspberry Pi OS (64-bit) to another card for a compatible Pi.</li>
         <li>The installer needs Python 3.11 or later, Bash, curl, tar, and OpenSSH’s <code>ssh-keygen</code>. If curl or <code>ssh-keygen</code> is missing on Raspberry Pi OS, run <code>sudo apt update</code> and <code>sudo apt install ca-certificates curl openssh-client</code>.</li>
-        <li>Check the free space on the last line. Leave room for the downloaded package, its extracted files, and the installed copy.</li>
+        <li>Compare the free space on the last line with the full archive in the selected release. Allow additional space for extraction and installation. See a <a href="$repo/blob/main/docs/pi_aarch64_release.md">versioned example of a full Pi package and its smaller update download</a>.</li>
       </ul>
       <p><a href="https://www.raspberrypi.com/documentation/computers/imager.html">Raspberry Pi Imager documentation</a></p>
     </section>

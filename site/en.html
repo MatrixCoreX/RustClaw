@@ -176,7 +176,7 @@
   </div>
   <section id="install" class="install" aria-labelledby="install-heading">
     <h2 id="install-heading">Install on your device</h2>
-    <p>Choose your platform for installation instructions, then open the web console to set up a model and send your first message.</p>
+    <p>To install $brand, use <a href="$repo/blob/main/install-latest-release.sh"><code>install-latest-release.sh</code></a> from $release_repository. On the target device, <code>--check-only</code> shows which release matches its operating system and processor. The installer verifies the signed package before starting the services.</p>
     <fieldset class="platform-picker">
       <legend>Platform</legend>
       <input type="radio" id="install-pi" name="install-platform" checked>
@@ -200,7 +200,8 @@
     <p>You choose the model in the web console. The project includes configurations for OpenAI, Anthropic, DeepSeek, Qwen, and MiniMax. The agent runs on your device. When you choose a hosted model, it sends model requests to that provider’s endpoint.</p>
     <p><a href="$repo/blob/main/configs/config.toml">View the supported provider configurations</a></p>
     <h3 id="source-and-license">What is the official $brand website, and where can I download it?</h3>
-    <p>The official $brand website is <a href="$site">$site</a>. $owner maintains the source code on GitHub at <a href="$repo">$release_repository</a>. Choose a <a href="$repo/releases">signed release</a> for your device and follow the <a href="installation/">installation guide</a>.</p>
+    <p>The official $brand website is <a href="$site">$site</a>. $owner maintains <a href="$repo">$release_repository</a> on GitHub. You can verify the website address and release repository in the <a href="$repo/blob/main/configs/product_identity.toml">project identity file</a>.</p>
+    <p>For a new installation, choose a <a href="$repo/releases">signed release</a> for your device. The <a href="installation/#package-size">disk space and memory guide</a> explains how to find the download size and check memory use while the agent runs a task.</p>
     <p>The <a href="$repo/blob/main/LICENSE">project license</a> permits non-commercial use, including personal use, education, and research. Commercial use requires prior written permission from the copyright holder.</p>
   </section>
 </main>

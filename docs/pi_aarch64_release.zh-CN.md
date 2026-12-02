@@ -1,10 +1,14 @@
 # Raspberry Pi aarch64 Release 包
 
-用户与部署 Agent 按[Release 安装说明](release_installation.zh-CN.md)安装签名预编译包，不在树莓派现场编译。下方构建和发布流程仅供维护者使用。
+## 在树莓派上安装
 
-Agent Runtime 可以通过 GitHub Actions 发布预编译树莓派包，树莓派无需本地运行 `cargo build`。
+首次在 64 位 Raspberry Pi OS 上安装时，请按[官网树莓派安装指南](https://rustclaw.matrixai.one/zh/raspberry-pi-install/)操作。先在树莓派上用 `--check-only` 运行 [install-latest-release.sh](../install-latest-release.sh)，确认所选版本标签以 `pi-aarch64-` 开头。指南给出了安装签名包和检查服务状态的命令。需要手动验签时，请参阅[发布包安装说明](release_installation.zh-CN.md)。
+
+以 [2026 年 12 月 1 日的树莓派版本](https://github.com/MatrixCoreX/RustClaw/releases/tag/pi-aarch64-2dcbe83a82e8)为例，首次安装所需的完整压缩包为 843,932,674 字节（约 805 MiB），已有安装使用的更新包为 212,187,512 字节（约 202 MiB）。解压还需要额外的磁盘空间。要测量执行任务时的内存占用，请参阅[运行时内存指南](architecture/runtime_memory_profile.md)。
 
 ## 构建与发布
+
+以下步骤供维护者通过 GitHub Actions 构建和发布预编译包。
 
 推荐命令：
 

@@ -17,7 +17,7 @@ PUBLIC_SITE_LINK = re.compile(
 )
 EN_HOMEPAGE_LINK = "[RustClaw official website](https://rustclaw.matrixai.one/)"
 ZH_HOMEPAGE_LINK = "[RustClaw 官方网页（中文）](https://rustclaw.matrixai.one/zh/)"
-README_HOME_LINKS = {
+PUBLIC_PROJECT_LINKS = {
     "README.md": (
         EN_HOMEPAGE_LINK,
         ZH_HOMEPAGE_LINK,
@@ -31,6 +31,14 @@ README_HOME_LINKS = {
         "[GitHub 发布列表](https://github.com/MatrixCoreX/RustClaw/releases)",
     ),
     "README_cn.md": (ZH_HOMEPAGE_LINK,),
+    "docs/pi_aarch64_release.md": (
+        "[Raspberry Pi installation guide](https://rustclaw.matrixai.one/raspberry-pi-install/)",
+        "[December 1, 2026 Pi release](https://github.com/MatrixCoreX/RustClaw/releases/tag/pi-aarch64-2dcbe83a82e8)",
+    ),
+    "docs/pi_aarch64_release.zh-CN.md": (
+        "[官网树莓派安装指南](https://rustclaw.matrixai.one/zh/raspberry-pi-install/)",
+        "[2026 年 12 月 1 日的树莓派版本](https://github.com/MatrixCoreX/RustClaw/releases/tag/pi-aarch64-2dcbe83a82e8)",
+    ),
 }
 COUPLED_SYMBOL = re.compile(
     r"\b(?:fn|struct|enum|type|mod|let|static|const)\s+[A-Za-z0-9_]*rustclaw",
@@ -91,8 +99,8 @@ def is_code_file(relative: Path) -> bool:
 
 
 def classify(relative: str, line: str) -> str | None:
-    # Match the complete label and destination for each public README entry.
-    for link in README_HOME_LINKS.get(relative, ()):
+    # Match the complete label and destination for each public project reference.
+    for link in PUBLIC_PROJECT_LINKS.get(relative, ()):
         line = line.replace(link, "")
     if relative in {"README.md", "README.zh-CN.md"}:
         # These are public repository entry points for the MatrixCoreX project.
@@ -175,7 +183,7 @@ def self_test() -> int:
     anchored_guide = "[Ubuntu](https://rustclaw.matrixai.one/zh/installation/#ubuntu)"
     assert classify("README.zh-CN.md", anchored_guide) is None
     assert classify("README.zh-CN.md", anchored_guide.replace("#ubuntu", "#unknown")) == "unclassified"
-    for path, links in README_HOME_LINKS.items():
+    for path, links in PUBLIC_PROJECT_LINKS.items():
         for link in links:
             assert classify(path, link) is None
             assert classify(path, link + " rustclaw-service") == "unclassified"
