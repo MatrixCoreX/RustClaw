@@ -24,6 +24,8 @@ fn coding_checks_cover_real_toolchain_commands_with_literal_arguments() {
         "CI=1 cd 'my repository' && /usr/bin/cargo test -p demo",
         "pnpm run test:unit",
         "node --test test/*.test.mjs",
+        "uv run pytest tests/test_math.py",
+        "./gradlew test",
         "python3 'specs/test_math.py'",
     ] {
         assert!(is_test_command_token(command), "{command}");

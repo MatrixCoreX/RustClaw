@@ -402,8 +402,10 @@ fn observed_run_command(
             .as_ref()
             .and_then(Value::as_object)
             .and_then(|extra| {
-                extra.get("exit_code")?.as_i64()?;
-                string_field(extra, "command")
+                let exit = extra.get("exit_code")?.as_i64()?;
+                (exit != 0)
+                    .then(|| string_field(extra, "command"))
+                    .flatten()
             });
     }
     if let Some(output) = output {
@@ -421,6 +423,11 @@ fn observed_run_command(
         {
             return None;
         }
+        if let Some(exit) = map.get("exit_code").and_then(Value::as_i64) {
+            if (exit == 0) != (step.status == crate::executor::StepExecutionStatus::Ok) {
+                return None;
+            }
+        }
         return string_field(map, "command");
     }
     // Legacy journals stored the shell result header before command stdout.
@@ -434,7 +441,10 @@ fn observed_run_command(
         .trim_start()
         .strip_prefix("exit=")?
         .split_once(" command=")?;
-    exit.parse::<i32>().ok()?;
+    let exit = exit.parse::<i32>().ok()?;
+    if (exit == 0) != (step.status == crate::executor::StepExecutionStatus::Ok) {
+        return None;
+    }
     bounded_token(command)
 }
 

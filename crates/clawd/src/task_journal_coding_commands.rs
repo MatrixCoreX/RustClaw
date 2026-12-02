@@ -25,7 +25,7 @@ pub(super) fn is_test_command_token(command: &str) -> bool {
     verification_command_kind(command) == Some(VerificationKind::Test)
 }
 
-pub(super) fn is_verification_command_token(command: &str) -> bool {
+pub(crate) fn is_verification_command_token(command: &str) -> bool {
     verification_command_kind(command).is_some()
 }
 
@@ -58,7 +58,11 @@ fn verification_segment(words: &[String]) -> Option<VerificationKind> {
     {
         return None;
     }
-    match (program, args.as_slice()) {
+    let (program, args) = match (program, args.as_slice()) {
+        ("uv", ["run", program, rest @ ..]) => (*program, rest),
+        (program, args) => (program, args),
+    };
+    match (program, args) {
         ("cargo", ["test", rest @ ..]) if rest.contains(&"--no-run") => Some(Compile),
         ("cargo", ["test", ..] | ["nextest", "run", ..]) | ("go", ["test", ..]) | ("pytest", _) => {
             Some(Test)
@@ -80,6 +84,9 @@ fn verification_segment(words: &[String]) -> Option<VerificationKind> {
         ("npm" | "pnpm" | "yarn" | "bun", ["run", "build", ..])
         | ("pnpm" | "yarn" | "bun", ["build", ..]) => Some(Build),
         ("node", ["--test", ..]) => Some(Test),
+        ("make" | "just" | "mvn" | "gradle" | "gradlew", ["test", ..]) => Some(Test),
+        ("make" | "just", ["check", ..]) => Some(Compile),
+        ("make" | "gradle", ["build", ..]) => Some(Build),
         (program, ["-m", "pytest" | "unittest", ..]) if is_python(program) => Some(Test),
         (program, ["-m", "py_compile", ..]) if is_python(program) => Some(Compile),
         (program, [script, ..]) if is_python(program) && is_python_test_script(script) => {

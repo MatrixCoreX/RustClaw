@@ -425,6 +425,7 @@ fn shell_checks_with_masked_exit_do_not_get_a_successful_verdict() {
         "cargo test || true",
         "cargo test; echo done",
         "set +o pipefail && cargo test | tail",
+        "echo 'cargo test'",
     ] {
         assert!(
             !super::run_cmd_successful_exit_is_validation(command),
