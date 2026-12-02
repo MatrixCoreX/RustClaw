@@ -67,6 +67,19 @@ async fn submit_feishu_meeting_followup(
             Ok(_) => return StatusCode::NO_CONTENT,
             Err(_) => return StatusCode::SERVICE_UNAVAILABLE,
         };
+    let idempotency_key = event.idempotency_key(rule);
+    // Feishu may deliver the same Minutes with a new event ID. Acknowledge
+    // existing work before the ordinary per-user task limit is charged.
+    match crate::repo::submit::find_task_by_idempotency_key(
+        &state,
+        Some(&idempotency_key),
+        identity.user_id,
+        ChannelKind::Ui,
+    ) {
+        Ok(Some(_)) => return StatusCode::NO_CONTENT,
+        Ok(None) => {}
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE,
+    }
     let request = SubmitTaskRequest {
         user_id: Some(identity.user_id),
         chat_id: Some(identity.chat_id),
@@ -75,7 +88,7 @@ async fn submit_feishu_meeting_followup(
         external_user_id: None,
         external_chat_id: None,
         ingress: None,
-        idempotency_key: Some(event.idempotency_key(rule)),
+        idempotency_key: Some(idempotency_key),
         kind: TaskKind::RunSkill,
         payload: json!({
             "skill_name": "feishu_office",
