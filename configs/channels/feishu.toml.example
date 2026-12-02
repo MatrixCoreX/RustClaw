@@ -42,6 +42,8 @@ task_status_cards = false
 task_card_actions = false
 observed_event_types = []
 event_tenant_key = ""
+# 在该租户已订阅的指定会议生成妙记后，为已绑定的管理员准备私有待办草稿。
+meeting_followups = []
 task_workbench_url = ""
 # 群消息默认只有明确 @ 本应用机器人才会执行。可显式填写机器人的 open_id。
 group_require_mention = true

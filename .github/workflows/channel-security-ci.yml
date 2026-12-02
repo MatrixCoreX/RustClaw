@@ -57,11 +57,13 @@ jobs:
           cargo test --locked -p clawd --bin clawd channel_event_admission
           cargo test --locked -p clawd --bin clawd shared_open_platform_sender
           cargo test --locked -p clawd --bin clawd verified_feishu_reply
+          cargo test --locked -p clawd --bin clawd feishu_meeting_followups_tests
           cargo test --locked -p clawd --bin clawd channel_configuration_access_tests
           cargo test --locked -p clawd --bin clawd principal_identity_lifecycle_tests
           cargo test --locked -p clawd --bin clawd nni_
           cargo test --locked -p claw-core channel_http
           cargo test --locked -p claw-core feishu_topics_bind
+          cargo test --locked -p claw-core feishu_minutes_followups
       - name: Verify all native adapters and Web sessions
         run: >
           cargo test --locked -p webd -p wechatd -p telegramd -p feishud

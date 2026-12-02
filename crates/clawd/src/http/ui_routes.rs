@@ -178,6 +178,12 @@ pub(crate) fn build_ui_router() -> Router<AppState> {
         .route("/internal/channel/resolve", post(resolve_channel_binding))
         .route("/internal/channel/feishu/web-login", post(resolve_feishu_web_login))
         .route("/internal/channel/feishu/retry-source", post(resolve_feishu_retry_source))
+        .route(
+            "/internal/channel/feishu/meeting-followup",
+            post(submit_feishu_meeting_followup).layer(DefaultBodyLimit::max(
+                claw_core::feishu_meeting_followups::MAX_FOLLOWUP_EVENT_BYTES,
+            )),
+        )
         .route("/internal/channel/bind", post(bind_channel_key))
         .route(
             "/internal/channel/pending-request",
@@ -558,6 +564,7 @@ include!("ui_routes/nni_skill_gateway.rs");
 #[path = "ui_routes/pending_bound_files.rs"]
 mod pending_bound_files;
 include!("ui_routes/auth_feishu_bind.rs");
+include!("ui_routes/feishu_meeting_followups.rs");
 include!("ui_routes/channel_registration_transport.rs");
 include!("ui_routes/channel_registration_guard.rs");
 include!("ui_routes/channel_configuration_operations.rs");

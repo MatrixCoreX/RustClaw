@@ -12,6 +12,27 @@ use crate::db_init::DbPool;
 
 const RECEIPT_RETENTION_SECS: u64 = 7 * 24 * 60 * 60;
 
+pub(crate) fn has_active_feishu_event_lease(
+    pool: &DbPool,
+    account_id: &str,
+    event_id: &str,
+    payload: &[u8],
+    lease: &str,
+) -> anyhow::Result<bool> {
+    let db = pool.get()?;
+    let digest = claw_core::channel_event_admission::sha256_hex(payload);
+    Ok(db.query_row(
+        "SELECT EXISTS(
+             SELECT 1 FROM channel_ingress_event_receipts
+             WHERE channel='feishu' AND account_id=?1 AND provider_event_id=?2
+                   AND payload_sha256=?3 AND state='processing' AND lease_token=?4
+                   AND lease_expires_at_ts>?5
+         )",
+        params![account_id, event_id, digest, lease, crate::now_ts_u64() as i64],
+        |row| row.get(0),
+    )?)
+}
+
 const INIT_CHANNEL_EVENT_ADMISSION_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS channel_ingress_event_receipts (
     channel             TEXT NOT NULL,

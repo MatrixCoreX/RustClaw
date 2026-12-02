@@ -14,7 +14,8 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from operations import OPERATIONS
 from asset_files import DOWNLOAD, MAX_FILE_BYTES, UPLOAD, save_download, upload_form
 from errors import Failure
-from oauth_tokens import REFRESH_PATH, TOKEN, user_token
+from oauth_tokens import REFRESH_PATH, TOKEN, assert_provider_identity, user_token
+from meeting_drafts import drafts_from_transcript, preview_text, validate_preview_grant
 
 SKILL = "feishu_office"
 OPEN_API = "https://open.feishu.cn/open-apis"
@@ -316,7 +317,7 @@ def followup_payload(data, provider, token):
     return payload
 
 
-def result(request_id, action, *, data=None, error=None, artifact=None):
+def result(request_id, action, *, data=None, error=None, artifact=None, text="飞书操作成功。"):
     status = "error" if error else "ok"
     response = {"schema_version": 1, "source_skill": SKILL, "status": status, "action": action}
     if error:
@@ -329,7 +330,7 @@ def result(request_id, action, *, data=None, error=None, artifact=None):
             response["artifacts"] = [artifact]
     return {
         "request_id": request_id, "status": status,
-        "text": "" if error else "飞书操作成功。",
+        "text": "" if error else text,
         "error_text": f"飞书操作失败（{error.code}）。" if error else None,
         "extra": response,
     }
@@ -355,6 +356,8 @@ def handle(request, provider=provider_request, credentials=None):
         op = OPERATIONS[action]
         path, query, data = checked_request(action, op, args)
         connection = connection_for(name, request, action, op, credentials)
+        if action == "preview_minutes_followups":
+            validate_preview_grant(connection, data)
         data = prepare_scoped_write(action, connection, args.get("resource", {}), query, data)
         options = {}
         if op.identity == "project":
@@ -365,11 +368,11 @@ def handle(request, provider=provider_request, credentials=None):
             if not isinstance(projects, list) or args["resource"]["project_key"] not in projects:
                 raise Failure("operation_not_granted")
             options["project_user"] = project_user
-        if action in ("create_approval", "approve_approval_task"):
+        if action in ("create_approval", "approve_approval_task", "reject_approval_task"):
             bind_approval_actor(action, connection, query, data)
         if path.startswith("/helpdesk/v1/"):
             options["helpdesk"] = helpdesk_header(connection)
-        if action == "read_minutes_transcript":
+        if action in ("read_minutes_transcript", "preview_minutes_followups"):
             options["transcript"] = True
             query["file_format"] = "txt"
         try:
@@ -380,6 +383,8 @@ def handle(request, provider=provider_request, credentials=None):
         except (ValueError, OSError):
             raise Failure("workspace_attachment_unavailable") from None
         token = connection_token(name, connection, request["context"], provider)
+        if action == "preview_minutes_followups":
+            assert_provider_identity(connection, token, provider)
         if action == "create_minutes_followup":
             data = followup_payload(data, provider, token)
         try:
@@ -391,6 +396,11 @@ def handle(request, provider=provider_request, credentials=None):
                 raise Failure("write_outcome_unknown", provider_code=error.provider_code) from None
             raise
         value = envelope.get("data")
+        if action == "preview_minutes_followups":
+            drafts = drafts_from_transcript(value)
+            return result(request_id, action,
+                          data={"minute_token": args["resource"]["minute_token"], "drafts": drafts},
+                          text=preview_text(drafts))
         if action in DOWNLOAD:
             try:
                 artifact = save_download(request["context"], data, value)

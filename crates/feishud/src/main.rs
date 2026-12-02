@@ -175,6 +175,8 @@ struct FeishuSection {
     event_tenant_key: String,
     #[serde(default)]
     observed_event_types: Vec<String>,
+    #[serde(default)]
+    meeting_followups: Vec<claw_core::feishu_meeting_followups::MeetingFollowupRule>,
     #[serde(default = "default_group_require_mention")]
     group_require_mention: bool,
     #[serde(default)]
@@ -909,7 +911,8 @@ async fn admit_and_dispatch_event(
     let lease_token = response.lease_token.ok_or(
         claw_core::channel_event_admission::ChannelEventAdmissionClientError::InvalidResponse,
     )?;
-    let dispatch_succeeded = channel_events::observe_event(state.clone(), body).await;
+    let dispatch_succeeded =
+        channel_events::observe_event(state.clone(), body, raw_body, &lease_token).await;
     let finish = claw_core::channel_event_admission::ChannelEventFinishRequest {
         schema_version: claw_core::channel_event_admission::CHANNEL_EVENT_ADMISSION_SCHEMA_VERSION,
         channel: ChannelKind::Feishu,

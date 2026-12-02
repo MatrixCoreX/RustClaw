@@ -41,6 +41,7 @@ task_status_cards = false
 task_card_actions = false
 observed_event_types = []
 event_tenant_key = ""
+meeting_followups = []
 task_workbench_url = ""
 group_require_mention = true
 bot_open_id = ""

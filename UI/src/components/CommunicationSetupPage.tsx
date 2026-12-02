@@ -86,6 +86,7 @@ const feishuEventLabels: Record<string, readonly [string, string]> = {
   "approval.task.status_changed_v4": ["审批任务状态变更", "Approval task changed"],
   "task.task.update_user_access_v2": ["任务访问权限更新", "Task access updated"],
   "vc.meeting.recording_ready_v1": ["会议录制就绪", "Recording ready"],
+  "minutes.minute.generated_v1": ["会议妙记已生成", "Meeting Minutes generated"],
 };
 
 function FeishuDeliveryStatus({ status, lang, t }: { status: FeishuRuntimeStatus; lang: UiLanguage; t: Translate }) {

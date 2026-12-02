@@ -79,6 +79,59 @@ class FeishuOfficeTests(unittest.TestCase):
             response = self.call("read_document", resource={"document_id": harmful})
             self.assertEqual(response["extra"]["error_code"], "invalid_resource")
 
+    def test_meeting_drafts_verify_the_live_actor_and_retain_only_explicit_quotes(self):
+        identity = {"tenant_key": "tenant_fixture", "actor_open_id": "ou_fixture", "app_id": "cli_fixture"}
+        self.connections["mail"].update(identity)
+        args = {"connection": "mail", "resource": {"minute_token": "obcn_fixture"},
+                "data": {"tenant_key":"tenant_fixture","owner_open_id":"ou_fixture","app_id":"cli_fixture"}}
+
+        def office(method, path, **kwargs):
+            self.assertEqual(method, "GET")
+            self.assertEqual(kwargs["token"], "fixture-user")
+            if path == "/authen/v1/user_info":
+                return {"data": {"tenant_key":"tenant_fixture","open_id":"ou_fixture"}}
+            self.assertEqual(path, "/minutes/v1/minutes/obcn_fixture/transcript")
+            self.assertEqual(kwargs["query"], {"file_format":"txt"})
+            return {"data": {"transcript": (
+                "开场发言。\n"
+                "待办：小周周五前整理供应商清单。\n"
+                "待办：小周周五前整理供应商清单。\n"
+                "Action item: Review the test report tomorrow.\n"
+                "The meeting discussed a potential handoff."
+            )}}
+
+        self.provider.side_effect = office
+        result = self.call("preview_minutes_followups", **args)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["extra"]["data"]["drafts"], [
+            {"summary":"小周周五前整理供应商清单。","source_quote":"待办：小周周五前整理供应商清单。"},
+            {"summary":"Review the test report tomorrow.","source_quote":"Action item: Review the test report tomorrow."},
+        ])
+        self.assertEqual(self.provider.call_count, 2)
+
+        self.provider.reset_mock()
+        args["data"]["tenant_key"] = "other_tenant"
+        self.assertEqual(self.call("preview_minutes_followups", **args)["extra"]["error_code"], "meeting_followup_grant_mismatch")
+        self.provider.assert_not_called()
+
+        args["data"]["tenant_key"] = "tenant_fixture"
+        self.provider.side_effect = None
+        self.provider.return_value = {"data": {"tenant_key":"other_tenant","open_id":"ou_fixture"}}
+        result = self.call("preview_minutes_followups", **args)
+        self.assertEqual(result["extra"]["error_code"], "user_authorization_identity_mismatch")
+        self.provider.assert_called_once_with("GET", "/authen/v1/user_info", token="fixture-user")
+
+    def test_approval_rejection_binds_the_configured_actor_and_definition(self):
+        self.connections["work"].update(approval_actor_open_id="ou_fixture", approval_codes=["allowed_definition"])
+        payload = {"approval_code":"ungranted", "instance_code":"instance", "task_id":"task"}
+        self.assertEqual(self.call("reject_approval_task", data=payload)["extra"]["error_code"], "operation_not_granted")
+        self.provider.assert_not_called()
+        payload.update(approval_code="allowed_definition", comment="Needs the original invoice")
+        self.assertEqual(self.call("reject_approval_task", data=payload)["status"], "ok")
+        self.provider.assert_called_with("POST", "/approval/v4/tasks/reject",
+            query={"user_id_type":"open_id"}, token="fixture-tenant",
+            data={**payload, "user_id":"ou_fixture"})
+
     def test_base_record_requires_idempotency_key_and_reuses_it_for_replay(self):
         args = {"resource": {"app_token": "base_fixture", "table_id": "tbl_fixture"},
                 "data": {"fields": {"Headline": "Today"}}}

@@ -1,6 +1,11 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use claw_core::feishu_meeting_followups::{
+    MinutesGenerated, FOLLOWUP_LEASE_HEADER, FOLLOWUP_PATH, MAX_FOLLOWUP_EVENT_BYTES,
+    MINUTES_GENERATED_EVENT,
+};
+
 use super::*;
 
 pub(super) const MESSAGE: &str = "im.message.receive_v1";
@@ -14,6 +19,7 @@ pub(super) const OBSERVABLE: &[&str] = &[
     "approval.task.status_changed_v4",
     "task.task.update_user_access_v2",
     "vc.meeting.recording_ready_v1",
+    MINUTES_GENERATED_EVENT,
 ];
 
 #[derive(Default)]
@@ -36,10 +42,13 @@ pub(super) fn app_matches(section: &FeishuSection, value: &Value) -> bool {
 
 pub(super) fn subscriptions(section: &FeishuSection) -> impl Iterator<Item = &'static str> + '_ {
     OBSERVABLE.iter().copied().filter(|event| {
-        section
-            .observed_event_types
-            .iter()
-            .any(|name| name == event)
+        (*event == MINUTES_GENERATED_EVENT
+            && !section.event_tenant_key.is_empty()
+            && !section.meeting_followups.is_empty())
+            || section
+                .observed_event_types
+                .iter()
+                .any(|name| name == event)
     })
 }
 
@@ -55,7 +64,12 @@ impl Diagnostics {
     }
 }
 
-pub(super) async fn observe_event(state: AppState, body: Value) -> bool {
+pub(super) async fn observe_event(
+    state: AppState,
+    body: Value,
+    raw_body: &[u8],
+    lease_token: &str,
+) -> bool {
     let Some(event) = event_type(&body) else {
         return true;
     };
@@ -72,9 +86,45 @@ pub(super) async fn observe_event(state: AppState, body: Value) -> bool {
     if app_matches(&state.config.feishu, &body) {
         if let Some(kind) = subscriptions(&state.config.feishu).find(|kind| *kind == event) {
             state.diagnostics.record(kind);
+            if kind == MINUTES_GENERATED_EVENT {
+                return forward_meeting_followup(&state, raw_body, lease_token).await;
+            }
         }
     }
     true
+}
+
+async fn forward_meeting_followup(state: &AppState, body: &[u8], lease_token: &str) -> bool {
+    if body.len() > MAX_FOLLOWUP_EVENT_BYTES {
+        return true;
+    }
+    let section = &state.config.feishu;
+    let Ok(event) = serde_json::from_slice::<MinutesGenerated>(body) else {
+        return true;
+    };
+    if event
+        .eligible_rule(
+            &section.app_id,
+            &section.event_tenant_key,
+            &section.meeting_followups,
+        )
+        .is_none()
+    {
+        return true;
+    }
+    let url = format!(
+        "{}{FOLLOWUP_PATH}",
+        section.clawd_base_url.trim_end_matches('/')
+    );
+    let request = claw_core::channel_http::channel_control_post(&state.core_client, &url)
+        .header(FOLLOWUP_LEASE_HEADER, lease_token)
+        .header("content-type", "application/json")
+        .body(body.to_vec())
+        .timeout(Duration::from_secs(2));
+    request
+        .send()
+        .await
+        .is_ok_and(|response| response.status().is_success())
 }
 
 pub(super) async fn status(State(state): State<AppState>, headers: HeaderMap) -> Response {

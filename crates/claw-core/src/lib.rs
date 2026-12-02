@@ -10,6 +10,7 @@ pub mod channel_delivery_client;
 pub mod channel_delivery_tokens;
 pub mod channel_event_admission;
 pub mod channel_http;
+pub mod feishu_meeting_followups;
 pub mod channel_workspace;
 pub mod channel_i18n;
 pub mod channel_ingress;
