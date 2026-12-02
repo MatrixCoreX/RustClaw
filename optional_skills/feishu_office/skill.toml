@@ -33,7 +33,7 @@ smoke_args = { action = "capabilities" }
 [security]
 capability_policy_source = "registry"
 sandbox = "required"
-runtime_network = true
+runtime_network = false
 inherit_credentials = false
 
 [storage]

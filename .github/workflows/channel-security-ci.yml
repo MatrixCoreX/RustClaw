@@ -65,12 +65,6 @@ jobs:
         run: >
           cargo test --locked -p webd -p wechatd -p telegramd -p feishud
           -p larkd -p whatsappd -p whatsapp_webd -- --test-threads=2
-      - name: Verify Feishu Office admission and JSONL smoke
-        run: |
-          manifest=optional_skills/feishu_office/skill.toml
-          cargo run --locked -p agent-skill-sdk --bin skillctl -- validate "$manifest"
-          package_root="$(mktemp -d "$RUNNER_TEMP/feishu-office.XXXXXX")"
-          target/debug/skillctl protocol-test "$manifest" "$GITHUB_WORKSPACE" "$package_root"
 
   feishu-macos:
     runs-on: macos-15
@@ -144,3 +138,11 @@ jobs:
           python3 -m unittest discover -s optional_skills/media_download/tests
       - name: Verify Feishu Office API and permission contracts
         run: python3 -B -m unittest discover -s optional_skills/feishu_office/tests
+      - name: Verify Feishu Office admission and JSONL smoke
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap
+          manifest=optional_skills/feishu_office/skill.toml
+          cargo run --locked -p agent-skill-sdk --bin skillctl -- validate "$manifest"
+          package_root="$(mktemp -d "$RUNNER_TEMP/feishu-office.XXXXXX")"
+          target/debug/skillctl protocol-test "$manifest" "$GITHUB_WORKSPACE" "$package_root"

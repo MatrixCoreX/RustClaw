@@ -163,7 +163,10 @@ class FeishuOfficeTests(unittest.TestCase):
         self.assertIsInstance(factory.call_args.args[1], NoRedirect)
 
     def test_manifests_and_host_approval_match_the_implemented_operations(self):
-        manifest = tomllib.loads((PACKAGE / "skill.toml").read_text())["capability_request"]
+        package = tomllib.loads((PACKAGE / "skill.toml").read_text())
+        manifest = package["capability_request"]
+        self.assertFalse(package["security"]["runtime_network"])
+        self.assertTrue(manifest["permissions"]["network"])
         expected = {"capabilities", *OPERATIONS}
         self.assertEqual({cap["action"] for cap in manifest["capabilities"]}, expected)
         self.assertEqual(set(manifest["input_schema"]["properties"]["action"]["enum"]), expected)
