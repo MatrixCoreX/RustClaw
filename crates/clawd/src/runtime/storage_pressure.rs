@@ -10,8 +10,15 @@ pub(super) fn volume(
     available: Option<u64>,
     total: Option<u64>,
 ) -> StorageVolumeHealth {
-    let warning = (total.unwrap_or(0) / 100 * 3).max(2 * GIB);
-    let critical = (total.unwrap_or(0) / 100).max(GIB / 2);
+    let capacity = total.unwrap_or(0);
+    let warning = (capacity / 100 * 3).max(2 * GIB);
+    let critical = (capacity / 100).max(GIB / 2);
+    let (warning, critical) = if role == "temporary" {
+        // A dedicated tmpfs can be smaller than the absolute disk reserve.
+        (warning.min(capacity / 4), critical.min(capacity / 10))
+    } else {
+        (warning, critical)
+    };
     let state = match (available, total) {
         (Some(free), Some(total)) if total > 0 => {
             if free <= critical {

@@ -41,6 +41,19 @@ fn temporary_volume_reports_quota_exhaustion_despite_available_filesystem_space(
 }
 
 #[test]
+fn a_small_dedicated_temporary_volume_can_admit_writes() {
+    let capacity = 496 * 1024 * 1024;
+    assert_eq!(
+        volume("temporary", Some(capacity), Some(capacity)).state,
+        "normal",
+    );
+    assert_eq!(
+        volume("temporary", Some(capacity / 20), Some(capacity)).state,
+        "critical",
+    );
+}
+
+#[test]
 fn system_disk_is_monitored_independently_of_the_configured_temporary_directory() {
     let state = crate::AppState::test_default_with_fixture_provider();
     let snapshot = collect(&state);
