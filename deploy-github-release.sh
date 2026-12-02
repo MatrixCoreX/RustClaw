@@ -1446,8 +1446,8 @@ PY
     PACKAGE_MODE_ORIGINAL_MOVED=0
     die "release_package_activation_failed"
   fi
-  python3 "$BACKUP_RETENTION_TOOL" mark source "$BACKUP_ROOT" "$BACKUP_DIR"
   configure_bundled_toolchains "$ROOT_DIR"
+  python3 "$BACKUP_RETENTION_TOOL" mark source "$BACKUP_ROOT" "$BACKUP_DIR"
 
   if [[ -x "$ROOT_DIR/build-ui-nginx.sh" && -f "$ROOT_DIR/UI/dist/index.html" ]]; then
     "$ROOT_DIR/build-ui-nginx.sh" --copy-if-configured
