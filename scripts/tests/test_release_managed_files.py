@@ -26,9 +26,10 @@ class ReleaseManagedFilesTests(unittest.TestCase):
         self.installed = self.root / "installed"
         self.package = self.root / "package"
         self.work = self.root / "work"
-        self.backup = self.root / "backup"
+        self.backup = self.installed / ".release-backups" / "backup"
         for directory in (self.installed, self.package, self.work, self.backup):
-            directory.mkdir()
+            directory.mkdir(parents=True)
+        (self.package / "target/release").mkdir(parents=True)
         (self.root / "manifest.json").write_text(json.dumps({"release": {"commit": "a" * 40}}))
 
     def write(self, root, relative, content):
@@ -48,6 +49,7 @@ class ReleaseManagedFilesTests(unittest.TestCase):
             "ROOT_DIR": self.installed, "PACKAGE_DIR": self.package,
             "WORK_DIR": self.work, "BACKUP_DIR": self.backup,
             "MANIFEST_RECORD": self.root / "manifest.json",
+            "BACKUP_RETENTION_TOOL": ROOT / "scripts/release_backup_retention.py",
         }
         script = "set -euo pipefail\n" + "\n".join(
             f"{name}={shlex.quote(str(value))}" for name, value in variables.items()
