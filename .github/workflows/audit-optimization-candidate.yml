@@ -26,7 +26,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for check in skill_prompts model_input_surface agent_hook_runtime_contracts context_compaction_runtime_contracts execution_lifecycle_contracts product_identity_coupling skill_registry_parity skill_storage_ownership rag_contracts long_files cross_platform_contracts; do
+          for check in registry_policy_contracts channel_i18n_completeness channel_provider_error_contracts channel_thin_adapter_contracts skill_prompts model_input_surface agent_hook_runtime_contracts context_compaction_runtime_contracts execution_lifecycle_contracts product_identity_coupling skill_registry_parity skill_storage_ownership rag_contracts long_files cross_platform_contracts; do
             python3 "scripts/check_${check}.py"
           done
           python3 -m unittest discover -s scripts/tests -p 'test_release_backup_retention.py'

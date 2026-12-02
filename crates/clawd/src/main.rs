@@ -1554,18 +1554,7 @@ async fn run(allocator_tuning: runtime_memory::AllocatorTuning) -> anyhow::Resul
     // 仅在 unix + reload_on_sighup=true 时启用；其它 target / 显式禁用直接跳过。
     spawn_prompts_sighup_listener(state.clone(), config.prompts.clone());
 
-    let remote_port = config
-        .webd
-        .listen
-        .parse::<std::net::SocketAddr>()
-        .ok()
-        .filter(|address| {
-            config.webd.enabled
-                && config.webd.forward_x_forwarded
-                && address.ip() == std::net::Ipv4Addr::LOCALHOST
-        })
-        .map(|address| address.port());
-    remote_access::start(&state.skill_rt.workspace_root, remote_port);
+    remote_access::start(&state.skill_rt.workspace_root, &config.webd);
 
     let serve_result = axum::serve(listener, app).await;
     state.core.mcp_runtime.stop().await;
