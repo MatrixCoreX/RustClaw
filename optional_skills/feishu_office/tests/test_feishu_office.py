@@ -383,10 +383,15 @@ class FeishuOfficeTests(unittest.TestCase):
             exempt = {rule["action"] for rule in entry["confirmation_exempt_when"]}
             for action, op in OPERATIONS.items():
                 self.assertNotEqual(action in exempt, op.write)
-                self.assertEqual(policies[action]["requires_confirmation"], op.write)
-                self.assertEqual(policies[action]["external_publish"], op.write)
-                if op.write and op.method == "POST":
-                    self.assertEqual(policies[action]["idempotent"], bool(op.dedup))
+                policy = policies[action]
+                self.assertEqual(policy["requires_confirmation"], op.write)
+                self.assertEqual(policy["external_publish"], op.write)
+                if op.write or policy["effect"] == "mutate":
+                    self.assertFalse(policy["idempotent"])
+                    self.assertTrue(policy["once_per_task"])
+                    self.assertEqual(policy["dedup_scope"], "args")
+                if op.dedup and action != "create_minutes_followup":
+                    self.assertIn("idempotency_key", policy["required"])
 
     def test_skill_smoke_uses_single_json_response_without_network_or_credentials(self):
         completed = subprocess.run(
