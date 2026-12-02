@@ -134,6 +134,8 @@ printf '%s\n' '{"install_all_bundled_skills":true,"schema_version":1,"packages":
   > "$PACKAGE_DIR/prebuilt/bundled-skill-bootstrap-v1.json"
 cp "$ROOT_DIR/scripts/seed_bundled_skill_storage.py" \
   "$PACKAGE_DIR/scripts/seed_bundled_skill_storage.py"
+cp "$ROOT_DIR/scripts/release_backup_retention.py" \
+  "$PACKAGE_DIR/scripts/release_backup_retention.py"
 cp "$ROOT_DIR/scripts/shell_compat.sh" \
   "$PACKAGE_DIR/scripts/shell_compat.sh"
 cp "$ROOT_DIR/configs/product_identity.toml" \

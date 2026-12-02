@@ -30,6 +30,8 @@ jobs:
             python3 "scripts/check_${check}.py"
           done
           python3 -m unittest discover -s scripts/tests -p 'test_release_backup_retention.py'
+          python3 -m unittest discover -s scripts/tests -p 'test_release_bootstrap.py'
+          python3 desktop/tests/runtime_bundle_test.py
           bash scripts/deploy_github_release_tests.sh
       - name: Test media writer and browser regressions
         run: |
