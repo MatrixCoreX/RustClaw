@@ -51,5 +51,8 @@ def drafts_from_transcript(provider_data):
 def preview_text(drafts):
     if not drafts:
         return "妙记已检查，未找到带明确待办标记的原文。"
-    items = "\n".join(f"{i}. {item['summary']}" for i, item in enumerate(drafts, 1))
+    items = "\n".join(
+        f"{i}. {item['summary']}\n   原文：{item['source_quote']}"
+        for i, item in enumerate(drafts, 1)
+    )
     return f"已准备 {len(drafts)} 条会议待办草稿。\n{items}\n确认后可在飞书创建待办。"

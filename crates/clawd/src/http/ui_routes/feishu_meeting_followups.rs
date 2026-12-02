@@ -91,8 +91,12 @@ async fn submit_feishu_meeting_followup(
             },
         }),
     };
-    let (status, Json(result)) =
-        crate::submit_task(State(state), HeaderMap::new(), Json(request)).await;
+    let mut policy = HeaderMap::new();
+    policy.insert(
+        crate::task_execution_policy::EXECUTION_MODE_HEADER,
+        axum::http::HeaderValue::from_static("ask"),
+    );
+    let (status, Json(result)) = crate::submit_task(State(state), policy, Json(request)).await;
     if status.is_success() && result.ok && result.data.is_some() {
         StatusCode::NO_CONTENT
     } else if status == StatusCode::TOO_MANY_REQUESTS {

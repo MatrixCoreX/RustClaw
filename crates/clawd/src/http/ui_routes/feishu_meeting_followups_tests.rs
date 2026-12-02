@@ -54,7 +54,7 @@ connection = "minutes"
         let body = body(event_id);
         let claim = ChannelEventClaimRequest::new(
             ChannelKind::Feishu,
-            "cli_fixture".into(),
+            "cli_fixture",
             event_id.to_owned(),
             &body,
         );
@@ -110,4 +110,8 @@ connection = "minutes"
     assert_eq!(task["args"]["action"], "preview_minutes_followups");
     assert_eq!(task["args"]["resource"]["minute_token"], "obcn_fixture");
     assert_eq!(task["args"]["data"]["owner_open_id"], "ou_fixture");
+    assert_eq!(
+        task[crate::task_execution_policy::POLICY_PAYLOAD_FIELD]["mode"],
+        "ask"
+    );
 }
