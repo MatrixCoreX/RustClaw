@@ -36,6 +36,7 @@ Current repository highlights:
   Logs, Learning / Maintenance, and optional admin-only NNI, Assets, and Bancor+
   pages
 - Raspberry Pi / small-screen desktop app in `pi_app/`
+- [Desktop client and documentation](https://github.com/MatrixCoreX/Agent-Desktop)
 - shared Linux/macOS runtime contracts, with fail-closed Bubblewrap and
   Seatbelt process isolation selected through a machine-configured backend
 

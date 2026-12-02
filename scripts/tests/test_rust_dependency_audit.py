@@ -82,10 +82,6 @@ class AuditReportTest(unittest.TestCase):
         audit_loop = text.split("for lockfile in ", 1)[1].split("; do", 1)[0]
         for lockfile in (
             "Cargo.lock",
-            "desktop/Cargo.lock",
-            "desktop/platforms/windows/worker/Cargo.lock",
-            "desktop/scripts/identity/Cargo.lock",
-            "desktop/test-support/platform-check/Cargo.lock",
             "llm-relay-server/Cargo.lock",
         ):
             self.assertIn(lockfile, audit_loop.split())

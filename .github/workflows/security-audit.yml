@@ -10,10 +10,6 @@ name: Security Audit
       - UI/package.json
       - UI/package-lock.json
       - UI/test/mermaid-rendering.browser.mjs
-      - desktop/package.json
-      - desktop/package-lock.json
-      - "desktop/**/Cargo.toml"
-      - "desktop/**/Cargo.lock"
       - llm-relay-server/Cargo.toml
       - llm-relay-server/Cargo.lock
       - services/wa-web-bridge/package.json
@@ -32,10 +28,6 @@ name: Security Audit
       - UI/package.json
       - UI/package-lock.json
       - UI/test/mermaid-rendering.browser.mjs
-      - desktop/package.json
-      - desktop/package-lock.json
-      - "desktop/**/Cargo.toml"
-      - "desktop/**/Cargo.lock"
       - llm-relay-server/Cargo.toml
       - llm-relay-server/Cargo.lock
       - services/wa-web-bridge/package.json
@@ -80,10 +72,6 @@ jobs:
           result=0
           for lockfile in \
             Cargo.lock \
-            desktop/Cargo.lock \
-            desktop/platforms/windows/worker/Cargo.lock \
-            desktop/scripts/identity/Cargo.lock \
-            desktop/test-support/platform-check/Cargo.lock \
             llm-relay-server/Cargo.lock; do
             test -s "$GITHUB_WORKSPACE/$lockfile"
             report="$RUNNER_TEMP/rustsec-audit/$lockfile"
@@ -114,8 +102,6 @@ jobs:
         include:
           - component: UI
             directory: UI
-          - component: Desktop
-            directory: desktop
           - component: WhatsApp Web bridge
             directory: services/wa-web-bridge
     defaults:
@@ -168,12 +154,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - component: Desktop
-            os: macos-15
-            command: cargo test --locked --manifest-path desktop/Cargo.toml --no-default-features
-          - component: Desktop Windows worker
-            os: windows-2022
-            command: cargo check --locked --manifest-path desktop/platforms/windows/worker/Cargo.toml
           - component: LLM Relay
             os: ubuntu-22.04
             command: cargo test --locked --manifest-path llm-relay-server/Cargo.toml

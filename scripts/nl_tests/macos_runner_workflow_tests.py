@@ -14,8 +14,7 @@ EXPECTED = (
      "${{ inputs.architecture == 'x86_64' && 'macos-15-intel' || 'macos-15' }}", "13.0"),
     ("release-python-wheels.yml", "macos-wheels",
      "${{ startsWith(inputs.target, 'aarch64') && 'macos-15' || 'macos-15-intel' }}", "13.0"),
-    ("desktop-native.yml", "desktop",
-     "${{ matrix.platform == 'windows-x64' && 'windows-2022' || matrix.platform == 'macos-arm64' && 'macos-15' || 'macos-15-intel' }}", "13.0"),
+
 )
 
 
@@ -1902,7 +1901,7 @@ class MacosRunnerWorkflowTests(unittest.TestCase):
         stage = named["Stage the production web UI artifact"]
         upload = named["Upload the verified production web UI"]
         self.assertLess(steps.index(named["Test, typecheck and build UI"]), steps.index(stage))
-        self.assertLess(steps.index(stage), steps.index(named["Verify shared desktop UI transport and build"]))
+        self.assertLess(steps.index(stage), steps.index(named["Verify product identity isolation"]))
         self.assertLess(steps.index(named["Stress QR scope commits without provider calls"]), steps.index(upload))
         self.assertEqual(stage["if"], "${{ runner.os == 'Linux' }}")
         self.assertEqual(upload["if"], stage["if"])

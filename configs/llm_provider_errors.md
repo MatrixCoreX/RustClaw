@@ -156,8 +156,8 @@ Retry-After 后不额外请求、正常文本/native/stream 回归。测试结�
 - `check_historical_hardcoded_language.py --fail-on-runtime --fail-on-ui-visible` 未通过：
   既有 `agent_engine/capability_result_synthesis.rs` 的 4 处音频转写多语言标签。
   本轮未修改该文件；新增 provider 错误消息只有机器 token。
-- 产品命名检查自测通过，但全仓 inventory 被
-  `desktop/docs/wallet-platform-validation-20260912.md` 两个既有仓库 URL 阻挡；没有改动该文件。
+- 产品命名检查自测通过，当次全仓 inventory 被桌面验收说明中的两个既有仓库 URL 阻挡。
+  [桌面验收说明](https://github.com/MatrixCoreX/Agent-Desktop/blob/main/desktop/docs/wallet-platform-validation-20260912.md)
 - 已执行 `cargo check -p clawd --bin clawd --target aarch64-apple-darwin -j 8`，
   在 ring/aws-lc-sys 的 C 编译阶段失败：当前 GNU cc 不支持 `-arch` /
   `-mmacosx-version-min` 等 Apple 参数。缺少可用 Apple C 交叉工具链，本轮不能声称 macOS

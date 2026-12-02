@@ -12,7 +12,6 @@ name: UI and signed browser reliability
   pull_request:
     paths:
       - "UI/**"
-      - "desktop/**"
       - "scripts/prepare_macos_ci_browser.py"
       - "scripts/tests/test_prepare_macos_ci_browser.py"
       - "scripts/macos-system-browser.sh"
@@ -25,7 +24,6 @@ name: UI and signed browser reliability
     branches: [main]
     paths:
       - "UI/**"
-      - "desktop/**"
       - "scripts/prepare_macos_ci_browser.py"
       - "scripts/tests/test_prepare_macos_ci_browser.py"
       - "scripts/macos-system-browser.sh"
@@ -113,12 +111,8 @@ jobs:
           printf '%s\n' "$GITHUB_SHA" > UI/dist/.agent-ui-source-commit
           tar -czf "$artifact_root/$archive_name" -C UI dist
           (cd "$artifact_root" && sha256sum "$archive_name" > "$archive_name.sha256")
-      - name: Verify shared desktop UI transport and build
+      - name: Verify product identity isolation
         run: |
-          npm ci --ignore-scripts --prefix desktop
-          npm run lint --prefix desktop
-          npm test --prefix desktop
-          npm run build:ui --prefix desktop
           python3 scripts/check_product_identity_coupling.py --self-test
           python3 scripts/check_product_identity_coupling.py
       - name: Stress conversation scope without hiding failures

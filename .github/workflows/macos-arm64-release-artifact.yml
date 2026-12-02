@@ -51,6 +51,30 @@ jobs:
         with:
           ref: ${{ inputs.source_ref }}
 
+      - name: Read the pinned desktop source
+        id: desktop-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          source = json.loads(Path(".github/desktop-release-source.json").read_text())
+          if set(source) != {"repository", "commit"} or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", source["repository"]) or not re.fullmatch(r"[a-f0-9]{40}", source["commit"]):
+              raise SystemExit("invalid desktop source lock")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              for key, value in source.items():
+                  print(f"{key}={value}", file=output)
+          PY
+      - name: Check out the standalone desktop client
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ steps.desktop-source.outputs.repository }}
+          ref: ${{ steps.desktop-source.outputs.commit }}
+          path: .desktop-client
+          submodules: true
+          persist-credentials: false
+
       - name: Setup Rust toolchain
         shell: bash
         run: |
@@ -144,18 +168,18 @@ jobs:
           prefix-key: v1-rust-cargo-profiles
           workspaces: |
             . -> target
-            desktop -> target
-            desktop/scripts/identity -> ../../target/identity
+            .desktop-client/desktop -> target
+            .desktop-client/desktop/scripts/identity -> ../../target/identity
           env-vars: "CARGO CC CFLAGS CXX CMAKE RUST MACOSX_DEPLOYMENT_TARGET SDKROOT"
           cache-targets: "false"
           cache-directories: |
             target/debug
             target/release
-            desktop/target/debug
-            desktop/target/release
-            desktop/target/${{ env.RUST_TARGET }}/debug
-            desktop/target/${{ env.RUST_TARGET }}/release
-            desktop/target/identity/debug
+            .desktop-client/desktop/target/debug
+            .desktop-client/desktop/target/release
+            .desktop-client/desktop/target/${{ env.RUST_TARGET }}/debug
+            .desktop-client/desktop/target/${{ env.RUST_TARGET }}/release
+            .desktop-client/desktop/target/identity/debug
           cache-bin: "false"
           cache-on-failure: "false"
           save-if: ${{ github.event_name != 'pull_request' }}
@@ -376,24 +400,29 @@ jobs:
           APP_DESKTOP_RUNTIME_BUNDLE_DIR: ${{ github.workspace }}/dist-release
           APP_DESKTOP_RUNTIME_RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
           DESKTOP_NATIVE_TARGET: ${{ env.RUST_TARGET }}
+          APP_DESKTOP_RUNTIME_SOURCE_ROOT: ${{ github.workspace }}
+          APP_PRODUCT_IDENTITY_CONFIG: ${{ github.workspace }}/configs/product_identity.toml
+          DESKTOP_SOURCE_COMMIT: ${{ steps.desktop-source.outputs.commit }}
         run: |
           set -euo pipefail
           export APP_DESKTOP_BOOTSTRAP_PYTHON_ROOT="${APP_RELEASE_PYTHON_RUNTIME_ROOT:?standalone Python runtime missing}"
-          npm ci --prefix desktop
-          npm run build --prefix desktop -- --target "${RUST_TARGET}" --bundles app
-          app="desktop/target/${RUST_TARGET}/release/bundle/macos/agent-desktop.app"
+          [[ "$(git -C .desktop-client rev-parse HEAD)" == "$DESKTOP_SOURCE_COMMIT" ]]
+          npm ci --prefix .desktop-client/runtime/UI
+          npm ci --prefix .desktop-client/desktop
+          npm run build --prefix .desktop-client/desktop -- --target "${RUST_TARGET}" --bundles app
+          app=".desktop-client/desktop/target/${RUST_TARGET}/release/bundle/macos/agent-desktop.app"
           [[ -d "${app}" ]]
           [[ -f "${app}/Contents/Resources/embedded-runtime/bundle.json" ]]
           [[ -f "${app}/Contents/Resources/embedded-runtime/release/${{ steps.meta.outputs.package_name }}" ]]
           [[ -f "${app}/Contents/Resources/embedded-runtime/bootstrap/deploy-github-release.sh" ]]
           [[ -x "${app}/Contents/Resources/embedded-runtime/bootstrap/toolchains/python/bin/python3" ]]
           codesign --verify --deep --strict "${app}"
-          desktop_version="$(node -p "require('./desktop/package.json').version")"
+          desktop_version="$(node -p "require('./.desktop-client/desktop/package.json').version")"
           ditto -c -k --sequesterRsrc --keepParent "${app}" \
             "dist-release/agent-desktop_${desktop_version}_macos-${PACKAGE_ARCH}.app.zip"
           dmg="dist-release/agent-desktop_${desktop_version}_macos-${PACKAGE_ARCH}.dmg"
-          ./desktop/scripts/build-macos-dmg.sh "${app}" "${dmg}"
-          ./desktop/scripts/build-macos-pkg.sh \
+          ./.desktop-client/desktop/scripts/build-macos-dmg.sh "${app}" "${dmg}"
+          ./.desktop-client/desktop/scripts/build-macos-pkg.sh \
             "${app}" \
             "dist-release/${{ steps.meta.outputs.installer_name }}"
           (
@@ -407,7 +436,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          rm -rf target desktop/target release-wheel-bundles
+          rm -rf target .desktop-client/desktop/target release-wheel-bundles
           df -h .
 
       - name: Install-test PKG, bundled skills, and overwrite upgrade
@@ -424,7 +453,7 @@ jobs:
           app_identifier="$(python3 - <<'PY'
           import json
           from pathlib import Path
-          print(json.loads(Path("desktop/tauri.conf.json").read_text())["identifier"])
+          print(json.loads(Path(".desktop-client/desktop/tauri.conf.json").read_text())["identifier"])
           PY
           )"
           app_data="${HOME}/Library/Application Support/${app_identifier}"

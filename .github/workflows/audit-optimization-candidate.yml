@@ -32,7 +32,9 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_release_backup_retention.py'
           python3 -m unittest discover -s scripts/tests -p 'test_release_bootstrap.py'
           python3 -m unittest discover -s scripts/tests -p 'test_release_managed_files.py'
-          python3 desktop/tests/runtime_bundle_test.py
+          python3 -m unittest discover -s scripts/tests -p 'test_release_installation.py'
+          python3 -m unittest discover -s scripts/tests -p 'test_release_build_cache.py'
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_dependency_audit.py'
           bash scripts/deploy_github_release_tests.sh
       - name: Test media writer and browser regressions
         run: |
