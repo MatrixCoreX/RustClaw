@@ -1,0 +1,66 @@
+name: Remote access verification
+
+"on":
+  push:
+    branches: ["feature/remote-access-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    env:
+      CARGO_BUILD_JOBS: "3"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: linux-runtime-read
+          prefix-key: v1-rust-cargo-profiles
+          cache-targets: "false"
+          cache-directories: |
+            target/debug
+            target/release
+          cache-bin: "false"
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y protobuf-compiler pkg-config clang libclang-dev
+      - name: Verify console and product identity
+        run: |
+          npm ci --prefix UI
+          npm run lint --prefix UI
+          python3 scripts/check_product_identity_coupling.py --self-test
+          python3 scripts/check_product_identity_coupling.py
+          bash scripts/product_identity_tests.sh --with-ui
+      - name: Verify remote access and build the local runtime
+        run: |
+          cargo test --locked -p clawd --bin clawd remote_access::tests
+          cargo build --locked --release -p clawd --bin clawd
+      - name: Package the exact verified component
+        run: |
+          mkdir -p artifact/runtime
+          install -m 755 target/release/clawd artifact/runtime/clawd
+          printf '%s\n' "$GITHUB_SHA" > artifact/runtime/source-commit
+          (cd artifact/runtime && sha256sum clawd source-commit > SHA256SUMS)
+          tar -czf "artifact/remote-access-$GITHUB_SHA.tar.gz" -C artifact runtime
+      - uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661
+        with:
+          subject-path: artifact/remote-access-${{ github.sha }}.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: remote-access-runtime
+          path: artifact/remote-access-${{ github.sha }}.tar.gz
+          if-no-files-found: error

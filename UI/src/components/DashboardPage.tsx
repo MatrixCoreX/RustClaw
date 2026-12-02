@@ -44,6 +44,7 @@ import { SystemDependenciesPanel } from "./SystemDependenciesPanel";
 import { AgentPersonaCard } from "./AgentPersonaCard";
 import { LocalHttpsSetupPanel } from "./LocalHttpsSetupPanel";
 import { LocalMdnsPanel } from "./LocalMdnsPanel";
+import { RemoteAccessPanel } from "./RemoteAccessPanel";
 import { GitRemoteSetupPanel, type GitRemoteSetupPanelProps } from "./GitRemoteSetupPanel";
 import type {
   AgentConfigResponse,
@@ -79,11 +80,12 @@ const DASHBOARD_SECTION_IDS = new Set<DashboardSection>([
   "dependencies",
   "nni_navigation",
   "web",
+  "remote_access",
   "updates",
   "communications",
   "git",
 ]);
-const ADMIN_DASHBOARD_SECTION_IDS = new Set<DashboardSection>(["nni_navigation", "web"]);
+const ADMIN_DASHBOARD_SECTION_IDS = new Set<DashboardSection>(["nni_navigation", "web", "remote_access"]);
 
 export interface DashboardOnboardingStep {
   key: string;
@@ -383,6 +385,14 @@ export function DashboardPage({
         "Manage external WEBD access, nginx, and optional LAN HTTPS.",
       ),
       icon: <ServerCog className="h-4 w-4" />,
+      adminOnly: true,
+    },
+    {
+      key: "remote_access",
+      section: "remote_access",
+      label: t("远程访问", "Remote Access"),
+      description: t("通过 HTTPS 在外网使用这台设备。", "Access this device over HTTPS from another network."),
+      icon: <Network className="h-4 w-4" />,
       adminOnly: true,
     },
     {
@@ -1460,6 +1470,10 @@ export function DashboardPage({
           )}
           </section>
         </div>
+      ) : null}
+
+      {isAdminIdentity && activeDashboardSection === "remote_access" ? (
+        <RemoteAccessPanel apiFetch={apiFetch} t={t} />
       ) : null}
 
       {activeDashboardSection === "git" ? (

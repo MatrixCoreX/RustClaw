@@ -11,6 +11,7 @@ export type DashboardSection =
   | "dependencies"
   | "nni_navigation"
   | "web"
+  | "remote_access"
   | "updates"
   | "communications"
   | "git";

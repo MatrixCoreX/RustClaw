@@ -173,6 +173,8 @@ static WORKSPACE_UPDATE_CONTROL: OnceLock<Arc<Mutex<WorkspaceUpdateControl>>> = 
 
 pub(crate) fn build_ui_router() -> Router<AppState> {
     Router::new()
+        .route("/system/remote-access", get(remote_access_status).put(update_remote_access))
+        .route("/system/remote-access/key", post(create_remote_access_key))
         .route("/auth/ui-key/verify", post(verify_ui_key))
         .route("/auth/me", get(auth_me))
         .route("/internal/channel/resolve", post(resolve_channel_binding))
@@ -580,6 +582,7 @@ include!("ui_routes/service_control.rs");
 include!("ui_routes/workspace_update_git.rs");
 include!("ui_routes/workspace_update.rs");
 include!("ui_routes/workspace_nginx.rs");
+include!("ui_routes/remote_access.rs");
 include!("ui_routes/workspace_webd.rs");
 include!("ui_routes/health_skills_import.rs");
 include!("ui_routes/model_provider_config.rs");
