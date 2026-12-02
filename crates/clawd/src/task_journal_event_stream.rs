@@ -503,14 +503,13 @@ impl CodingEvidenceSignals {
         };
         let current_failures = current_failures(self);
         let current_failure_kinds = current_verification_failure_kinds(self);
-        json!({
+        let mut payload = json!({
             "schema_version": 2,
             "evidence_ref": "coding_evidence:summary",
             "projection_revision": self.projection_revision,
             "projection_step_count": self.projection_step_count,
             "projection_observation_count": self.projection_observation_count,
             "latest_verification_step_ref": self.verification.latest_verification_step_ref,
-            "latest_change_step_ref": self.verification.latest_change_step_ref,
             "evidence_refs": self.evidence_refs.iter().cloned().collect::<Vec<_>>(),
             "files_read_count": self.files_read.len(),
             "files_read": self.files_read.iter().cloned().collect::<Vec<_>>(),
@@ -538,7 +537,9 @@ impl CodingEvidenceSignals {
             "historical_verification_failure_kinds": self.verification_failure_kinds.iter().cloned().collect::<Vec<_>>(),
             "retry_count": self.retry_count,
             "unverified_risk": unverified_risk,
-        })
+        });
+        payload["latest_change_step_ref"] = json!(self.verification.latest_change_step_ref);
+        payload
     }
 
     fn to_contract_payload(&self) -> Value {
@@ -551,7 +552,7 @@ impl CodingEvidenceSignals {
         let final_diff_summary = self.diff_summaries.last().cloned().unwrap_or(Value::Null);
         let current_failures = current_failures(self);
         let current_failure_kinds = current_verification_failure_kinds(self);
-        json!({
+        let mut payload = json!({
             "schema_version": 2,
             "contract_ref": "coding_task_contract:summary",
             "evidence_ref": "coding_task_contract:summary",
@@ -559,7 +560,6 @@ impl CodingEvidenceSignals {
             "projection_step_count": self.projection_step_count,
             "projection_observation_count": self.projection_observation_count,
             "latest_verification_step_ref": self.verification.latest_verification_step_ref,
-            "latest_change_step_ref": self.verification.latest_change_step_ref,
             "evidence_refs": self.evidence_refs.iter().cloned().collect::<Vec<_>>(),
             "files_read_count": self.files_read.len(),
             "files_read": self.files_read.iter().cloned().collect::<Vec<_>>(),
@@ -594,7 +594,9 @@ impl CodingEvidenceSignals {
             "historical_verification_failure_kind_count": self.verification_failure_kinds.len(),
             "historical_verification_failure_kinds": self.verification_failure_kinds.iter().cloned().collect::<Vec<_>>(),
             "unverified_risk": unverified_risk,
-        })
+        });
+        payload["latest_change_step_ref"] = json!(self.verification.latest_change_step_ref);
+        payload
     }
 }
 
