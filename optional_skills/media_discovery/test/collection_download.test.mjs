@@ -83,6 +83,9 @@ test("rendered Kuaishou video is delivered once and the other saved post goes to
   assert.deepEqual(calls, [source]);
   assert.equal(result.extra.collection_download.requested, 1);
   assert.equal(result.extra.collection_download.items[0].item_id, "kuaishou:fixture001");
+  assert.deepEqual(result.extra.model_observation.collection_download, {
+    schema_version: 1, part: "rendered", requested: 1, succeeded: 1, failed: 0,
+  });
   assert.equal(result.extra.download_request.eligible_count, 2);
   assert.equal(result.extra.content_bundle.followup_policy.steps[0].input_value.length, 1);
   assert.equal(result.extra.content_bundle.followup_policy.steps[0].input_value[0].item_id, "kuaishou:fixture002");

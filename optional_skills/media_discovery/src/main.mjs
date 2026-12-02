@@ -543,20 +543,27 @@ async function runOnce(request, args, runtime = {}) {
     requested: true,
     eligible_count: posts.length,
   };
+  const renderedDownload = captured.length ? {
+    schema_version: 1, part: "rendered", requested: captured.length, succeeded: captured.length, failed: 0,
+  } : null;
   return success("run_once", {
     ...extra,
     ...(collectionError ? { collection_error_code: collectionError.message } : {}),
     download_request: downloadRequest,
     ...(policy ? { content_bundle: { followup_policy: policy } } : {}),
-    ...(captured.length ? {
+    ...(renderedDownload ? {
       artifacts: captured.map(post => browserOriginals.get(post.item_id)),
       delivery: { intent: "artifact", deliver_to_user: true },
       collection_download: {
-        schema_version: 1, part: "rendered", requested: captured.length, succeeded: captured.length, failed: 0,
+        ...renderedDownload,
         items: captured.map(post => ({ ...post, status: "succeeded", file_count: 1 })),
       },
     } : {}),
-    model_observation: { ...extra.model_observation, download_request: downloadRequest },
+    model_observation: {
+      ...extra.model_observation,
+      download_request: downloadRequest,
+      ...(renderedDownload ? { collection_download: renderedDownload } : {}),
+    },
   });
 }
 
