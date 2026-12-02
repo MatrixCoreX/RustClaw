@@ -86,7 +86,13 @@ pub(crate) async fn execute(
             "search" => {
                 let query =
                     serde_json::from_value(args).map_err(|_| error("task_files_invalid_args"))?;
-                search(&db, &owner.principal_id, query, crate::now_ts_u64())?
+                search(
+                    &db,
+                    &state.skill_rt.workspace_root,
+                    &owner.principal_id,
+                    query,
+                    crate::now_ts_u64(),
+                )?
             }
             "bundle" => {
                 let request =
@@ -109,7 +115,13 @@ pub(crate) async fn execute(
     .map_err(fail)
 }
 
-fn search(db: &Connection, owner: &str, search: Search, now: u64) -> Result<Value, FileError> {
+fn search(
+    db: &Connection,
+    delivery_root: &Path,
+    owner: &str,
+    search: Search,
+    now: u64,
+) -> Result<Value, FileError> {
     let from = search
         .from_ts
         .unwrap_or_else(|| now.saturating_sub(DEFAULT_HISTORY_SECONDS));
@@ -197,6 +209,9 @@ fn search(db: &Connection, owner: &str, search: Search, now: u64) -> Result<Valu
             continue;
         };
         if let Some(reference) = reference_for_manifest(&task, &manifest) {
+            if validated_delivery_artifact_path(delivery_root, &task, &manifest).is_none() {
+                continue;
+            }
             items.push(json!({
                 "artifact_ref": reference, "task_id": task, "created_at": created,
                 "filename": manifest.filename, "kind": manifest.kind, "mime_type": manifest.mime_type,

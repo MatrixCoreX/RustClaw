@@ -52,8 +52,16 @@ fn search_pages_within_a_task_and_never_crosses_owners() {
         &other,
         vec![manifest(&other, "a_three", "secret.mp4", b"xyz")],
     );
+    let root = tempfile::tempdir().unwrap();
+    let root_path = root.path().canonicalize().unwrap();
+    for (id, name, content) in [("a_one", "one.mp4", b"abc"), ("a_two", "two.mp4", b"def")] {
+        let path = crate::task_artifacts::delivery_artifact_path(&root_path, &mine, id, name);
+        crate::secure_workspace_fs::atomic_create_workspace_file(&root_path, &path, content)
+            .unwrap();
+    }
     let first = search(
         &db,
+        &root_path,
         "mine",
         Search {
             query: Some("穿搭".into()),
@@ -66,6 +74,7 @@ fn search_pages_within_a_task_and_never_crosses_owners() {
     assert_eq!(first["data"]["items"][0]["filename"], "one.mp4");
     let second = search(
         &db,
+        &root_path,
         "mine",
         Search {
             limit: Some(1),

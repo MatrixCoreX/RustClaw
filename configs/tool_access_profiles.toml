@@ -10,7 +10,7 @@ coding = [
   "skill:git_basic", "skill:process_basic", "skill:archive_basic", "skill:fs_search",
   "skill:health_check", "skill:log_analyze", "capability:service_control",
   "skill:task_control", "skill:doc_parse", "skill:transform", "skill:kb",
-  "skill:memory_store",
+  "skill:memory_store", "capability:artifact.search", "capability:artifact.bundle",
   "capability:image.preview_generate", "capability:audio.preview_synthesize",
   "capability:video.preview_generate", "capability:music.preview_generate",
   "capability:module.preview_install", "capability:schedule.preview",
@@ -26,7 +26,7 @@ messaging = ["skill:system_basic", "skill:memory_store"]
 read_only = [
   "skill:read_file", "skill:list_dir", "capability:filesystem.read_text_range",
   "capability:filesystem.list_entries", "capability:system.read_range",
-  "capability:system.inventory_dir", "capability:schedule.list",
+  "capability:system.inventory_dir", "capability:schedule.list", "capability:artifact.search",
 ]
 
 # Host-approved settings that a specific admitted skill may read in a personal workspace.

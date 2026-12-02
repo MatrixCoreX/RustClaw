@@ -127,8 +127,12 @@ export function AutomationWorkflowsPanel({ apiFetch, openTask, t }: Props) {
     let timer = 0;
     const refresh = async () => {
       try {
-        const response = await request<{ items: WorkflowRun[] }>(`/v1/workflows/${active}/runs`);
-        if (live) setRuns(response.items);
+        const response = await request<{ items: WorkflowRun[]; next_run_at: number | null }>(`/v1/workflows/${active}/runs`);
+        if (live) {
+          setRuns(response.items);
+          setItems((items) => items.map((item) => item.id === active
+            ? { ...item, next_run_at: response.next_run_at } : item));
+        }
       } catch (error) {
         if (live) setNotice(workflowNotice((error as Error).message, t));
       } finally {

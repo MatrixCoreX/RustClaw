@@ -14,6 +14,24 @@ A client or HTTP timeout does not by itself terminate a persisted task. Workers
 use fenced leases and heartbeats, while resumable work is represented by
 checkpoints and machine lifecycle fields.
 
+## Saved workflows
+
+Open **Task management → Workflows** to save a video search and packaging
+workflow. The template searches the signed-in account's previous deliveries,
+then attaches a ZIP to the packaging step's task report. Edit step inputs to
+use other installed, registry-backed capabilities.
+
+A run pins the workflow revision. Each step is a normal authorized task, and
+bindings select structured values or immutable artifact references from
+successful earlier steps. The supervisor observes terminal task records and
+enqueues the next step transactionally. Reusing a start or retry request ID
+returns the existing receipt.
+
+A retry keeps completed steps and starts again at the failed step when the
+capability is declared safe to repeat. External effects with an uncertain
+result require review in the task report. Recurring workflows use the
+authorizing account and allow one active run per saved workflow.
+
 ## Checkpoint Round History and Output Contracts
 
 `agent_loop_resume_state` retains the recorded `round_traces` alongside the output contract,

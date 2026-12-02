@@ -468,7 +468,14 @@ fn tick_schedules(state: &AppState, db: &mut Connection) -> Result<()> {
 pub(crate) fn runs(state: &AppState, owner: &str, workflow: Uuid) -> Result<Value> {
     let db = state.core.db.get()?;
     let workflow = workflow.to_string();
-    load_definition(&db, owner, &workflow)?;
+    let next_run_at = db
+        .query_row(
+            "SELECT next_run_at FROM saved_workflows WHERE owner=?1 AND id=?2",
+            params![owner, workflow],
+            |row| row.get::<_, Option<u64>>(0),
+        )
+        .optional()?
+        .ok_or_else(|| anyhow!("workflow_not_found"))?;
     let mut stmt = db.prepare("SELECT id FROM saved_workflow_runs WHERE workflow_id=?1 AND owner=?2 ORDER BY created_at DESC,rowid DESC LIMIT 20")?;
     let ids = stmt
         .query_map(params![workflow, owner], |row| row.get::<_, String>(0))?
@@ -477,7 +484,7 @@ pub(crate) fn runs(state: &AppState, owner: &str, workflow: Uuid) -> Result<Valu
         .iter()
         .map(|id| run_projection(&db, owner, id))
         .collect::<Result<Vec<_>>>()?;
-    Ok(json!({"schema_version":1,"items":items}))
+    Ok(json!({"schema_version":1,"items":items,"next_run_at":next_run_at}))
 }
 
 fn run_projection(db: &Connection, owner: &str, id: &str) -> Result<Value> {
