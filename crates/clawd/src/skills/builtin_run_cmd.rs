@@ -254,7 +254,7 @@ impl CommandRunSuccess {
         let complete = self.output_artifacts.is_none();
         serde_json::json!({
             "schema_version": 1,
-            "source": "run_cmd",
+            "source": crate::skills::RUN_COMMAND_SKILL,
             "status": "ok",
             "action": "exec",
             "command": command,
@@ -1011,7 +1011,7 @@ mv -f {} {}
     drop(child);
     Ok(serde_json::json!({
         "schema_version": 1,
-        "source": "run_cmd",
+        "source": crate::skills::RUN_COMMAND_SKILL,
         "action": "async_start",
         "status": "accepted",
         "job_id": job_id,

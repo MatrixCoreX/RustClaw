@@ -139,7 +139,10 @@ pub(crate) fn place_subprocess_in_own_process_group(_cmd: &mut Command) {}
 
 #[cfg(unix)]
 fn subprocess_group_target(pid: Option<u32>) -> Option<i32> {
-    i32::try_from(pid?).ok().filter(|pid| *pid > 1).map(|pid| -pid)
+    i32::try_from(pid?)
+        .ok()
+        .filter(|pid| *pid > 1)
+        .map(|pid| -pid)
 }
 
 #[cfg(unix)]
@@ -821,6 +824,8 @@ fn strip_user_visible_skill_error_fields(value: &mut Value) {
     }
 }
 
+pub(crate) const RUN_COMMAND_SKILL: &str = "run_cmd";
+
 pub(crate) fn is_observable_run_cmd_error(skill_name: &str, err: &str) -> bool {
     let Some(structured) = parse_structured_skill_error(err) else {
         return false;
@@ -830,7 +835,7 @@ pub(crate) fn is_observable_run_cmd_error(skill_name: &str, err: &str) -> bool {
     } else {
         structured.skill.as_str()
     };
-    effective_skill.eq_ignore_ascii_case("run_cmd")
+    effective_skill.eq_ignore_ascii_case(RUN_COMMAND_SKILL)
         && matches!(
             structured.error_code.as_str(),
             "nonzero_exit"
@@ -875,13 +880,17 @@ pub(crate) fn canonical_skill_name(name: &str) -> &str {
 
 fn task_tools_allowed(state: &AppState, task: Option<&ClaimedTask>, tokens: &[&str]) -> bool {
     let identity = match task.and_then(|task| task.user_key.as_deref()) {
-        Some(key) => match crate::resolve_auth_identity_by_key(state,key) {
+        Some(key) => match crate::resolve_auth_identity_by_key(state, key) {
             Ok(Some(identity)) => Some(identity),
             _ => return false,
         },
         None => None,
     };
-    state.skill_rt.tools_policy.allowed_for_identity(tokens, state.core.active_provider_type.as_deref(), identity.as_ref())
+    state.skill_rt.tools_policy.allowed_for_identity(
+        tokens,
+        state.core.active_provider_type.as_deref(),
+        identity.as_ref(),
+    )
 }
 
 fn current_task_auth_role(state: &AppState, task: &ClaimedTask) -> Option<String> {

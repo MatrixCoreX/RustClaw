@@ -157,10 +157,9 @@ impl CodingVerification {
             self.latest_verification_step_ref = None;
             self.outcome = None;
         }
-        if transition["skill"] == "run_cmd"
-            && transition["verification_command"]
-                .as_str()
-                .is_some_and(is_verification_command_token)
+        if transition["verification_command"]
+            .as_str()
+            .is_some_and(is_verification_command_token)
         {
             self.outcome = match status {
                 Some("ok") => Some("verified"),

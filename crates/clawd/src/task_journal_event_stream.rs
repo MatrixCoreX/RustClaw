@@ -808,7 +808,7 @@ fn collect_coding_evidence_value(
     }
     match value {
         Value::Object(map) => {
-            if map.get("source").and_then(Value::as_str) == Some("run_cmd") {
+            if map.get("source").and_then(Value::as_str) == Some(crate::skills::RUN_COMMAND_SKILL) {
                 // Command streams are diagnostic data. They cannot add
                 // executed commands, tests, or changed files to the journal.
                 if map.get("action").and_then(Value::as_str) == Some("exec") {

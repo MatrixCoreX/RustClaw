@@ -1,5 +1,7 @@
 use serde_json::{json, Map, Value};
 
+use crate::skills::RUN_COMMAND_SKILL;
+
 use super::task_journal_coding_commands::{is_test_command_token, is_verification_command_token};
 
 pub(super) fn coding_state_transition_observation(
@@ -30,14 +32,14 @@ pub(super) fn coding_state_transition_observation(
     }
     // Commands nested in result content and later stdout lines are diagnostic
     // material. Only the host command envelope can establish verification.
-    if step_result.skill == "run_cmd" {
+    if step_result.skill == RUN_COMMAND_SKILL {
         if let Some(command) = observed_run_command(step_result, parsed_output.as_ref()) {
             signals.verification_command =
                 is_verification_command_token(&command).then(|| command.clone());
             signals.command = Some(command);
         } else if parsed_output
             .as_ref()
-            .is_some_and(|value| value["source"] == "run_cmd")
+            .is_some_and(|value| value["source"] == RUN_COMMAND_SKILL)
         {
             signals.command = None;
         }
@@ -422,7 +424,7 @@ fn observed_run_command(
         if map
             .get("action")
             .and_then(Value::as_str)
-            .is_some_and(|action| !matches!(action, "exec" | "run_cmd"))
+            .is_some_and(|action| !matches!(action, "exec" | RUN_COMMAND_SKILL))
             || map.get("complete").and_then(Value::as_bool) == Some(false)
                 && map.get("exit_code").and_then(Value::as_i64).is_none()
         {
@@ -517,7 +519,7 @@ fn push_unique(out: &mut Vec<String>, value: String) {
 }
 
 fn should_collect_skill_phase(skill: &str) -> bool {
-    matches!(skill, "run_cmd" | "git_basic")
+    matches!(skill, RUN_COMMAND_SKILL | "git_basic")
 }
 
 fn coding_phase(
@@ -531,7 +533,7 @@ fn coding_phase(
             || !signals.completed_side_effect_refs.is_empty()
             || signals.checkpoint_kind.is_some()
             || signals.checkpoint_ref.is_some()
-            || (step_result.skill == "run_cmd" && signals.command.is_some())
+            || (step_result.skill == RUN_COMMAND_SKILL && signals.command.is_some())
         {
             "repair"
         } else if step_result.skill == "git_basic" || !signals.files_read.is_empty() {
