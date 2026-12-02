@@ -89,7 +89,6 @@ use crate::service::approval::v4::{
         P2ApprovalInstanceRejectedV4, P2ApprovalInstanceRejectedV4ProcessorImpl,
     },
 };
-use log::debug;
 use std::collections::HashMap;
 
 /// 事件分发处理器
@@ -129,23 +128,19 @@ impl EventDispatcherHandler {
 
     pub fn do_without_validation(&self, payload: Vec<u8>) -> anyhow::Result<()> {
         let mut context = serde_json::from_slice::<EventContext>(&payload)?;
-        debug!("{context:?}");
         if context.schema.is_some() {
             // 解析 v2 事件
+            let header = context.header.as_ref().ok_or_else(|| anyhow::anyhow!("event header missing"))?;
             context.schema = Some("p2".to_string());
-            context
-                .type_
-                .clone_from(&context.header.as_ref().unwrap().event_type);
-            context
-                .token
-                .clone_from(&context.header.as_ref().unwrap().token)
+            context.type_.clone_from(&header.event_type);
         } else if context.uuid.is_some() {
             // 解析 v1 事件
             context.schema = Some("p1".to_string());
-            context.type_ = context.event.get("type").map(|v| v.to_string());
+            context.type_ = context.event.get("type").and_then(|value| value.as_str()).map(str::to_owned);
         }
-
-        let handler_name = format!("{}.{}", context.schema.unwrap(), context.type_.unwrap());
+        let schema = context.schema.ok_or_else(|| anyhow::anyhow!("event schema missing"))?;
+        let event_type = context.type_.ok_or_else(|| anyhow::anyhow!("event type missing"))?;
+        let handler_name = format!("{schema}.{event_type}");
         self.emit(&handler_name, &payload)
     }
 }
@@ -209,11 +204,18 @@ impl EventDispatcherHandlerBuilder {
     /// The closure receives the event JSON bytes; use this when payload may contain null
     /// fields that would break strong-typed P2ImMessageReceiveV1 deserialization.
     #[cfg(feature = "im")]
-    pub fn register_p2_im_message_receive_v1_raw<F>(mut self, f: F) -> Result<Self, String>
+    pub fn register_p2_im_message_receive_v1_raw<F>(self, f: F) -> Result<Self, String>
     where
         F: Fn(&[u8]) -> anyhow::Result<()> + 'static + Sync + Send,
     {
-        let key = "p2.im.message.receive_v1".to_string();
+        self.register_p2_raw("im.message.receive_v1", f)
+    }
+
+    pub fn register_p2_raw<F>(mut self, event_type: &str, f: F) -> Result<Self, String>
+    where
+        F: Fn(&[u8]) -> anyhow::Result<()> + 'static + Sync + Send,
+    {
+        let key = format!("p2.{event_type}");
         if self.processor_map.contains_key(&key) {
             return Err(format!("processor already registered, type: {key}"));
         }

@@ -10,6 +10,7 @@ use reqwest::{Client, Url};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use super::card_actions::{Action, CardActionContext, CardOwner};
 use super::{feishu_t, get_tenant_access_token, FeishuConfig};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -57,15 +58,21 @@ impl Status {
 pub(super) struct TaskCard {
     task_id: Uuid,
     reply: Option<FeishuReplyAnchor>,
-    published: Option<(String, Status)>,
+    owner: Option<CardOwner>,
+    published: Option<(String, Status, Option<String>)>,
     failed: bool,
 }
 
 impl TaskCard {
-    pub(super) fn new(task_id: &str, reply: Option<FeishuReplyAnchor>) -> Option<Self> {
+    pub(super) fn new(
+        task_id: &str,
+        reply: Option<FeishuReplyAnchor>,
+        owner: Option<CardOwner>,
+    ) -> Option<Self> {
         Some(Self {
             task_id: Uuid::parse_str(task_id).ok()?,
             reply,
+            owner,
             published: None,
             failed: false,
         })
@@ -80,21 +87,27 @@ impl TaskCard {
         task: &TaskQueryResponse,
     ) {
         let status = Status::from_task(task);
+        let approval = (status == Status::Confirmation)
+            .then(|| pending_approval(task))
+            .flatten();
+        let approval_id = approval.map(|approval| approval.id);
         if self.failed
             || self
                 .published
                 .as_ref()
-                .is_some_and(|(_, old)| *old == status)
+                .is_some_and(|(_, old, old_approval)| {
+                    *old == status && old_approval.as_deref() == approval_id
+                })
         {
             return;
         }
         let result = tokio::time::timeout(
             Duration::from_secs(3),
-            self.publish(config, client, token_cache, chat_id, status),
+            self.publish(config, client, token_cache, chat_id, status, approval),
         )
         .await;
         if let Ok(Ok(message_id)) = result {
-            self.published = Some((message_id, status));
+            self.published = Some((message_id, status, approval_id.map(str::to_owned)));
         } else {
             // Terminal delivery still runs if the optional card cannot be sent.
             self.failed = true;
@@ -109,13 +122,20 @@ impl TaskCard {
         token_cache: &OpenPlatformTokenCache,
         chat_id: &str,
         status: Status,
+        approval: Option<PendingApproval<'_>>,
     ) -> Result<String, ()> {
         let token = get_tenant_access_token(&config.feishu, client, token_cache)
             .await
             .map_err(|_| ())?;
         let base = config.feishu.api_base_url.trim_end_matches('/');
-        let content = card_content(config, self.task_id, status).to_string();
-        let request = if let Some((message_id, _)) = self.published.as_ref() {
+        let actions = self.owner.as_ref().map(|owner| CardActionContext {
+            config,
+            owner,
+            chat_id,
+            task_id: self.task_id,
+        });
+        let content = card_content(config, self.task_id, status, actions, approval).to_string();
+        let request = if let Some((message_id, _, _)) = self.published.as_ref() {
             client
                 .patch(format!("{base}/open-apis/im/v1/messages/{message_id}"))
                 .json(&json!({ "content": content }))
@@ -141,7 +161,7 @@ impl TaskCard {
         let response = request.bearer_auth(token).send().await.map_err(|_| ())?;
         let status_code = response.status().as_u16();
         let response = response.text().await.map_err(|_| ())?;
-        if let Some((message_id, _)) = self.published.as_ref() {
+        if let Some((message_id, _, _)) = self.published.as_ref() {
             decode_open_platform_response(
                 OpenPlatformRegion::Feishu,
                 "update_task_card",
@@ -172,7 +192,77 @@ impl TaskCard {
     }
 }
 
-fn card_content(config: &FeishuConfig, task_id: Uuid, status: Status) -> Value {
+#[derive(Clone, Copy)]
+struct PendingApproval<'a> {
+    id: &'a str,
+    expires: u64,
+    detail: &'a Value,
+}
+
+fn pending_approval(task: &TaskQueryResponse) -> Option<PendingApproval<'_>> {
+    let detail = task
+        .result_json
+        .as_ref()?
+        .pointer("/resume_context/approval_request")?;
+    if detail.get("schema_version")?.as_u64()? != 1
+        || detail.get("status")?.as_str()? != "pending"
+        || detail.get("task_id")?.as_str()? != task.task_id
+    {
+        return None;
+    }
+    let id = detail
+        .get("request_id")?
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 128)?;
+    let expires = detail
+        .get("expires_at")?
+        .as_u64()
+        .filter(|&ts| ts > super::channel_events::now())?;
+    Some(PendingApproval {
+        id,
+        expires,
+        detail,
+    })
+}
+
+fn approval_preview(approval: PendingApproval<'_>) -> Option<String> {
+    let count = usize::try_from(approval.detail.get("action_count")?.as_u64()?).ok()?;
+    let targets = approval.detail.get("targets")?.as_array()?;
+    let previews = approval.detail.get("previews")?.as_array()?;
+    if !(1..=3).contains(&count) || targets.is_empty() || previews.len() != count {
+        return None;
+    }
+    let mut lines = Vec::new();
+    for preview in previews {
+        let action = preview.get("action_ref")?.as_str()?;
+        let fields = preview
+            .get("fields")?
+            .as_object()
+            .filter(|fields| !fields.is_empty())?;
+        if !preview.get("value_digests")?.as_object()?.is_empty() {
+            return None;
+        }
+        lines.push(format!("{action}  {}", serde_json::to_string(fields).ok()?));
+    }
+    let summary = format!(
+        "{}\n{}",
+        serde_json::to_string(targets).ok()?,
+        lines.join("\n")
+    );
+    (summary.chars().count() <= 520
+        && !summary
+            .chars()
+            .any(|character| character.is_control() && character != '\n'))
+    .then_some(summary)
+}
+
+fn card_content(
+    config: &FeishuConfig,
+    task_id: Uuid,
+    status: Status,
+    actions: Option<CardActionContext<'_>>,
+    approval: Option<PendingApproval<'_>>,
+) -> Value {
     let mut elements = vec![json!({
         "tag": "div",
         "text": {
@@ -180,16 +270,40 @@ fn card_content(config: &FeishuConfig, task_id: Uuid, status: Status) -> Value {
             "content": format!("{} {}", feishu_t(config, "feishu.card.task_id", "Task ID"), task_id),
         }
     })];
+    let mut buttons = Vec::new();
     if let Some(url) = workbench_url(&config.feishu.task_workbench_url, task_id) {
-        elements.push(json!({
-            "tag": "action",
-            "actions": [{
+        buttons.push(json!({
                 "tag": "button",
                 "text": {"tag": "plain_text", "content": feishu_t(config, "feishu.card.open_workbench", "Open task")},
                 "url": url.as_str(),
                 "type": "default",
-            }],
         }));
+    }
+    if let Some(actions) = actions.filter(|_| config.feishu.task_card_actions) {
+        if matches!(status, Status::Queued | Status::Running) {
+            buttons.extend(actions.button(Action::Cancel, None));
+        }
+        if let Some(approval) = approval.filter(|_| actions.owner.private_chat) {
+            let choices = approval
+                .detail
+                .get("allowed_decisions")
+                .and_then(Value::as_array);
+            let allowed = |name| {
+                choices
+                    .is_some_and(|choices| choices.iter().any(|value| value.as_str() == Some(name)))
+            };
+            let scope = Some((approval.id, approval.expires));
+            if let Some(detail) = approval_preview(approval).filter(|_| allowed("approve_once")) {
+                elements.push(json!({"tag":"div","text":{"tag":"plain_text","content":detail}}));
+                buttons.extend(actions.button(Action::ApproveOnce, scope));
+            }
+            if allowed("deny") {
+                buttons.extend(actions.button(Action::Deny, scope));
+            }
+        }
+    }
+    if !buttons.is_empty() {
+        elements.push(json!({"tag":"action", "actions":buttons}));
     }
     json!({
         "header": { "title": { "tag": "plain_text", "content": status.title(config) } },

@@ -5891,7 +5891,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum 0.7.9",
- "base64",
+ "base64 0.22.1",
  "claw-core",
  "futures-util",
  "reqwest 0.12.28",

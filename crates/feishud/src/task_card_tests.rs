@@ -13,7 +13,7 @@ fn task_card_links_only_to_an_authenticated_console_page() {
             ..FeishuSection::default()
         },
     };
-    let content = card_content(&config, Uuid::nil(), Status::Confirmation);
+    let content = card_content(&config, Uuid::nil(), Status::Confirmation, None, None);
     assert_eq!(content["header"]["title"]["content"], "Confirmation needed");
     assert_eq!(
         content["elements"][1]["actions"][0]["url"],
@@ -58,7 +58,7 @@ async fn task_card_posts_into_origin_thread_and_patches_only_changed_states() {
 
     let id = Uuid::new_v4().to_string();
     let anchor = FeishuReplyAnchor::sign("secret", "app", "chat", "user", "om_origin", true);
-    let mut card = TaskCard::new(&id, anchor).unwrap();
+    let mut card = TaskCard::new(&id, anchor, None).unwrap();
     let config = FeishuConfig {
         feishu: FeishuSection {
             api_base_url: format!("http://{address}"),

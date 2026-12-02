@@ -39,6 +39,9 @@ request_timeout_seconds = 30
 task_delivery_timeout_seconds = 600
 # 可选。发送并更新任务状态卡片，按钮可打开已登录的控制台。
 task_status_cards = false
+task_card_actions = false
+observed_event_types = []
+event_tenant_key = ""
 task_workbench_url = ""
 # 群消息默认只有明确 @ 本应用机器人才会执行。可显式填写机器人的 open_id。
 group_require_mention = true

@@ -54,6 +54,14 @@ impl LarkWsClient {
         config: std::sync::Arc<crate::core::config::Config>,
         event_handler: EventDispatcherHandler,
     ) -> WsClientResult<()> {
+        Self::open_on_connected(config, event_handler, || {}).await
+    }
+
+    pub async fn open_on_connected(
+        config: std::sync::Arc<crate::core::config::Config>,
+        event_handler: EventDispatcherHandler,
+        on_connected: impl FnOnce(),
+    ) -> WsClientResult<()> {
         let end_point = get_conn_url(&config).await?;
         let conn_url = end_point.url.ok_or(WsClientError::UnexpectedResponse)?;
         let client_config = end_point
@@ -75,7 +83,8 @@ impl LarkWsClient {
         }
 
         let (conn, _response) = connect_async(conn_url).await?;
-        info!("connected to {url}");
+        info!("connected to event provider");
+        on_connected();
 
         // 连接成功状态转换
         if let Err(e) = state_machine.handle_event(StateMachineEvent::ConnectionEstablished) {

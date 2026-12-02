@@ -127,6 +127,7 @@ async fn reopened_inbox_hands_original_payload_to_core_and_removes_completed_eve
             .unwrap(),
         token_cache: Arc::default(),
         bot_open_id: Arc::default(),
+        diagnostics: Arc::default(),
         workspace_root: directory.path().to_path_buf(),
         pending_key_bind_by_chat: Arc::default(),
     };

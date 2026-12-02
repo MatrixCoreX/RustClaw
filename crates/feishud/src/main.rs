@@ -35,6 +35,8 @@ use serde_json::{json, Value};
 use tracing::{debug, info, warn};
 
 mod binding_api;
+mod card_actions;
+mod channel_events;
 mod config_helpers;
 mod event_inbox;
 mod inbound_context;
@@ -113,6 +115,7 @@ struct AppState {
     /// Region/API/app-scoped tenant_access_token cache.
     token_cache: Arc<OpenPlatformTokenCache>,
     bot_open_id: Arc<tokio::sync::OnceCell<String>>,
+    diagnostics: Arc<channel_events::Diagnostics>,
     /// 工作区根目录（用于解析相对落盘路径）
     workspace_root: PathBuf,
     /// 未绑定用户等待 key 回填状态（按 chat_id）
@@ -165,7 +168,13 @@ struct FeishuSection {
     #[serde(default)]
     task_status_cards: bool,
     #[serde(default)]
+    task_card_actions: bool,
+    #[serde(default)]
     task_workbench_url: String,
+    #[serde(default)]
+    event_tenant_key: String,
+    #[serde(default)]
+    observed_event_types: Vec<String>,
     #[serde(default = "default_group_require_mention")]
     group_require_mention: bool,
     #[serde(default)]
@@ -898,7 +907,7 @@ async fn admit_and_dispatch_event(
     let lease_token = response.lease_token.ok_or(
         claw_core::channel_event_admission::ChannelEventAdmissionClientError::InvalidResponse,
     )?;
-    let dispatch_succeeded = dispatch_im_incoming_event(state.clone(), body).await;
+    let dispatch_succeeded = channel_events::observe_event(state.clone(), body).await;
     let finish = claw_core::channel_event_admission::ChannelEventFinishRequest {
         schema_version: claw_core::channel_event_admission::CHANNEL_EVENT_ADMISSION_SCHEMA_VERSION,
         channel: ChannelKind::Feishu,
@@ -1085,6 +1094,7 @@ async fn handle_text_message_to_clawd(
     let core_client = state.core_client.clone();
     let config = state.config.clone();
     let token_cache = state.token_cache.clone();
+    let diagnostics = state.diagnostics.clone();
     let poll_interval = Duration::from_millis(1500);
     let delivery_timeout_secs = state.config.feishu.task_delivery_timeout_seconds;
     let user_key_poll = user_key.clone();
@@ -1094,6 +1104,15 @@ async fn handle_text_message_to_clawd(
         .ingress
         .as_ref()
         .and_then(|ingress| ingress.feishu_reply_anchor.clone());
+    let card_owner = (create_status_card && config.feishu.task_card_actions)
+        .then(|| user_key.as_ref())
+        .flatten()
+        .filter(|_| !open_id.is_empty())
+        .map(|key| card_actions::CardOwner {
+            open_id: open_id.clone(),
+            key: key.clone(),
+            private_chat: reply_anchor.is_none(),
+        });
     let (task_id, owns_terminal_delivery) = if let Some(task_id) = existing_task_id {
         (task_id, true)
     } else {
@@ -1247,7 +1266,7 @@ async fn handle_text_message_to_clawd(
         let mut progress_projection =
             claw_core::channel_progress::ChannelProgressProjectionState::default();
         let mut status_card = create_status_card
-            .then(|| task_card::TaskCard::new(&task_id, reply_anchor))
+            .then(|| task_card::TaskCard::new(&task_id, reply_anchor, card_owner))
             .flatten();
         loop {
             let url = format!("{}/v1/tasks/{}", clawd_base, task_id);
@@ -1436,7 +1455,7 @@ async fn handle_text_message_to_clawd(
                 | TaskStatus::Canceled
                 | TaskStatus::Timeout => {
                     progress_projection.mark_terminal();
-                    request_unified_terminal_delivery(
+                    if request_unified_terminal_delivery(
                         "feishud",
                         &core_client,
                         &clawd_base,
@@ -1444,7 +1463,13 @@ async fn handle_text_message_to_clawd(
                         user_key_poll.as_deref(),
                         timeout_logged,
                     )
-                    .await;
+                    .await
+                    {
+                        diagnostics.last_delivery.store(
+                            channel_events::now(),
+                            std::sync::atomic::Ordering::Relaxed,
+                        );
+                    }
                     break;
                 }
             }
@@ -1460,13 +1485,13 @@ async fn request_unified_terminal_delivery(
     task_id: &str,
     user_key: Option<&str>,
     background: bool,
-) {
+) -> bool {
     let Some(user_key) = user_key.map(str::trim).filter(|value| !value.is_empty()) else {
         warn!(
             "{}: terminal delivery missing bound key task_id={}",
             daemon, task_id
         );
-        return;
+        return false;
     };
     let source = if background {
         claw_core::channel_delivery::ChannelDeliverySource::BackgroundCompletion
@@ -1482,10 +1507,10 @@ async fn request_unified_terminal_delivery(
     )
     .await
     {
-        Ok(result) if result.accepted => info!(
-            "{}: unified terminal delivery accepted task_id={} status={:?}",
-            daemon, task_id, result.status
-        ),
+        Ok(result) if result.accepted => {
+            info!("{}: unified terminal delivery accepted task_id={} status={:?}", daemon, task_id, result.status);
+            return result.delivered;
+        }
         Ok(result) => warn!(
             "{}: unified terminal delivery not accepted task_id={} status={:?} error_code={}",
             daemon,
@@ -1498,6 +1523,7 @@ async fn request_unified_terminal_delivery(
             daemon, task_id, error
         ),
     }
+    false
 }
 
 fn validate_webhook_security(section: &FeishuSection) -> anyhow::Result<()> {
@@ -1766,7 +1792,7 @@ async fn run_long_connection_loop(state: AppState) -> anyhow::Result<()> {
         &state.workspace_root,
         &app_id,
     )?);
-    tokio::spawn(event_inbox::drain(state, inbox.clone()));
+    tokio::spawn(event_inbox::drain(state.clone(), inbox.clone()));
     let mut backoff_secs = 5u64;
     const MAX_BACKOFF_SECS: u64 = 300;
 
@@ -1775,15 +1801,30 @@ async fn run_long_connection_loop(state: AppState) -> anyhow::Result<()> {
             "feishud: long connection starting (app_id={} base={})",
             app_id, api_base_url
         );
-        let handler = EventDispatcherHandler::builder()
+        let mut handler = EventDispatcherHandler::builder()
             .register_p2_im_message_receive_v1_raw({
                 let inbox = inbox.clone();
                 move |payload: &[u8]| inbox.enqueue_provider_payload(payload)
             })
-            .map_err(|e| anyhow::anyhow!("register_p2_im_message_receive_v1_raw: {}", e))?
-            .build();
+            .map_err(|e| anyhow::anyhow!("register_p2_im_message_receive_v1_raw: {}", e))?;
+        for event in channel_events::subscriptions(&state.config.feishu) {
+            let inbox = inbox.clone();
+            handler = handler.register_p2_raw(event, move |payload| inbox.enqueue_provider_payload(payload))
+                .map_err(anyhow::Error::msg)?;
+        }
+        if state.config.feishu.task_status_cards && state.config.feishu.task_card_actions {
+            let inbox = inbox.clone();
+            handler = handler.register_p2_raw(card_actions::EVENT_TYPE, move |payload| inbox.enqueue_provider_payload(payload))
+                .map_err(anyhow::Error::msg)?;
+        }
 
-        match LarkWsClient::open(lark_config.clone(), handler).await {
+        use std::sync::atomic::Ordering::Relaxed;
+        let connected = &state.diagnostics.connected;
+        let result = LarkWsClient::open_on_connected(lark_config.clone(), handler.build(), || {
+            connected.store(true, Relaxed);
+        }).await;
+        connected.store(false, Relaxed);
+        match result {
             Ok(()) => {
                 warn!("feishud: long connection closed normally, reconnecting");
             }
@@ -1853,6 +1894,7 @@ async fn main() -> anyhow::Result<()> {
         core_client,
         token_cache: Arc::new(OpenPlatformTokenCache::default()),
         bot_open_id: Arc::default(),
+        diagnostics: Arc::default(),
         workspace_root,
         pending_key_bind_by_chat: Arc::new(Mutex::new(HashSet::new())),
     };
@@ -1862,6 +1904,7 @@ async fn main() -> anyhow::Result<()> {
             validate_webhook_security(&config.feishu)?;
             let app = Router::new()
                 .route("/", post(callback_handler))
+                .route("/v1/internal/channel/feishu/status", get(channel_events::status))
                 .with_state(state);
             let listen = config
                 .feishu
@@ -1880,7 +1923,10 @@ async fn main() -> anyhow::Result<()> {
                 .listen
                 .parse::<std::net::SocketAddr>()
                 .map_err(|e| anyhow::anyhow!("listen address {}: {}", config.feishu.listen, e))?;
-            let health_app = Router::new().route("/health", get(|| async { "ok" }));
+            let health_app = Router::new()
+                .route("/health", get(|| async { "ok" }))
+                .route("/v1/internal/channel/feishu/status", get(channel_events::status))
+                .with_state(state.clone());
             let listener = tokio::net::TcpListener::bind(listen).await?;
             tokio::spawn(async move {
                 if let Err(err) = axum::serve(listener, health_app).await {
