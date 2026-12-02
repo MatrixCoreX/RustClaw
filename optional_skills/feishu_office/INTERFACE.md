@@ -12,7 +12,7 @@ To enable offline renewal, the host also provisions `app_id`, `app_secret`, `act
 
 `set_recording_viewer` requires an exact user in the connection's `recording_recipients`. `rename_department` requires an exact department in `writable_department_ids`. `create_minutes_followup` verifies the supplied quote in the original transcript before creating a task and requires any explicit assignee to be in `followup_assignees`. Read the transcript first, present the proposed tasks with their original quotes, and confirm each external write. The operation uses a deterministic provider key for retries within Feishu's idempotency window.
 
-`preview_minutes_followups` requires a user connection with matching `app_id`, `tenant_key`, and `actor_open_id`. It verifies the current provider identity, reads the transcript, and returns up to 12 drafts with exact source quotes for lines explicitly marked as action items. Drafts stay in the owner's console. Approving publication uses the separate `create_minutes_followup` operation.
+`preview_minutes_followups` requires a user connection with matching `app_id`, `tenant_key`, and `actor_open_id`. It verifies the current provider identity, reads the transcript, and returns up to 12 drafts with exact source quotes for lines explicitly marked as action items. Drafts stay in the owner's console. Approving publication uses the separate `create_minutes_followup` operation. `subscribe_minutes_events` and `unsubscribe_minutes_events` check the same identity and require confirmation. They change only that user's subscription to `minutes.minute.generated_v1`.
 
 For Help Desk, the connection also contains `helpdesk_id` and `helpdesk_token` granted by the same tenant. The JSON object is keyed by connection name. Each credential record has an `identity` of `tenant` or `user`, a positive `owner_user_id` from the console account, and an `actions` array of exact action names. Tenant records use `app_id` and `app_secret`. User records use `access_token` and integer `expires_at`.
 
@@ -77,6 +77,8 @@ Only `action` is needed to list capabilities. All operations take `connection`. 
 | `set_base_workflow_state` | either | app_token, workflow_id | — | !status:str |
 | `read_minutes_transcript` | either | minute_token | need_speaker:bool need_timestamp:bool | — |
 | `preview_minutes_followups` | user | minute_token | — | !tenant_key:str !owner_open_id:str !app_id:str |
+| `subscribe_minutes_events` | user | — | — | !tenant_key:str !owner_open_id:str !app_id:str |
+| `unsubscribe_minutes_events` | user | — | — | !tenant_key:str !owner_open_id:str !app_id:str |
 | `create_minutes_followup` | user | — | — | !minute_token:str !source_quote:str !summary:str assignee_open_id:str |
 | `get_okrs` | either | — | !okr_ids:list lang:str | — |
 | `upload_drive_file` | either | — | — | !file_path:str !parent_node:str file_name:str |

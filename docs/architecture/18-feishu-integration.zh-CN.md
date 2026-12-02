@@ -49,7 +49,7 @@
 
 ### 会议待办草稿
 
-管理员在飞书应用开启 `minutes.minute.generated_v1`，为对应用户订阅，并授予读取妙记转录和校验用户身份的权限。录制就绪事件用于状态诊断，生成妙记后才有可读取的妙记标识。 [飞书官方事件及接口模型](https://pkg.go.dev/github.com/larksuite/oapi-sdk-go/v3/service/minutes/v1)
+管理员在飞书应用开启 `minutes.minute.generated_v1`，并授予对应用户读取妙记转录、管理订阅和校验用户身份的权限。管理员可以通过办公能力发起订阅或退订，确认后调用飞书。录制就绪事件用于状态诊断，生成妙记后才有可读取的妙记标识。 [飞书官方事件及接口模型](https://pkg.go.dev/github.com/larksuite/oapi-sdk-go/v3/service/minutes/v1)
 
 在飞书渠道配置填写 `event_tenant_key`，再为每场会议添加一条 `[[feishu.meeting_followups]]`，包含会议 ID（`meeting_id`）、已绑定管理员的飞书 `owner_open_id` 和用户连接名称（`connection`）。通过宿主凭据配置授予该连接 `preview_minutes_followups`，并填写同一应用、租户与用户的 `app_id`、`tenant_key`、`actor_open_id`。修改后重启飞书接收服务。
 

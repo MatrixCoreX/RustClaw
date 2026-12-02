@@ -132,6 +132,28 @@ class FeishuOfficeTests(unittest.TestCase):
             query={"user_id_type":"open_id"}, token="fixture-tenant",
             data={**payload, "user_id":"ou_fixture"})
 
+    def test_minutes_subscription_only_changes_the_confirmed_users_minutes_event(self):
+        self.connections["mail"].update(tenant_key="tenant_fixture", actor_open_id="ou_fixture", app_id="cli_fixture")
+        data = {"tenant_key":"tenant_fixture","owner_open_id":"ou_fixture","app_id":"cli_fixture"}
+
+        def office(method, path, **kwargs):
+            if path == "/authen/v1/user_info":
+                return {"data": {"tenant_key":"tenant_fixture","open_id":"ou_fixture"}}
+            return {"data": {}}
+
+        self.provider.side_effect = office
+        for action, endpoint in [
+            ("subscribe_minutes_events", "subscription"),
+            ("unsubscribe_minutes_events", "unsubscription"),
+        ]:
+            self.assertEqual(self.call(action, connection="mail", data=data)["status"], "ok")
+            self.provider.assert_called_with("POST", f"/minutes/v1/minutes/{endpoint}", query={},
+                token="fixture-user", data={"event_type":"minutes.minute.generated_v1"})
+        self.provider.reset_mock()
+        denied = self.call("subscribe_minutes_events", connection="mail", data={**data, "event_type":"im.message.receive_v1"})
+        self.assertEqual(denied["extra"]["error_code"], "invalid_parameters")
+        self.provider.assert_not_called()
+
     def test_base_record_requires_idempotency_key_and_reuses_it_for_replay(self):
         args = {"resource": {"app_token": "base_fixture", "table_id": "tbl_fixture"},
                 "data": {"fields": {"Headline": "Today"}}}

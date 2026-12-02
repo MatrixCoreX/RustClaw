@@ -15,7 +15,7 @@ from operations import OPERATIONS
 from asset_files import DOWNLOAD, MAX_FILE_BYTES, UPLOAD, save_download, upload_form
 from errors import Failure
 from oauth_tokens import REFRESH_PATH, TOKEN, assert_provider_identity, user_token
-from meeting_drafts import drafts_from_transcript, preview_text, validate_preview_grant
+from meeting_drafts import drafts_from_transcript, preview_text, validate_meeting_grant
 
 SKILL = "feishu_office"
 OPEN_API = "https://open.feishu.cn/open-apis"
@@ -356,8 +356,10 @@ def handle(request, provider=provider_request, credentials=None):
         op = OPERATIONS[action]
         path, query, data = checked_request(action, op, args)
         connection = connection_for(name, request, action, op, credentials)
-        if action == "preview_minutes_followups":
-            validate_preview_grant(connection, data)
+        minutes_subscription = action in ("subscribe_minutes_events", "unsubscribe_minutes_events")
+        verify_minutes_identity = minutes_subscription or action == "preview_minutes_followups"
+        if verify_minutes_identity:
+            validate_meeting_grant(connection, data)
         data = prepare_scoped_write(action, connection, args.get("resource", {}), query, data)
         options = {}
         if op.identity == "project":
@@ -383,8 +385,10 @@ def handle(request, provider=provider_request, credentials=None):
         except (ValueError, OSError):
             raise Failure("workspace_attachment_unavailable") from None
         token = connection_token(name, connection, request["context"], provider)
-        if action == "preview_minutes_followups":
+        if verify_minutes_identity:
             assert_provider_identity(connection, token, provider)
+        if minutes_subscription:
+            data = {"event_type": "minutes.minute.generated_v1"}
         if action == "create_minutes_followup":
             data = followup_payload(data, provider, token)
         try:

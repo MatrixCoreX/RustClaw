@@ -13,7 +13,7 @@ ACTION_MARKER = re.compile(
 MAX_DRAFTS = 12
 
 
-def validate_preview_grant(connection, data):
+def validate_meeting_grant(connection, data):
     if any(
         not connection.get(field) or connection[field] != data[key]
         for field, key in (
