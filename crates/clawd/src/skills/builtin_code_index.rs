@@ -920,8 +920,13 @@ fn search_symbols(
     let query = required_machine_string(args, "query")?;
     let mode = optional_machine_string(args, "mode").unwrap_or("exact");
     validate_search_mode(mode)?;
+    let scope = code_query_path(args)?;
     let matches = all_definitions(index)
-        .filter(|(_, symbol)| symbol_matches(&symbol.name, query, mode))
+        .filter(|(path, symbol)| {
+            in_code_query_path(path, scope.as_deref())
+                && (symbol_matches(&symbol.name, query, mode)
+                    || symbol_matches(&symbol.qualified_name, query, mode))
+        })
         .map(|(path, symbol)| definition_value(path, symbol))
         .collect::<Vec<_>>();
     let (matches, page) = paginate_values(matches, args)?;
@@ -929,7 +934,7 @@ fn search_symbols(
         "search_symbols",
         index,
         refresh,
-        json!({"query": query, "mode": mode, "definitions": matches, "page": page}),
+        json!({"query": query, "mode": mode, "path": scope, "definitions": matches, "page": page}),
     ))
 }
 
@@ -939,8 +944,12 @@ fn find_definitions(
     refresh: &RefreshStats,
 ) -> Result<Value, CodeIndexError> {
     let symbol = required_machine_string(args, "symbol")?;
+    let scope = code_query_path(args)?;
     let definitions = all_definitions(index)
-        .filter(|(_, definition)| definition.name == symbol || definition.qualified_name == symbol)
+        .filter(|(path, definition)| {
+            in_code_query_path(path, scope.as_deref())
+                && (definition.name == symbol || definition.qualified_name == symbol)
+        })
         .map(|(path, definition)| definition_value(path, definition))
         .collect::<Vec<_>>();
     let (definitions, page) = paginate_values(definitions, args)?;
@@ -948,7 +957,7 @@ fn find_definitions(
         "find_definitions",
         index,
         refresh,
-        json!({"symbol": symbol, "definitions": definitions, "page": page}),
+        json!({"symbol": symbol, "path": scope, "definitions": definitions, "page": page}),
     ))
 }
 
@@ -958,8 +967,11 @@ fn find_references(
     refresh: &RefreshStats,
 ) -> Result<Value, CodeIndexError> {
     let symbol = required_machine_string(args, "symbol")?;
+    let scope = code_query_path(args)?;
     let references = all_references(index)
-        .filter(|(_, reference)| reference.name == symbol)
+        .filter(|(path, reference)| {
+            in_code_query_path(path, scope.as_deref()) && reference.name == symbol
+        })
         .map(|(path, reference)| reference_value(path, reference))
         .collect::<Vec<_>>();
     let (references, page) = paginate_values(references, args)?;
@@ -967,7 +979,7 @@ fn find_references(
         "find_references",
         index,
         refresh,
-        json!({"symbol": symbol, "references": references, "page": page}),
+        json!({"symbol": symbol, "path": scope, "references": references, "page": page}),
     ))
 }
 
@@ -976,9 +988,7 @@ fn list_tests(
     args: &JsonMap<String, Value>,
     refresh: &RefreshStats,
 ) -> Result<Value, CodeIndexError> {
-    let path_filter = optional_machine_string(args, "path")
-        .map(normalize_relative_path)
-        .transpose()?;
+    let path_filter = code_query_path(args)?;
     let symbol_filter = optional_machine_string(args, "symbol");
     let referenced_paths = symbol_filter.map(|symbol| {
         all_references(index)
@@ -989,10 +999,7 @@ fn list_tests(
     let tests = all_definitions(index)
         .filter(|(path, definition)| {
             definition.is_test
-                && path_filter
-                    .as_ref()
-                    .map(|filter| path.starts_with(filter))
-                    .unwrap_or(true)
+                && in_code_query_path(path, path_filter.as_deref())
                 && referenced_paths
                     .as_ref()
                     .map(|paths| paths.contains(*path))
@@ -1105,15 +1112,15 @@ fn retrieve_context(
         0,
         MAX_CONTEXT_LINES,
     )?;
+    let scope = code_query_path(args)?;
     let path_set = paths.iter().cloned().collect::<BTreeSet<_>>();
     let selected = all_definitions(index)
         .filter(|(path, definition)| {
-            (!symbols.is_empty()
-                && symbols.iter().any(|symbol| {
+            in_code_query_path(path, scope.as_deref())
+                && (symbols.iter().any(|symbol| {
                     symbol_matches(&definition.name, symbol, mode)
                         || symbol_matches(&definition.qualified_name, symbol, mode)
-                }))
-                || (!path_set.is_empty() && path_set.contains(*path))
+                }) || path_set.contains(*path))
         })
         .map(|(path, definition)| (path.to_string(), definition.clone()))
         .collect::<Vec<_>>();
@@ -1145,6 +1152,7 @@ fn retrieve_context(
         json!({
             "symbols": symbols,
             "paths": paths,
+            "path": scope,
             "mode": mode,
             "snippets": snippets,
             "related_tests": related_tests,
@@ -1387,6 +1395,16 @@ fn symbol_matches(value: &str, query: &str, mode: &str) -> bool {
         "contains" => value.contains(query),
         _ => false,
     }
+}
+
+fn code_query_path(args: &JsonMap<String, Value>) -> Result<Option<String>, CodeIndexError> {
+    optional_machine_string(args, "path")
+        .map(normalize_relative_path)
+        .transpose()
+}
+
+fn in_code_query_path(path: &str, scope: Option<&str>) -> bool {
+    scope.is_none_or(|scope| Path::new(path).starts_with(scope))
 }
 
 fn validate_search_mode(mode: &str) -> Result<(), CodeIndexError> {

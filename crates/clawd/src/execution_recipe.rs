@@ -1218,7 +1218,12 @@ fn explicit_exit_status_observation(output: &str) -> Option<ValidationObservatio
 }
 
 pub(crate) fn run_cmd_successful_exit_is_validation(command: &str) -> bool {
-    if !run_cmd_looks_validation(command) || command_declares_validation_sentinel(command) {
+    if !run_cmd_looks_validation(command)
+        || command_declares_validation_sentinel(command)
+        || !crate::task_journal::task_journal_coding_commands::command_exit_preserves_failures(
+            command,
+        )
+    {
         return false;
     }
     let lower = command.trim().to_ascii_lowercase();
@@ -1356,7 +1361,13 @@ fn assess_run_cmd_validation(command: &str, output: &str) -> ValidationObservati
         return ValidationObservation::Inconclusive;
     }
     if let Some(observation) = explicit_exit_status_observation(output) {
-        return observation;
+        if !matches!(observation, ValidationObservation::Passed)
+            || crate::task_journal::task_journal_coding_commands::command_exit_preserves_failures(
+                command,
+            )
+        {
+            return observation;
+        }
     }
     let command_lower = command.trim().to_ascii_lowercase();
     if command_lower.contains("systemctl is-active") {

@@ -7,7 +7,7 @@ mod decision_envelope;
 use self::decision_envelope::agent_loop_round_plan_contract_envelope_json;
 
 #[path = "task_journal_coding_commands.rs"]
-mod task_journal_coding_commands;
+pub(crate) mod task_journal_coding_commands;
 #[path = "task_journal_coding_state.rs"]
 mod task_journal_coding_state;
 #[path = "task_journal_coding_workflow.rs"]

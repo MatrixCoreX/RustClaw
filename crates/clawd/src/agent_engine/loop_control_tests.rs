@@ -610,6 +610,14 @@ fn latest_command_validation_closes_workflow_when_step_output_omits_command() {
         "global_step": 2,
     }));
     assert!(!coding_workflow_ready_for_model_finalization(&loop_state));
+
+    loop_state.latest_validation_result.as_mut().unwrap()["status"] = serde_json::json!("passed");
+    loop_state.executed_step_results.push(ok_step(
+        "step_3",
+        "fs_basic",
+        r#"{"extra":{"action":"write_text","path":"src/lib.rs"}}"#,
+    ));
+    assert!(!coding_workflow_ready_for_model_finalization(&loop_state));
 }
 
 #[test]
