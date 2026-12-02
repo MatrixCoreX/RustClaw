@@ -5,7 +5,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ("ubuntu-x86_64-release.yml", "pi-aarch64-release.yml",
-             "macos-arm64-release-artifact.yml", "macos-polyglot-skill-ci.yml", "desktop-native.yml")
+             "macos-arm64-release-artifact.yml", "macos-polyglot-skill-ci.yml")
 
 
 class BuildCacheTest(unittest.TestCase):
@@ -20,8 +20,8 @@ class BuildCacheTest(unittest.TestCase):
 
     def test_macos_release_caches_separate_runtime_and_desktop_workspaces(self):
         text = (ROOT / ".github/workflows/macos-arm64-release-artifact.yml").read_text()
-        for value in (". -> target", "desktop -> target", "desktop/scripts/identity -> ../../target/identity",
-                      "desktop/target/identity/debug", "MACOSX_DEPLOYMENT_TARGET SDKROOT"):
+        for value in (". -> target", ".desktop-client/desktop -> target", ".desktop-client/desktop/scripts/identity -> ../../target/identity",
+                      ".desktop-client/desktop/target/identity/debug", "MACOSX_DEPLOYMENT_TARGET SDKROOT"):
             self.assertIn(value, text)
 
     def test_only_cargo_profiles_are_cached_not_receipts_runtime_assets_or_installer_state(self):

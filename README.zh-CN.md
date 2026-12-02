@@ -37,6 +37,7 @@
   工具/技能、AiAPP、Skill Store、记忆、日志、学习/维护，以及可选的管理员 NNI、
   资产和 Bancor+ 页面
 - 树莓派/小屏桌面程序位于 `pi_app/`
+- [桌面客户端与使用说明](https://github.com/MatrixCoreX/Agent-Desktop)
 - Linux 与 macOS 共享同一套运行时合同；进程隔离由机器配置的后端选择
   fail-closed 的 Bubblewrap 或 Seatbelt 实现
 
