@@ -681,6 +681,7 @@ export function AippTaskActivityCard({
   const preview = previewImages[selectedPreviewIndex];
   const video = previewVideos[selectedVideoIndex];
   const hasVisualMedia = Boolean(preview || video);
+  const accountPlatforms = [...new Set(item.account_use?.map(({ platform }) => platform))];
   const viewerImages = previewImages.map((artifact) => activityViewerImage(artifact));
   const error = item.error_text?.trim();
   const visibleError = error && !(item.status === "canceled" && ["user_cancelled", "task_cancelled"].includes(error))
@@ -758,7 +759,11 @@ export function AippTaskActivityCard({
   ) : null;
   return (
     <article className="theme-panel min-w-0 overflow-hidden">
-      {showAccountUse ? <div className="px-3"><AippAccountUse uses={item.account_use} t={t} /></div> : null}
+      {showAccountUse && accountPlatforms.length > 0 ? (
+        <header className="flex flex-wrap gap-x-3 gap-y-1 px-3 pb-2 pt-2 text-xs font-medium text-[var(--theme-text-muted)] sm:px-4">
+          {accountPlatforms.map((platform) => <span key={platform}>{platformLabel(platform, t)}</span>)}
+        </header>
+      ) : null}
       <div className={hasVisualMedia
         ? "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(104px,24%)_minmax(0,1fr)_auto]"
         : "flex min-w-0"}>
@@ -942,6 +947,11 @@ export function AippTaskActivityCard({
           ))}
           {artifactError ? <p className="pb-2 text-xs text-red-200">{artifactError}</p> : null}
         </div>
+      ) : null}
+      {showAccountUse ? (
+        <footer className="border-t border-[var(--theme-border)] px-3 pb-2 sm:px-4">
+          <AippAccountUse uses={item.account_use} t={t} showPlatform={accountPlatforms.length > 1} />
+        </footer>
       ) : null}
       {viewerImage ? <AippImageViewer image={viewerImage} images={viewerImages} apiFetch={apiFetch} t={t} onClose={() => setViewerImage(null)} /> : null}
       {viewerVideo ? <AippVideoViewer artifact={viewerVideo.artifact} initialPoster={viewerVideo.initialPoster} apiFetch={apiFetch} t={t} onClose={() => setViewerVideo(null)} /> : null}
