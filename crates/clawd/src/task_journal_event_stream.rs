@@ -808,6 +808,15 @@ fn collect_coding_evidence_value(
     }
     match value {
         Value::Object(map) => {
+            if map.get("source").and_then(Value::as_str) == Some("run_cmd") {
+                // Command streams are diagnostic data. They cannot add
+                // executed commands, tests, or changed files to the journal.
+                if map.get("action").and_then(Value::as_str) == Some("exec") {
+                    collect_command_fields(map, signals, evidence_ref);
+                    collect_failure_fields(map, signals, evidence_ref);
+                }
+                return;
+            }
             collect_workspace_patch_fields(map, signals, evidence_ref);
             collect_read_file_fields(map, signals, evidence_ref);
             if map.get("action").and_then(Value::as_str) != Some("diff") {
@@ -986,17 +995,19 @@ fn collect_command_machine_tokens(
     signals: &mut CodingEvidenceSignals,
     evidence_ref: Option<&str>,
 ) {
-    for line in text.lines().map(str::trim) {
-        if let Some(command) = line.strip_prefix("command=") {
+    let Some(line) = text.lines().next().map(str::trim) else {
+        return;
+    };
+    if let Some(command) = line.strip_prefix("command=") {
+        collect_command_token(command, signals, evidence_ref);
+    } else if let Some((exit, command)) = line
+        .strip_prefix("exit=")
+        .and_then(|line| line.split_once(" command="))
+    {
+        if let Ok(exit) = exit.parse::<i32>() {
             collect_command_token(command, signals, evidence_ref);
-        } else if (line.starts_with("exit=") || line.starts_with("detached="))
-            && line.contains(" command=")
-        {
-            if let Some((_, command)) = line.split_once(" command=") {
-                collect_command_token(command, signals, evidence_ref);
-                if line.starts_with("exit=") && !line.starts_with("exit=0 ") {
-                    record_verification_failure_kind(command, signals);
-                }
+            if exit != 0 {
+                record_verification_failure_kind(command, signals);
             }
         }
     }

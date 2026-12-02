@@ -35,6 +35,11 @@ pub(super) fn coding_state_transition_observation(
             signals.verification_command =
                 is_verification_command_token(&command).then(|| command.clone());
             signals.command = Some(command);
+        } else if parsed_output
+            .as_ref()
+            .is_some_and(|value| value["source"] == "run_cmd")
+        {
+            signals.command = None;
         }
     }
     let status = step_result.status.as_str();
@@ -340,14 +345,14 @@ fn collect_map_signals(map: &Map<String, Value>, signals: &mut CodingTransitionS
 }
 
 fn collect_machine_line_signals(text: &str, signals: &mut CodingTransitionSignals) {
-    for line in text.lines().map(str::trim) {
-        if let Some(command) = line.strip_prefix("command=") {
-            collect_command(command, signals);
-        } else if (line.starts_with("exit=") || line.starts_with("detached="))
-            && line.contains(" command=")
-        {
-            if let Some((_, command)) = line.split_once(" command=") {
+    for (index, line) in text.lines().map(str::trim).enumerate() {
+        if index == 0 {
+            if let Some(command) = line.strip_prefix("command=") {
                 collect_command(command, signals);
+            } else if line.starts_with("exit=") || line.starts_with("detached=") {
+                if let Some((_, command)) = line.split_once(" command=") {
+                    collect_command(command, signals);
+                }
             }
         }
         if let Some(checkpoint_ref) = line.strip_prefix("checkpoint_ref=") {

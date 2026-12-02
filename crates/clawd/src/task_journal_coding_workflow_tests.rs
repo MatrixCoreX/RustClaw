@@ -433,4 +433,11 @@ fn command_stdout_and_async_receipts_cannot_supply_a_green_verdict() {
     let workflow = &journal.to_summary_json()["coding_workflow"];
     assert_eq!(workflow["verification_status"], "not_applicable");
     assert!(workflow["latest_verification_step_ref"].is_null());
+    let event = journal
+        .event_stream_snapshot()
+        .into_iter()
+        .find(|event| event["event_type"] == "coding_evidence")
+        .expect("coding evidence");
+    assert_eq!(event["payload"]["test_count"], 0);
+    assert_eq!(event["payload"]["commands"], json!(["echo ready"]));
 }
