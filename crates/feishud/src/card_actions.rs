@@ -12,12 +12,14 @@ pub(super) struct CardOwner {
     pub(super) open_id: String,
     pub(super) key: String,
     pub(super) private_chat: bool,
+    pub(super) text_only: bool,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Action {
     Cancel,
+    Retry,
     ApproveOnce,
     Deny,
 }
@@ -81,6 +83,7 @@ impl CardActionContext<'_> {
         let tag = hmac::sign(&mac_key(section), &input);
         let (key, fallback, button_type) = match action {
             Action::Cancel => ("feishu.card.cancel", "Cancel task", "danger"),
+            Action::Retry => ("feishu.card.retry", "Retry task", "primary"),
             Action::ApproveOnce => ("feishu.card.approve_once", "Approve once", "primary"),
             Action::Deny => ("feishu.card.deny", "Decline", "danger"),
         };
@@ -153,12 +156,14 @@ pub(super) async fn dispatch(state: &AppState, body: &Value) -> bool {
         open_id: open_id.into(),
         key: identity.user_key,
         private_chat: false,
+        text_only: false,
     };
     if !verify(section, &owner, chat_id, &ticket, &signature) {
         return true;
     }
     let replay_key = format!("feishu-card-{}", &signed.signature);
     let (path, data) = match (parsed.action, parsed.approval_id) {
+        (Action::Retry, None) => return retry_task(state, parsed.task_id, owner, chat_id).await,
         (Action::Cancel, None) => (
             "/v1/tasks/cancel-by-task-id",
             json!({
@@ -190,6 +195,55 @@ pub(super) async fn dispatch(state: &AppState, body: &Value) -> bool {
         }
         Err(_) => false,
     }
+}
+
+#[derive(Deserialize)]
+struct RetrySource {
+    text: String,
+    message_id: String,
+}
+
+async fn retry_task(state: &AppState, task_id: Uuid, owner: CardOwner, chat_id: &str) -> bool {
+    let section = &state.config.feishu;
+    let url = format!(
+        "{}/v1/internal/channel/feishu/retry-source",
+        section.clawd_base_url.trim_end_matches('/')
+    );
+    let response = claw_core::channel_http::channel_control_post(&state.core_client, &url)
+        .header("X-Agent-Key", &owner.key)
+        .json(&json!({"task_id": task_id, "app_id": section.app_id, "open_id": owner.open_id, "chat_id": chat_id}))
+        .send().await;
+    let Ok(response) = response else {
+        return false;
+    };
+    if !response.status().is_success() {
+        return response.status().is_client_error()
+            && response.status() != StatusCode::TOO_MANY_REQUESTS;
+    }
+    let Ok(body) = response.json::<ApiResponse<RetrySource>>().await else {
+        return false;
+    };
+    let Some(source) = body.data.filter(|_| body.ok) else {
+        return false;
+    };
+    if !valid_provider_id(&source.message_id, "om_") {
+        return true;
+    }
+    handle_text_message_to_clawd(
+        state.clone(),
+        owner.open_id,
+        chat_id.into(),
+        source.message_id,
+        source.text,
+        Vec::new(),
+        Some(owner.key),
+        None,
+        FeishuMessageMetadata {
+            retry_of_task: Some(task_id),
+            ..FeishuMessageMetadata::default()
+        },
+    )
+    .await
 }
 
 fn valid_provider_id(value: &str, prefix: &str) -> bool {
@@ -234,6 +288,7 @@ mod tests {
             open_id: "ou_1".into(),
             key: "fixture-private-owner-key".into(),
             private_chat: true,
+            text_only: true,
         };
         let button = CardActionContext {
             config: &config,

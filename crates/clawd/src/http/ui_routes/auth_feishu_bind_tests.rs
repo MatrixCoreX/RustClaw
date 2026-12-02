@@ -50,6 +50,54 @@ fn pending_request(
 }
 
 #[tokio::test]
+async fn feishu_retry_source_requires_the_original_owner_app_and_an_unstarted_private_task() {
+    let (mut state, _root, mut headers) = test_state();
+    state.channels.feishu_send_config = Some(crate::channel_send::FeishuSendConfig {
+        app_id: "cli_fixture".into(), app_secret: "fixture".into(), api_base_url: String::new(),
+    });
+    let key = create_auth_key(&state, "user").unwrap();
+    let identity = resolve_auth_identity_by_key(&state, &key).unwrap().unwrap();
+    headers.insert("X-Agent-Key", key.parse().unwrap());
+    let task_id = uuid::Uuid::new_v4();
+    let ingress = ChannelIngressEnvelope::new(ChannelKind::Feishu, "feishu_open_platform")
+        .with_account_id("cli_fixture")
+        .with_external_ids("ou_origin", "oc_origin")
+        .with_message_id("om_origin");
+    let payload = json!({"text":"original task", "channel_ingress":ingress});
+    crate::repo::submit::insert_submitted_task(
+        &state, &task_id, identity.user_id, identity.chat_id, Some(&identity.user_key),
+        ChannelKind::Feishu, Some("ou_origin"), Some("oc_origin"), Some("om_origin"),
+        Some("retry-fixture"), "ask", &payload.to_string(),
+    ).unwrap();
+    let change = |status: &str, attempt: i64| {
+        state.core.db.get().unwrap().execute(
+            "UPDATE tasks SET status=?1, claim_attempt=?2 WHERE task_id=?3",
+            rusqlite::params![status, attempt, task_id.to_string()],
+        ).unwrap();
+    };
+    change("failed", 0);
+    let request = || FeishuRetrySourceRequest {
+        app_id: "cli_fixture".into(), task_id, open_id: "ou_origin".into(), chat_id: "oc_origin".into(),
+    };
+    let (status, Json(first)) = resolve_feishu_retry_source(State(state.clone()), headers.clone(), Json(request())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first.data.unwrap()["text"], "original task");
+
+    let mut other_chat = request();
+    other_chat.chat_id = "oc_other".into();
+    assert_eq!(resolve_feishu_retry_source(State(state.clone()), headers.clone(), Json(other_chat)).await.0, StatusCode::CONFLICT);
+    assert_eq!(resolve_feishu_retry_source(State(state.clone()), HeaderMap::new(), Json(request())).await.0, StatusCode::FORBIDDEN);
+    let mut other_owner = headers.clone();
+    other_owner.insert("X-Agent-Key", create_auth_key(&state, "admin").unwrap().parse().unwrap());
+    assert_eq!(resolve_feishu_retry_source(State(state.clone()), other_owner, Json(request())).await.0, StatusCode::CONFLICT);
+
+    change("failed", 1);
+    assert_eq!(resolve_feishu_retry_source(State(state.clone()), headers.clone(), Json(request())).await.0, StatusCode::CONFLICT);
+    change("succeeded", 0);
+    assert_eq!(resolve_feishu_retry_source(State(state.clone()), headers, Json(request())).await.0, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
 async fn private_binding_resumes_original_group_request_exactly_once() {
     let (state, _root, headers) = test_state();
     let user_key = create_auth_key(&state, "user").expect("create auth key");

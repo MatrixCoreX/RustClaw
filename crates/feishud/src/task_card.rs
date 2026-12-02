@@ -91,6 +91,14 @@ impl TaskCard {
             .then(|| pending_approval(task))
             .flatten();
         let approval_id = approval.map(|approval| approval.id);
+        let retry = matches!(status, Status::Failed | Status::Timeout)
+            && task
+                .lifecycle
+                .as_ref()
+                .and_then(|value| value.get("claim_attempt"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                == 0;
         if self.failed
             || self
                 .published
@@ -103,7 +111,15 @@ impl TaskCard {
         }
         let result = tokio::time::timeout(
             Duration::from_secs(3),
-            self.publish(config, client, token_cache, chat_id, status, approval),
+            self.publish(
+                config,
+                client,
+                token_cache,
+                chat_id,
+                status,
+                approval,
+                retry,
+            ),
         )
         .await;
         if let Ok(Ok(message_id)) = result {
@@ -123,6 +139,7 @@ impl TaskCard {
         chat_id: &str,
         status: Status,
         approval: Option<PendingApproval<'_>>,
+        retry: bool,
     ) -> Result<String, ()> {
         let token = get_tenant_access_token(&config.feishu, client, token_cache)
             .await
@@ -134,7 +151,8 @@ impl TaskCard {
             chat_id,
             task_id: self.task_id,
         });
-        let content = card_content(config, self.task_id, status, actions, approval).to_string();
+        let content =
+            card_content(config, self.task_id, status, actions, approval, retry).to_string();
         let request = if let Some((message_id, _, _)) = self.published.as_ref() {
             client
                 .patch(format!("{base}/open-apis/im/v1/messages/{message_id}"))
@@ -262,6 +280,7 @@ fn card_content(
     status: Status,
     actions: Option<CardActionContext<'_>>,
     approval: Option<PendingApproval<'_>>,
+    retry: bool,
 ) -> Value {
     let mut elements = vec![json!({
         "tag": "div",
@@ -282,6 +301,9 @@ fn card_content(
     if let Some(actions) = actions.filter(|_| config.feishu.task_card_actions) {
         if matches!(status, Status::Queued | Status::Running) {
             buttons.extend(actions.button(Action::Cancel, None));
+        }
+        if retry && actions.owner.private_chat && actions.owner.text_only {
+            buttons.extend(actions.button(Action::Retry, None));
         }
         if let Some(approval) = approval.filter(|_| actions.owner.private_chat) {
             let choices = approval

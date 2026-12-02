@@ -1499,6 +1499,76 @@ async fn resolve_feishu_web_login(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FeishuRetrySourceRequest {
+    app_id: String,
+    task_id: uuid::Uuid,
+    open_id: String,
+    chat_id: String,
+}
+
+fn feishu_retry_source(
+    state: &AppState,
+    principal: &AuthIdentity,
+    request: &FeishuRetrySourceRequest,
+) -> anyhow::Result<Option<Value>> {
+    let db = state.core.db.get()?;
+    let payload = db.query_row(
+        "SELECT payload_json FROM tasks
+         WHERE task_id = ?1 AND principal_id = ?2 AND user_id = ?3
+           AND channel = 'feishu' AND external_user_id = ?4 AND external_chat_id = ?5
+           AND kind = 'ask' AND status IN ('failed', 'timeout') AND COALESCE(claim_attempt, 0) = 0
+         LIMIT 1",
+        rusqlite::params![request.task_id.to_string(), principal.principal_id, principal.user_id, request.open_id, request.chat_id],
+        |row| row.get::<_, String>(0),
+    ).optional()?;
+    let Some(payload) = payload.and_then(|payload| serde_json::from_str::<Value>(&payload).ok()) else {
+        return Ok(None);
+    };
+    let ingress: claw_core::channel_ingress::ChannelIngressEnvelope =
+        match payload.get("channel_ingress").cloned().and_then(|value| serde_json::from_value(value).ok()) {
+            Some(ingress) => ingress,
+            None => return Ok(None),
+        };
+    if ingress.account_id.as_deref() != Some(request.app_id.as_str())
+        || ingress.feishu_reply_anchor.is_some()
+        || !ingress.attachments.is_empty()
+    {
+        return Ok(None);
+    }
+    let Some(message_id) = ingress.message_id.as_deref().filter(|message_id| message_id.starts_with("om_")) else {
+        return Ok(None);
+    };
+    let Some(text) = payload.get("text").and_then(Value::as_str).filter(|text| !text.trim().is_empty()) else {
+        return Ok(None);
+    };
+    Ok(Some(json!({ "text": text, "message_id": message_id })))
+}
+
+async fn resolve_feishu_retry_source(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<FeishuRetrySourceRequest>,
+) -> (StatusCode, Json<ApiResponse<Value>>) {
+    let app_matches = state.channels.feishu_send_config.as_ref().is_some_and(|app| app.app_id == request.app_id);
+    if !has_channel_access(&state, &headers) || !app_matches {
+        return crate::api_err(StatusCode::FORBIDDEN, "feishu_retry_denied");
+    }
+    let identity = match require_ui_identity(&state, &headers) {
+        Ok(identity) => identity,
+        Err(response) => return response,
+    };
+    match feishu_retry_source(&state, &identity, &request) {
+        Ok(Some(source)) => crate::api_ok(source),
+        Ok(None) => crate::api_err(StatusCode::CONFLICT, "feishu_task_retry_source_unavailable"),
+        Err(error) => {
+            tracing::warn!(%error, "feishu task retry source lookup failed");
+            crate::api_err(StatusCode::SERVICE_UNAVAILABLE, "feishu_retry_unavailable")
+        }
+    }
+}
+
 async fn store_pending_channel_request_handler(
     State(state): State<AppState>,
     headers: HeaderMap,

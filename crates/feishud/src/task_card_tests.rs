@@ -13,7 +13,7 @@ fn task_card_links_only_to_an_authenticated_console_page() {
             ..FeishuSection::default()
         },
     };
-    let content = card_content(&config, Uuid::nil(), Status::Confirmation, None, None);
+    let content = card_content(&config, Uuid::nil(), Status::Confirmation, None, None, false);
     assert_eq!(content["header"]["title"]["content"], "Confirmation needed");
     assert_eq!(
         content["elements"][1]["actions"][0]["url"],

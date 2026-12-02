@@ -248,6 +248,7 @@ struct FeishuMediaCtx {
 
 #[derive(Clone, Default)]
 struct FeishuMessageMetadata {
+    retry_of_task: Option<uuid::Uuid>,
     reply_in_thread: Option<bool>,
     thread_id: Option<String>,
     received_at_ts: Option<u64>,
@@ -287,6 +288,7 @@ impl FeishuMessageMetadata {
             Vec::new()
         };
         Self {
+            retry_of_task: None,
             reply_in_thread,
             thread_id,
             received_at_ts,
@@ -1069,6 +1071,9 @@ async fn handle_text_message_to_clawd(
         attachments,
         user_key.clone(),
     );
+    let client_message_id = metadata.retry_of_task.map(|task| format!("feishu-retry:{task}"))
+        .unwrap_or_else(|| format!("feishu:{message_id}"));
+    submit_req.idempotency_key = Some(client_message_id.clone());
     if let (Some(in_thread), Some(ingress)) =
         (metadata.reply_in_thread, submit_req.ingress.as_mut())
     {
@@ -1112,6 +1117,7 @@ async fn handle_text_message_to_clawd(
             open_id: open_id.clone(),
             key: key.clone(),
             private_chat: reply_anchor.is_none(),
+            text_only: submit_req.ingress.as_ref().is_some_and(|ingress| ingress.attachments.is_empty()),
         });
     let (task_id, owns_terminal_delivery) = if let Some(task_id) = existing_task_id {
         (task_id, true)
@@ -1146,7 +1152,7 @@ async fn handle_text_message_to_clawd(
         let conversation_request = use_conversation_input.then(|| {
             ConversationInputClientTaskRequest::channel_text(
                 submit_req.clone(),
-                format!("feishu:{message_id}"),
+                client_message_id,
                 conversation_id.clone(),
                 "main",
                 ChannelKind::Feishu,
