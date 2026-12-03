@@ -566,10 +566,11 @@ semantic_tags = ["task_artifacts", "file_history", "bundle"]
 risk_level = "medium"
 auto_invocable = true
 requires_confirmation = false
-side_effect = false
+side_effect = true
 retryable = false
 capabilities = ["fs.read", "fs.write"]
 supported_os = ["linux", "macos"]
+confirmation_exempt_when = [{ action = "search" }]
 planner_capabilities = [
   { name = "artifact.search", action = "search", effect = "observe", optional = ["query", "kind", "from_ts", "to_ts", "limit", "cursor"], risk_level = "low", preferred = true, idempotent = true, dedup_scope = "args", execution_mode = "sync_short", isolation_profile = "read_only", network_access = false, filesystem_write = false, external_publish = false, credential_access = false },
   { name = "artifact.bundle", action = "bundle", effect = "mutate", required = ["artifact_refs"], risk_level = "medium", preferred = true, once_per_task = true, idempotent = false, dedup_scope = "args", execution_mode = "sync_short", isolation_profile = "local_current_workspace", network_access = false, filesystem_write = true, external_publish = false, credential_access = false },
