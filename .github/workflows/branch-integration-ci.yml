@@ -127,6 +127,12 @@ jobs:
           set -euo pipefail
           cargo test --locked -p rss-fetch-skill
           cargo test --locked -p agent-skill-sdk -p skill-runner -p claw-core -p clawd --no-run
+      - name: Verify saved workflows and historical file delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p clawd --bin clawd automation_workflow:: -- --test-threads=2
+          cargo test --locked -p clawd --bin clawd builtin_task_files:: -- --test-threads=2
       - name: Build exact native host consumers
         id: native_build
         shell: bash

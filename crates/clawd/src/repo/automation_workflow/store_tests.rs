@@ -9,8 +9,10 @@ fn fixture() -> (AppState, AuthIdentity, AuthIdentity) {
         let db = state.core.db.get().unwrap();
         db.execute_batch(crate::INIT_SQL).unwrap();
         crate::db_init::ensure_schedule_schema(&db).unwrap();
+        crate::db_init::ensure_memory_schema(&db).unwrap();
+        crate::db_init::ensure_channel_schema(&db).unwrap();
+        crate::db_init::ensure_task_lease_schema(&db).unwrap();
         crate::repo::auth::ensure_key_auth_schema(&db).unwrap();
-        crate::repo::auth::ensure_principal_identity_schema(&db).unwrap();
         ensure_schema(&db).unwrap();
     }
     let actor = || {
