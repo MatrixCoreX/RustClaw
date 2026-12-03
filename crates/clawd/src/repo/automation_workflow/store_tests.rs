@@ -13,6 +13,7 @@ fn fixture() -> (AppState, AuthIdentity, AuthIdentity) {
         crate::db_init::ensure_channel_schema(&db).unwrap();
         crate::db_init::ensure_task_lease_schema(&db).unwrap();
         crate::repo::auth::ensure_key_auth_schema(&db).unwrap();
+        crate::repo::ensure_principal_ownership_schema(&db).unwrap();
         ensure_schema(&db).unwrap();
     }
     let actor = || {
