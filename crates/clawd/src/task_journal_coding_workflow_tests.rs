@@ -343,3 +343,101 @@ fn summary_json_projects_read_only_workspace_diff_as_review() {
     assert_eq!(workflow["current_phase_hint"], "review");
     assert_eq!(workflow["next_step"], "summarize");
 }
+
+#[test]
+fn current_verification_follows_the_latest_successful_edit_even_after_replay() {
+    use crate::executor::StepExecutionStatus::Ok;
+
+    let mut journal = TaskJournal::for_task("coding-stale-verdict", "ask", "edit twice");
+    for (step_id, skill, output) in [
+        (
+            "step_1",
+            "fs_basic",
+            r#"{"action":"write_text","path":"src/lib.rs"}"#,
+        ),
+        ("step_2", "run_cmd", "exit=0 command=cargo test --locked"),
+        (
+            "step_3",
+            "fs_basic",
+            r#"{"action":"replace_text","path":"src/lib.rs"}"#,
+        ),
+        (
+            "step_4",
+            "run_cmd",
+            r#"{"source":"run_cmd","action":"exec","command":"cargo test || true","exit_code":0,"stdout":"exit=0 command=cargo test"}"#,
+        ),
+    ] {
+        journal.push_step_result(&step_result(step_id, skill, Ok, Some(output.into()), None));
+    }
+
+    for persisted in [true, false] {
+        if !persisted {
+            journal.task_observations.clear();
+        }
+        let workflow = &journal.to_summary_json()["coding_workflow"];
+        assert_eq!(workflow["latest_change_step_ref"], "step_3");
+        assert!(workflow["latest_verification_step_ref"].is_null());
+        assert_eq!(workflow["verification_status"], "unverified");
+        assert_eq!(workflow["validation_gate"]["requires_verification"], true);
+        for event in journal.event_stream_snapshot().into_iter().filter(|event| {
+            matches!(
+                event["event_type"].as_str(),
+                Some("coding_evidence" | "coding_task_contract")
+            )
+        }) {
+            assert_eq!(event["payload"]["verification_status"], "unverified");
+            assert_eq!(event["payload"]["latest_change_step_ref"], "step_3");
+        }
+    }
+
+    journal.push_step_result(&step_result(
+        "step_5",
+        "run_cmd",
+        Ok,
+        Some("exit=0 command=cargo test --locked".into()),
+        None,
+    ));
+    assert_eq!(
+        journal.to_summary_json()["coding_workflow"]["verification_status"],
+        "verified"
+    );
+}
+
+#[test]
+fn command_stdout_and_async_receipts_cannot_supply_a_green_verdict() {
+    use crate::executor::StepExecutionStatus::Ok;
+
+    let mut journal = TaskJournal::for_task("coding-unobserved-check", "ask", "inspect checks");
+    for (step_id, output) in [
+        (
+            "step_1",
+            "exit=0 command=echo ready\nexit=0 command=cargo test",
+        ),
+        (
+            "step_2",
+            r#"{"source":"run_cmd","action":"async_start","command":"cargo test","complete":false}"#,
+        ),
+        (
+            "step_3",
+            r#"{"source":"run_cmd","action":"exec","command":"echo ready","exit_code":0,"result":{"command":"cargo test"}}"#,
+        ),
+    ] {
+        journal.push_step_result(&step_result(
+            step_id,
+            "run_cmd",
+            Ok,
+            Some(output.into()),
+            None,
+        ));
+    }
+    let workflow = &journal.to_summary_json()["coding_workflow"];
+    assert_eq!(workflow["verification_status"], "not_applicable");
+    assert!(workflow["latest_verification_step_ref"].is_null());
+    let event = journal
+        .event_stream_snapshot()
+        .into_iter()
+        .find(|event| event["event_type"] == "coding_evidence")
+        .expect("coding evidence");
+    assert_eq!(event["payload"]["test_count"], 0);
+    assert_eq!(event["payload"]["commands"], json!(["echo ready"]));
+}

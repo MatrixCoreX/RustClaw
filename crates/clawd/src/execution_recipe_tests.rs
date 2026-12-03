@@ -419,6 +419,27 @@ fn successful_exit_fallback_excludes_specialized_operational_probes() {
 }
 
 #[test]
+fn shell_checks_with_masked_exit_do_not_get_a_successful_verdict() {
+    let state = test_state();
+    for command in [
+        "cargo test || true",
+        "cargo test; echo done",
+        "set +o pipefail && cargo test | tail",
+        "echo 'cargo test'",
+    ] {
+        assert!(
+            !super::run_cmd_successful_exit_is_validation(command),
+            "{command}"
+        );
+        assert_eq!(
+            assess_validation_output(&state, "run_cmd", &json!({"command": command}), "EXIT=0"),
+            ValidationObservation::Inconclusive,
+            "{command}",
+        );
+    }
+}
+
+#[test]
 fn structured_validation_marks_custom_run_cmd_as_code_validation() {
     let state = test_state();
     let args = json!({

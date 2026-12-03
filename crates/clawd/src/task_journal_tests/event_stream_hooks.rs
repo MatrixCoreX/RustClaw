@@ -679,7 +679,7 @@ fn trace_json_projects_coding_evidence_as_machine_event() {
                     "summary_code": "patched"
                 }
             },
-            "text": "exit=0 command=cargo fmt --all",
+            "text": "exit=0 command=cargo fmt --all --check",
             "test_command": "python3 test_calc_core.py",
             "test_status": "passed"
         })
@@ -767,7 +767,7 @@ fn trace_json_projects_coding_evidence_as_machine_event() {
         coding_checkpoints[1]
             .pointer("/payload/verification_command")
             .and_then(Value::as_str),
-        Some("cargo fmt --all")
+        Some("cargo fmt --all --check")
     );
     assert_eq!(
         coding_checkpoints[2]
@@ -888,7 +888,7 @@ fn trace_json_projects_coding_evidence_as_machine_event() {
     );
     assert_eq!(
         event.pointer("/payload/commands/0").and_then(Value::as_str),
-        Some("cargo fmt --all")
+        Some("cargo fmt --all --check")
     );
     assert_eq!(
         event.pointer("/payload/tests/0").and_then(Value::as_str),
@@ -908,7 +908,7 @@ fn trace_json_projects_coding_evidence_as_machine_event() {
         event
             .pointer("/payload/verification_commands/0")
             .and_then(Value::as_str),
-        Some("cargo fmt --all")
+        Some("cargo fmt --all --check")
     );
     assert_eq!(
         event

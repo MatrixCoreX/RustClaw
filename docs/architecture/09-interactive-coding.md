@@ -72,6 +72,16 @@ Replay is decided before execution by the runtime idempotency ledger. Reusing
 the same idempotency key returns the recorded result; a fresh invocation runs
 against current filesystem state and may return `replacement_target_not_found`.
 
+Symbol, definition, reference, and context queries accept a workspace-relative
+`path` filter for one file or directory subtree. Use it to disambiguate
+same-named symbols in different packages. Test discovery applies the same
+directory boundary.
+
+The coding journal binds check results to the latest observed edit. Further
+edits require fresh checks. Test commands in stdout, asynchronous start
+receipts, and shell lists whose aggregate exit can mask a failure do not
+establish a successful check.
+
 ## Literal Command Execution
 
 Structured command arguments are passed to the shell unchanged, including

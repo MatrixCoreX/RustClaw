@@ -854,16 +854,42 @@ fn coding_workflow_ready_for_model_finalization(loop_state: &LoopState) -> bool 
             .pointer("/validation_gate/can_report_fully_verified")
             .and_then(Value::as_bool)
             == Some(true);
-    let latest_command_validation_ready =
+    if !has_changes {
+        return false;
+    }
+    let step_position = |step_id: &str| {
         loop_state
-            .latest_validation_result
-            .as_ref()
-            .is_some_and(|validation| {
-                validation.get("status").and_then(Value::as_str) == Some("passed")
-                    && validation.get("verification_scope").and_then(Value::as_str)
-                        == Some("command")
-            });
-    has_changes && (journal_verification_ready || latest_command_validation_ready)
+            .executed_step_results
+            .iter()
+            .rposition(|step| step.step_id == step_id)
+    };
+    let latest_change = workflow["latest_change_step_ref"]
+        .as_str()
+        .and_then(step_position);
+    let latest_check = workflow["latest_verification_step_ref"]
+        .as_str()
+        .and_then(step_position);
+    if let Some(validation) = loop_state.latest_validation_result.as_ref() {
+        if validation["verification_scope"] == "command" {
+            let validation_position = validation["global_step"]
+                .as_u64()
+                .and_then(|step| step_position(&format!("step_{step}")));
+            if let Some(position) = validation_position.filter(|pos| {
+                latest_change.is_some_and(|edit| *pos > edit)
+                    && latest_check.is_none_or(|check| *pos >= check)
+            }) {
+                match validation["status"].as_str() {
+                    Some("passed") => {
+                        return loop_state.executed_step_results[position].status
+                            == crate::executor::StepExecutionStatus::Ok;
+                    }
+                    Some("failed") => return false,
+                    _ => {}
+                }
+            }
+        }
+    }
+    journal_verification_ready
 }
 
 fn loop_state_has_checkpoint_handoff(loop_state: &LoopState) -> bool {

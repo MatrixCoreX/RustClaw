@@ -1218,26 +1218,39 @@ fn explicit_exit_status_observation(output: &str) -> Option<ValidationObservatio
 }
 
 pub(crate) fn run_cmd_successful_exit_is_validation(command: &str) -> bool {
-    if !run_cmd_looks_validation(command) || command_declares_validation_sentinel(command) {
+    use crate::task_journal::task_journal_coding_commands::{
+        command_exit_preserves_failures, is_verification_command_token,
+    };
+
+    if command_declares_validation_sentinel(command) {
         return false;
     }
-    let lower = command.trim().to_ascii_lowercase();
-    if contains_any(
-        &lower,
-        &[
-            "systemctl is-active",
-            "systemctl status",
-            " service status",
-            "service --status-all",
-            "nginx -t",
-            "sing-box check",
-        ],
-    ) {
-        return false;
+    if is_verification_command_token(command) {
+        return true;
     }
-    !["curl", "wget", "nc", "ss", "lsof"]
-        .into_iter()
-        .any(|word| shell_contains_command_invocation(&lower, word))
+    // These operational probes and direct Python assertions already have
+    // their own validation contract. Plain shell output such as echo cannot
+    // qualify merely because its arguments look like a check.
+    command_exit_preserves_failures(command)
+        && (matches!(
+            command.split_whitespace().collect::<Vec<_>>().as_slice(),
+            ["docker", "ps" | "inspect", ..]
+                | ["docker", "compose", "ps", ..]
+                | ["kubectl", "get" | "describe", ..]
+                | ["journalctl", ..]
+        ) || (matches!(
+            normalized_first_command_word(command).as_deref(),
+            Some("python" | "python3")
+        ) && run_cmd_looks_inline_python_validation_probe(command)))
+}
+
+fn run_cmd_reports_inner_exit(command: &str) -> bool {
+    command.rsplit_once(';').is_some_and(|(check, report)| {
+        matches!(
+            report.trim(),
+            r#"echo "---EXIT_CODE=$?""# | r#"echo "EXIT_CODE=$?""#
+        ) && crate::task_journal::task_journal_coding_commands::is_verification_command_token(check)
+    })
 }
 
 fn assess_systemctl_is_active_validation(output: &str) -> ValidationObservation {
@@ -1356,7 +1369,12 @@ fn assess_run_cmd_validation(command: &str, output: &str) -> ValidationObservati
         return ValidationObservation::Inconclusive;
     }
     if let Some(observation) = explicit_exit_status_observation(output) {
-        return observation;
+        if !matches!(observation, ValidationObservation::Passed)
+            || run_cmd_successful_exit_is_validation(command)
+            || run_cmd_reports_inner_exit(command)
+        {
+            return observation;
+        }
     }
     let command_lower = command.trim().to_ascii_lowercase();
     if command_lower.contains("systemctl is-active") {

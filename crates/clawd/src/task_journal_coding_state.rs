@@ -1,5 +1,7 @@
 use serde_json::{json, Map, Value};
 
+use crate::skills::RUN_COMMAND_SKILL;
+
 use super::task_journal_coding_commands::{is_test_command_token, is_verification_command_token};
 
 pub(super) fn coding_state_transition_observation(
@@ -28,6 +30,20 @@ pub(super) fn coding_state_transition_observation(
     if !signals.has_coding_signal() {
         return None;
     }
+    // Commands nested in result content and later stdout lines are diagnostic
+    // material. Only the host command envelope can establish verification.
+    if step_result.skill == RUN_COMMAND_SKILL {
+        if let Some(command) = observed_run_command(step_result, parsed_output.as_ref()) {
+            signals.verification_command =
+                is_verification_command_token(&command).then(|| command.clone());
+            signals.command = Some(command);
+        } else if parsed_output
+            .as_ref()
+            .is_some_and(|value| value["source"] == RUN_COMMAND_SKILL)
+        {
+            signals.command = None;
+        }
+    }
     let status = step_result.status.as_str();
     if status == "error" {
         if let Some(command) = signals.command.clone() {
@@ -43,6 +59,7 @@ pub(super) fn coding_state_transition_observation(
     let mut payload = json!({
         "kind": "coding_state_transition",
         "schema_version": 1,
+        "verification_evidence_version": 1,
         "step_id": step_result.step_id,
         "skill": step_result.skill,
         "status": status,
@@ -330,14 +347,14 @@ fn collect_map_signals(map: &Map<String, Value>, signals: &mut CodingTransitionS
 }
 
 fn collect_machine_line_signals(text: &str, signals: &mut CodingTransitionSignals) {
-    for line in text.lines().map(str::trim) {
-        if let Some(command) = line.strip_prefix("command=") {
-            collect_command(command, signals);
-        } else if (line.starts_with("exit=") || line.starts_with("detached="))
-            && line.contains(" command=")
-        {
-            if let Some((_, command)) = line.split_once(" command=") {
+    for (index, line) in text.lines().map(str::trim).enumerate() {
+        if index == 0 {
+            if let Some(command) = line.strip_prefix("command=") {
                 collect_command(command, signals);
+            } else if line.starts_with("exit=") || line.starts_with("detached=") {
+                if let Some((_, command)) = line.split_once(" command=") {
+                    collect_command(command, signals);
+                }
             }
         }
         if let Some(checkpoint_ref) = line.strip_prefix("checkpoint_ref=") {
@@ -375,10 +392,67 @@ fn collect_command(command: &str, signals: &mut CodingTransitionSignals) {
     let Some(command) = bounded_token(command) else {
         return;
     };
-    if is_verification_command_token(&command) {
-        signals.verification_command = Some(command.clone());
-    }
     signals.command = Some(command);
+}
+
+fn observed_run_command(
+    step: &crate::executor::StepExecutionResult,
+    output: Option<&Value>,
+) -> Option<String> {
+    if let Some(error) = step
+        .error
+        .as_deref()
+        .and_then(crate::skills::parse_structured_skill_error)
+    {
+        return error
+            .extra
+            .as_ref()
+            .and_then(Value::as_object)
+            .and_then(|extra| {
+                let exit = extra.get("exit_code")?.as_i64()?;
+                (exit != 0)
+                    .then(|| string_field(extra, "command"))
+                    .flatten()
+            });
+    }
+    if let Some(output) = output {
+        let envelope = output
+            .get("extra")
+            .filter(|value| value.is_object())
+            .unwrap_or(output);
+        let map = envelope.as_object()?;
+        if map
+            .get("action")
+            .and_then(Value::as_str)
+            .is_some_and(|action| !matches!(action, "exec" | RUN_COMMAND_SKILL))
+            || map.get("complete").and_then(Value::as_bool) == Some(false)
+                && map.get("exit_code").and_then(Value::as_i64).is_none()
+        {
+            return None;
+        }
+        if let Some(exit) = map.get("exit_code").and_then(Value::as_i64) {
+            if (exit == 0) != (step.status == crate::executor::StepExecutionStatus::Ok) {
+                return None;
+            }
+        }
+        return string_field(map, "command");
+    }
+    // Legacy journals stored the shell result header before command stdout.
+    let header = step
+        .output
+        .as_deref()
+        .or(step.error.as_deref())?
+        .lines()
+        .next()?;
+    let (exit, command) = header
+        .trim_start()
+        .strip_prefix("exit=")?
+        .split_once(" command=")?;
+    let exit = exit.parse::<i32>().ok()?;
+    if (exit == 0) != (step.status == crate::executor::StepExecutionStatus::Ok) {
+        return None;
+    }
+    bounded_token(command)
 }
 
 fn action_from_value(value: &Value) -> Option<String> {
@@ -445,7 +519,7 @@ fn push_unique(out: &mut Vec<String>, value: String) {
 }
 
 fn should_collect_skill_phase(skill: &str) -> bool {
-    matches!(skill, "run_cmd" | "git_basic")
+    matches!(skill, RUN_COMMAND_SKILL | "git_basic")
 }
 
 fn coding_phase(
@@ -459,7 +533,7 @@ fn coding_phase(
             || !signals.completed_side_effect_refs.is_empty()
             || signals.checkpoint_kind.is_some()
             || signals.checkpoint_ref.is_some()
-            || (step_result.skill == "run_cmd" && signals.command.is_some())
+            || (step_result.skill == RUN_COMMAND_SKILL && signals.command.is_some())
         {
             "repair"
         } else if step_result.skill == "git_basic" || !signals.files_read.is_empty() {
@@ -528,7 +602,10 @@ fn map_action_is_mutating_file(action: Option<&str>) -> bool {
                 | "delete_file"
                 | "move_file"
                 | "copy_file"
+                | "remove_path"
                 | "apply_patch"
+                | "apply_patch_shard"
+                | "apply_child_patch"
                 | "rewind"
         )
     })

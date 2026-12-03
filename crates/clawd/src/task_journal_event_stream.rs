@@ -2,8 +2,11 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
 
-use super::task_journal_coding_commands::{is_test_command_token, is_verification_command_token};
+use super::task_journal_coding_commands::{
+    is_test_command_token, is_verification_command_token, verification_command_kind,
+};
 use super::task_journal_coding_state::coding_state_transition_observation_from_trace;
+use super::task_journal_coding_workflow::{current_coding_verification, CodingVerification};
 use super::{
     capability_resolution_source, next_requested_capability, requested_capability_sequence,
     step_action_kind, TaskJournal, TaskJournalFinalStatus,
@@ -23,6 +26,7 @@ pub(super) fn task_event_stream_json(journal: &TaskJournal) -> Vec<Value> {
     let mut seq = 0;
     let mut events = Vec::new();
     let mut coding_evidence = CodingEvidenceSignals {
+        verification: current_coding_verification(journal),
         projection_revision: journal.step_results.len() + journal.task_observations.len(),
         projection_step_count: journal.step_results.len(),
         projection_observation_count: journal.task_observations.len(),
@@ -472,26 +476,10 @@ struct CodingEvidenceSignals {
     failures: Vec<Value>,
     verification_failure_kinds: BTreeSet<String>,
     retry_count: u64,
-    latest_verification_outcome: Option<VerificationOutcome>,
-    latest_verification_step_ref: Option<String>,
+    verification: CodingVerification,
     projection_revision: usize,
     projection_step_count: usize,
     projection_observation_count: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VerificationOutcome {
-    Failed,
-    Verified,
-}
-
-impl VerificationOutcome {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Failed => "failed",
-            Self::Verified => "verified",
-        }
-    }
 }
 
 impl CodingEvidenceSignals {
@@ -515,13 +503,13 @@ impl CodingEvidenceSignals {
         };
         let current_failures = current_failures(self);
         let current_failure_kinds = current_verification_failure_kinds(self);
-        json!({
+        let mut payload = json!({
             "schema_version": 2,
             "evidence_ref": "coding_evidence:summary",
             "projection_revision": self.projection_revision,
             "projection_step_count": self.projection_step_count,
             "projection_observation_count": self.projection_observation_count,
-            "latest_verification_step_ref": self.latest_verification_step_ref,
+            "latest_verification_step_ref": self.verification.latest_verification_step_ref,
             "evidence_refs": self.evidence_refs.iter().cloned().collect::<Vec<_>>(),
             "files_read_count": self.files_read.len(),
             "files_read": self.files_read.iter().cloned().collect::<Vec<_>>(),
@@ -549,7 +537,9 @@ impl CodingEvidenceSignals {
             "historical_verification_failure_kinds": self.verification_failure_kinds.iter().cloned().collect::<Vec<_>>(),
             "retry_count": self.retry_count,
             "unverified_risk": unverified_risk,
-        })
+        });
+        payload["latest_change_step_ref"] = json!(self.verification.latest_change_step_ref);
+        payload
     }
 
     fn to_contract_payload(&self) -> Value {
@@ -562,14 +552,14 @@ impl CodingEvidenceSignals {
         let final_diff_summary = self.diff_summaries.last().cloned().unwrap_or(Value::Null);
         let current_failures = current_failures(self);
         let current_failure_kinds = current_verification_failure_kinds(self);
-        json!({
+        let mut payload = json!({
             "schema_version": 2,
             "contract_ref": "coding_task_contract:summary",
             "evidence_ref": "coding_task_contract:summary",
             "projection_revision": self.projection_revision,
             "projection_step_count": self.projection_step_count,
             "projection_observation_count": self.projection_observation_count,
-            "latest_verification_step_ref": self.latest_verification_step_ref,
+            "latest_verification_step_ref": self.verification.latest_verification_step_ref,
             "evidence_refs": self.evidence_refs.iter().cloned().collect::<Vec<_>>(),
             "files_read_count": self.files_read.len(),
             "files_read": self.files_read.iter().cloned().collect::<Vec<_>>(),
@@ -604,22 +594,16 @@ impl CodingEvidenceSignals {
             "historical_verification_failure_kind_count": self.verification_failure_kinds.len(),
             "historical_verification_failure_kinds": self.verification_failure_kinds.iter().cloned().collect::<Vec<_>>(),
             "unverified_risk": unverified_risk,
-        })
+        });
+        payload["latest_change_step_ref"] = json!(self.verification.latest_change_step_ref);
+        payload
     }
 }
 
 fn coding_verification_status(signals: &CodingEvidenceSignals) -> &'static str {
-    if let Some(outcome) = signals.latest_verification_outcome {
-        outcome.as_str()
-    } else if !signals.failures.is_empty() {
-        "failed"
-    } else if !signals.verification_commands.is_empty() {
-        "verified"
-    } else if !signals.changed_files.is_empty() {
-        "unverified"
-    } else {
-        "not_applicable"
-    }
+    signals
+        .verification
+        .status(!signals.changed_files.is_empty())
 }
 
 fn current_failures(signals: &CodingEvidenceSignals) -> Vec<Value> {
@@ -675,7 +659,7 @@ fn append_coding_progress_events(
                 "projection_revision": signals.projection_revision,
                 "projection_step_count": signals.projection_step_count,
                 "projection_observation_count": signals.projection_observation_count,
-                "latest_verification_step_ref": signals.latest_verification_step_ref,
+                "latest_verification_step_ref": signals.verification.latest_verification_step_ref,
                 "evidence_refs": evidence_refs,
                 "status": coding_verification_status(signals),
                 "verification_commands": signals.verification_commands.iter().cloned().collect::<Vec<_>>(),
@@ -720,7 +704,7 @@ fn append_coding_checkpoint_events(
                 "projection_revision": signals.projection_revision,
                 "projection_step_count": signals.projection_step_count,
                 "projection_observation_count": signals.projection_observation_count,
-                "latest_verification_step_ref": signals.latest_verification_step_ref,
+                "latest_verification_step_ref": signals.verification.latest_verification_step_ref,
                 "checkpoint_kind": "file_edit_group",
                 "checkpoint_ref": checkpoint_ref,
                 "evidence_ref": checkpoint_ref,
@@ -745,7 +729,7 @@ fn append_coding_checkpoint_events(
                 "projection_revision": signals.projection_revision,
                 "projection_step_count": signals.projection_step_count,
                 "projection_observation_count": signals.projection_observation_count,
-                "latest_verification_step_ref": signals.latest_verification_step_ref,
+                "latest_verification_step_ref": signals.verification.latest_verification_step_ref,
                 "checkpoint_kind": "verified_workspace_checkpoint",
                 "checkpoint_ref": "coding_checkpoint:verified_workspace_checkpoint",
                 "checkpoint_id": signals.workspace_checkpoint_ids.iter().next(),
@@ -770,7 +754,7 @@ fn append_coding_checkpoint_events(
                 "projection_revision": signals.projection_revision,
                 "projection_step_count": signals.projection_step_count,
                 "projection_observation_count": signals.projection_observation_count,
-                "latest_verification_step_ref": signals.latest_verification_step_ref,
+                "latest_verification_step_ref": signals.verification.latest_verification_step_ref,
                 "checkpoint_kind": "verification_command",
                 "checkpoint_ref": checkpoint_ref,
                 "evidence_ref": checkpoint_ref,
@@ -801,17 +785,6 @@ fn collect_coding_evidence_from_step(
     let step_ref = (!step_ref.is_empty()).then_some(step_ref);
     if let Some(transition) = coding_state_transition_observation_from_trace(step) {
         collect_coding_evidence_value(&transition, signals, step_ref, 0);
-        if transition
-            .get("verification_command")
-            .and_then(Value::as_str)
-            .is_some_and(|command| !command.trim().is_empty())
-        {
-            signals.latest_verification_outcome = match step.status {
-                crate::executor::StepExecutionStatus::Ok => Some(VerificationOutcome::Verified),
-                crate::executor::StepExecutionStatus::Error => Some(VerificationOutcome::Failed),
-            };
-            signals.latest_verification_step_ref = step_ref.map(str::to_string);
-        }
     }
     collect_coding_evidence_value(step_trace, signals, step_ref, 0);
     if let Some(output) = step.output_excerpt.as_deref().and_then(parse_json_value) {
@@ -837,6 +810,15 @@ fn collect_coding_evidence_value(
     }
     match value {
         Value::Object(map) => {
+            if map.get("source").and_then(Value::as_str) == Some(crate::skills::RUN_COMMAND_SKILL) {
+                // Command streams are diagnostic data. They cannot add
+                // executed commands, tests, or changed files to the journal.
+                if map.get("action").and_then(Value::as_str) == Some("exec") {
+                    collect_command_fields(map, signals, evidence_ref);
+                    collect_failure_fields(map, signals, evidence_ref);
+                }
+                return;
+            }
             collect_workspace_patch_fields(map, signals, evidence_ref);
             collect_read_file_fields(map, signals, evidence_ref);
             if map.get("action").and_then(Value::as_str) != Some("diff") {
@@ -1015,17 +997,19 @@ fn collect_command_machine_tokens(
     signals: &mut CodingEvidenceSignals,
     evidence_ref: Option<&str>,
 ) {
-    for line in text.lines().map(str::trim) {
-        if let Some(command) = line.strip_prefix("command=") {
+    let Some(line) = text.lines().next().map(str::trim) else {
+        return;
+    };
+    if let Some(command) = line.strip_prefix("command=") {
+        collect_command_token(command, signals, evidence_ref);
+    } else if let Some((exit, command)) = line
+        .strip_prefix("exit=")
+        .and_then(|line| line.split_once(" command="))
+    {
+        if let Ok(exit) = exit.parse::<i32>() {
             collect_command_token(command, signals, evidence_ref);
-        } else if (line.starts_with("exit=") || line.starts_with("detached="))
-            && line.contains(" command=")
-        {
-            if let Some((_, command)) = line.split_once(" command=") {
-                collect_command_token(command, signals, evidence_ref);
-                if line.starts_with("exit=") && !line.starts_with("exit=0 ") {
-                    record_verification_failure_kind(command, signals);
-                }
+            if exit != 0 {
+                record_verification_failure_kind(command, signals);
             }
         }
     }
@@ -1201,31 +1185,7 @@ fn record_verification_failure_kind(command: &str, signals: &mut CodingEvidenceS
 }
 
 fn verification_failure_kind_for_command(command: &str) -> Option<&'static str> {
-    let command = command.trim().to_ascii_lowercase();
-    if is_test_command_token(&command) {
-        Some("test")
-    } else if command.starts_with("cargo check") {
-        Some("compile")
-    } else if command.starts_with("cargo fmt") {
-        Some("formatter")
-    } else if command.starts_with("cargo clippy")
-        || command.starts_with("npm run lint")
-        || command.starts_with("pnpm lint")
-        || command.starts_with("yarn lint")
-        || command.starts_with("ruff check")
-        || command.starts_with("go vet")
-    {
-        Some("lint")
-    } else if command.starts_with("npm run build")
-        || command.starts_with("pnpm build")
-        || command.starts_with("yarn build")
-    {
-        Some("build")
-    } else if is_verification_command_token(&command) {
-        Some("other_verification")
-    } else {
-        None
-    }
+    verification_command_kind(command).map(|kind| kind.evidence_token())
 }
 
 fn is_bounded_single_line_token(value: &str) -> bool {

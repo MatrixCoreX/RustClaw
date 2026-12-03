@@ -28,15 +28,18 @@ handles; it does not infer repository intent from user prose.
 | Action | Required | Optional |
 | --- | --- | --- |
 | `refresh` | - | `max_files` |
-| `search_symbols` | `query` | `mode`, `cursor`, `max_results`, `max_files` |
-| `find_definitions` | `symbol` | `cursor`, `max_results`, `max_files` |
-| `find_references` | `symbol` | `cursor`, `max_results`, `max_files` |
+| `search_symbols` | `query` | `path`, `mode`, `cursor`, `max_results`, `max_files` |
+| `find_definitions` | `symbol` | `path`, `cursor`, `max_results`, `max_files` |
+| `find_references` | `symbol` | `path`, `cursor`, `max_results`, `max_files` |
 | `list_tests` | - | `path`, `symbol`, `cursor`, `max_results`, `max_files` |
 | `changed_impact` | - | `paths`, `cursor`, `max_results`, `max_files` |
-| `retrieve_context` | `symbols` or `paths` | `mode`, `context_lines`, `cursor`, `max_results`, `max_files` |
+| `retrieve_context` | `symbols` or `paths` | `path`, `mode`, `context_lines`, `cursor`, `max_results`, `max_files` |
 
 `mode` is a machine enum: `exact|prefix|contains`. `symbols` and `paths`
-accept a string or string array. Paths must be workspace-relative.
+accept a string or string array. Paths must be workspace-relative. Use `path`
+to limit candidates to an exact file or directory subtree. For a same-named
+symbol in multiple packages, provide the package path and use a qualified
+name for definition or context lookup.
 Use `page.next_cursor` for exact continuation; do not invent a cursor.
 Rust uses syn; the other four dialects use pinned Tree-sitter grammars. Other
 recognized languages remain file-only. Parse errors and exhausted per-file
@@ -54,8 +57,9 @@ handle rather than retrying the same bounded index read.
   structured arguments. Never put the whole natural-language task into
   `query`, `symbol`, or `path`.
 - Use `code.changed_impact` before selecting focused tests after a patch.
-- Treat results as conservative parser evidence. Rust symbols use `syn`;
-  other recognized source languages currently provide file inventory only.
+- Treat results as conservative parser evidence. Rust uses `syn`. Python,
+  JavaScript/JSX, and TypeScript/TSX use Tree-sitter. Remaining languages
+  provide file inventory and may require a narrow text search.
 - Check `summary.scan_complete`, `summary.parse_status_counts`, and
   `provenance` before treating an empty page as exhaustive.
 - A missing definition/reference is not proof that a symbol does not exist in

@@ -547,3 +547,42 @@ fn max_file_budget_is_reported_as_incomplete_index_evidence() {
     assert_eq!(completed["summary"]["scan_end"], 2);
     assert!(completed["summary"]["continuation"].is_null());
 }
+
+#[test]
+fn code_queries_scope_same_named_symbols_and_tests_by_path_components() {
+    let repo = TempRepo::new();
+    fs::create_dir_all(repo.path.join("src_extra")).expect("create sibling source");
+    fs::copy(
+        repo.path.join("src/lib.rs"),
+        repo.path.join("src_extra/lib.rs"),
+    )
+    .expect("copy source with identical symbol names");
+
+    for (args, items) in [
+        (
+            json!({"action":"search_symbols","query":"execute","path":"src"}),
+            "definitions",
+        ),
+        (
+            json!({"action":"find_definitions","symbol":"execute","path":"src/lib.rs"}),
+            "definitions",
+        ),
+        (
+            json!({"action":"find_references","symbol":"helper","path":"src"}),
+            "references",
+        ),
+        (
+            json!({"action":"retrieve_context","symbols":"execute","path":"src"}),
+            "snippets",
+        ),
+        (json!({"action":"list_tests","path":"src"}), "tests"),
+    ] {
+        let result = execute_json(&repo, args);
+        let matches = result["data"][items].as_array().expect("candidate list");
+        assert!(!matches.is_empty(), "{result}");
+        assert!(
+            matches.iter().all(|item| item["path"] == "src/lib.rs"),
+            "{result}"
+        );
+    }
+}

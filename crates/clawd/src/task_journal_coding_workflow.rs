@@ -1,11 +1,12 @@
-use std::collections::BTreeSet;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Map, Value};
 
 use super::task_journal_coding_state::{
     coding_milestone_checkpoint_observation, coding_state_transition_observation_from_trace,
 };
-use super::TaskJournal;
+use super::{task_journal_coding_commands::is_verification_command_token, TaskJournal};
 
 const MAX_CODING_ITEMS: usize = 24;
 
@@ -22,25 +23,24 @@ struct CodingWorkflowSignals {
     failed_command_stderr_refs: BTreeSet<String>,
     failure_kinds: BTreeSet<String>,
     repair_step_refs: BTreeSet<String>,
-    verified_observed: bool,
-    failed_observed: bool,
-    latest_verification_outcome: Option<VerificationOutcome>,
-    latest_verification_step_ref: Option<String>,
+    verification: CodingVerification,
     projection_revision: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VerificationOutcome {
-    Failed,
-    Verified,
+#[derive(Default)]
+pub(super) struct CodingVerification {
+    outcome: Option<&'static str>,
+    pub(super) latest_verification_step_ref: Option<String>,
+    pub(super) latest_change_step_ref: Option<String>,
 }
 
-impl VerificationOutcome {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Failed => "failed",
-            Self::Verified => "verified",
-        }
+impl CodingVerification {
+    pub(super) fn status(&self, has_changes: bool) -> &'static str {
+        self.outcome.unwrap_or(if has_changes {
+            "unverified"
+        } else {
+            "not_applicable"
+        })
     }
 }
 
@@ -57,7 +57,8 @@ pub(super) fn coding_workflow_summary_json(journal: &TaskJournal) -> Value {
         "schema_version": 2,
         "source": "task_journal_observations",
         "projection_revision": signals.projection_revision,
-        "latest_verification_step_ref": signals.latest_verification_step_ref,
+        "latest_verification_step_ref": signals.verification.latest_verification_step_ref,
+        "latest_change_step_ref": signals.verification.latest_change_step_ref,
         "current_phase_hint": current_phase_hint(&signals),
         "next_step": next_step(&signals, verification_status),
         "planned_change_count": signals.planned_changes.len(),
@@ -99,24 +100,78 @@ fn coding_workflow_signals(journal: &TaskJournal) -> CodingWorkflowSignals {
     for observation in &journal.task_observations {
         collect_observation(observation, &mut signals);
     }
-    let mut authoritative_outcome = None;
-    for step in &journal.step_results {
-        let Some(transition) = coding_state_transition_observation_from_trace(step) else {
-            continue;
-        };
+    for transition in ordered_coding_transitions(journal) {
         collect_observation(&transition, &mut signals);
-        if let Some(outcome) = verification_outcome_from_transition(&transition) {
-            authoritative_outcome = Some((outcome, step.step_id.clone()));
-        }
         if let Some(checkpoint) = coding_milestone_checkpoint_observation(&transition, &[]) {
             collect_observation(&checkpoint, &mut signals);
         }
-    }
-    if let Some((outcome, step_ref)) = authoritative_outcome {
-        signals.latest_verification_outcome = Some(outcome);
-        signals.latest_verification_step_ref = Some(step_ref);
+        signals.verification.observe(&transition);
     }
     signals
+}
+
+// The trace order is execution order even when steps share timestamps.
+// A persisted transition preserves evidence omitted from a bounded excerpt.
+fn ordered_coding_transitions(journal: &TaskJournal) -> impl Iterator<Item = Cow<'_, Value>> {
+    let by_step = journal
+        .task_observations
+        .iter()
+        .filter(|observation| observation["kind"] == "coding_state_transition")
+        .filter_map(|observation| Some((observation["step_id"].as_str()?, observation)))
+        .collect::<BTreeMap<_, _>>();
+    journal.step_results.iter().filter_map(move |step| {
+        let persisted = by_step.get(step.step_id.as_str()).copied();
+        if let Some(observation) =
+            persisted.filter(|value| value["verification_evidence_version"] == 1)
+        {
+            return Some(Cow::Borrowed(observation));
+        }
+        if let Some(transition) = coding_state_transition_observation_from_trace(step) {
+            return Some(Cow::Owned(transition));
+        }
+        // Older observations can retain mutation evidence missing from the
+        // excerpt, but their loose command parsing cannot establish a verdict.
+        let mut transition = persisted?.as_object()?.clone();
+        transition.remove("verification_command");
+        Some(Cow::Owned(Value::Object(transition)))
+    })
+}
+
+pub(super) fn current_coding_verification(journal: &TaskJournal) -> CodingVerification {
+    let mut verification = CodingVerification::default();
+    for transition in ordered_coding_transitions(journal) {
+        verification.observe(&transition);
+    }
+    verification
+}
+
+impl CodingVerification {
+    fn observe(&mut self, transition: &Value) {
+        let status = transition["status"].as_str();
+        if status == Some("ok")
+            && transition["changed_files"]
+                .as_array()
+                .is_some_and(|files| !files.is_empty())
+        {
+            self.latest_change_step_ref = transition["step_id"].as_str().map(str::to_owned);
+            self.latest_verification_step_ref = None;
+            self.outcome = None;
+        }
+        if transition["verification_command"]
+            .as_str()
+            .is_some_and(is_verification_command_token)
+        {
+            self.outcome = match status {
+                Some("ok") => Some("verified"),
+                Some("error") => Some("failed"),
+                _ => return,
+            };
+            self.latest_verification_step_ref = transition["step_id"].as_str().map(str::to_owned);
+        } else if status == Some("error") && transition["phase"] == "repair" {
+            self.outcome = Some("failed");
+            self.latest_verification_step_ref = None;
+        }
+    }
 }
 
 fn collect_observation(observation: &Value, signals: &mut CodingWorkflowSignals) {
@@ -160,25 +215,7 @@ fn collect_transition(map: &Map<String, Value>, signals: &mut CodingWorkflowSign
             Some("repair" | "verify")
         )
     {
-        signals.failed_observed = true;
         collect_string_field(map.get("failure_kind"), &mut signals.failure_kinds);
-    }
-    if map
-        .get("verification_command")
-        .and_then(Value::as_str)
-        .is_some()
-    {
-        match map.get("status").and_then(Value::as_str) {
-            Some("error") => {
-                signals.latest_verification_outcome = Some(VerificationOutcome::Failed)
-            }
-            Some("ok") => signals.latest_verification_outcome = Some(VerificationOutcome::Verified),
-            _ => {}
-        }
-        signals.latest_verification_step_ref = map
-            .get("step_id")
-            .and_then(Value::as_str)
-            .map(str::to_string);
     }
 }
 
@@ -205,27 +242,6 @@ fn collect_checkpoint(map: &Map<String, Value>, signals: &mut CodingWorkflowSign
         map.get("failed_command_stderr_refs"),
         &mut signals.failed_command_stderr_refs,
     );
-    match map.get("verification_status").and_then(Value::as_str) {
-        Some("verified") => {
-            signals.verified_observed = true;
-            signals.latest_verification_outcome = Some(VerificationOutcome::Verified);
-        }
-        Some("failed") => {
-            signals.failed_observed = true;
-            signals.latest_verification_outcome = Some(VerificationOutcome::Failed);
-        }
-        _ => {}
-    }
-    if map
-        .get("verification_status")
-        .and_then(Value::as_str)
-        .is_some()
-    {
-        signals.latest_verification_step_ref = map
-            .get("source_step_id")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-    }
     collect_string_field(map.get("failure_kind"), &mut signals.failure_kinds);
     if map.get("checkpoint_kind").and_then(Value::as_str) == Some("fix_applied") {
         collect_step_ref(map, &mut signals.repair_step_refs);
@@ -233,17 +249,9 @@ fn collect_checkpoint(map: &Map<String, Value>, signals: &mut CodingWorkflowSign
 }
 
 fn verification_status(signals: &CodingWorkflowSignals) -> &'static str {
-    if let Some(outcome) = signals.latest_verification_outcome {
-        outcome.as_str()
-    } else if signals.failed_observed || !signals.failure_kinds.is_empty() {
-        "failed"
-    } else if signals.verified_observed || !signals.verification_commands.is_empty() {
-        "verified"
-    } else if !signals.changed_files.is_empty() {
-        "unverified"
-    } else {
-        "not_applicable"
-    }
+    signals
+        .verification
+        .status(!signals.changed_files.is_empty())
 }
 
 fn current_phase_hint(signals: &CodingWorkflowSignals) -> &'static str {
@@ -254,18 +262,6 @@ fn current_phase_hint(signals: &CodingWorkflowSignals) -> &'static str {
         _ if !signals.diff_refs.is_empty() => "review",
         _ if !signals.checkpoint_refs.is_empty() => "background",
         _ => "idle",
-    }
-}
-
-fn verification_outcome_from_transition(value: &Value) -> Option<VerificationOutcome> {
-    value
-        .get("verification_command")
-        .and_then(Value::as_str)
-        .filter(|command| !command.trim().is_empty())?;
-    match value.get("status").and_then(Value::as_str) {
-        Some("error") => Some(VerificationOutcome::Failed),
-        Some("ok") => Some(VerificationOutcome::Verified),
-        _ => None,
     }
 }
 
