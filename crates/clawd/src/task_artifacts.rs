@@ -74,6 +74,19 @@ pub(crate) fn materialize_scoped_task_artifacts(
             workspace_root.display()
         )
     })?;
+    // Resolve the trusted delivery root before checking paths beneath it.
+    // A host path alias (for example /var on macOS) is not a delivery-entry symlink.
+    let delivery = if delivery_root == workspace_root {
+        workspace.clone()
+    } else {
+        delivery_root.canonicalize().map_err(|error| {
+            anyhow::anyhow!(
+                "artifact_delivery_canonicalize_failed:path={} error={error}",
+                delivery_root.display()
+            )
+        })?
+    };
+    let delivery_root = delivery.as_path();
     let mut sources = collect_artifact_sources(&result);
     collect_published_transcript_sources(&workspace, task_id, &mut sources);
     collect_published_image_text_sources(&workspace, task_id, &mut sources);
@@ -153,7 +166,7 @@ pub(crate) fn materialize_scoped_task_artifacts(
         };
         if !seen_digests.insert(sha256.clone()) {
             if source_path != destination {
-                crate::secure_workspace_fs::remove_workspace_file(&workspace, &destination)?;
+                crate::secure_workspace_fs::remove_workspace_file(delivery_root, &destination)?;
             }
             seen_ids.remove(&artifact_id);
             continue;

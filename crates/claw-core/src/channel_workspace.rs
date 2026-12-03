@@ -51,9 +51,10 @@ pub fn telegram_inbox_path(
 
 pub fn private_directory(runtime: &Path, principal: &str) -> anyhow::Result<PathBuf> {
     ensure!(!principal.trim().is_empty(), "workspace_principal_missing");
+    let runtime = runtime.canonicalize()?;
     let namespace = runtime.join(WORKSPACES);
     let path = namespace.join(format!("{:x}", Sha256::digest(principal.as_bytes())));
-    fs::ensure_private_workspace_directory(runtime, &namespace)?;
+    fs::ensure_private_workspace_directory(&runtime, &namespace)?;
     fs::ensure_private_workspace_directory(&namespace, &path)?;
     Ok(path)
 }

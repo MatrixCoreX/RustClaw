@@ -248,6 +248,11 @@ fn materializes_structured_capability_output_into_task_delivery_storage() {
 #[test]
 fn materialization_deduplicates_files_with_identical_content() {
     let workspace = TempWorkspace::new();
+    let host = TempWorkspace::new();
+    let store = host.path().join("store");
+    fs::create_dir(&store).unwrap();
+    let alias = host.path().join("store-alias");
+    std::os::unix::fs::symlink(&store, &alias).unwrap();
     let first = workspace.path().join("downloads").join("first.webp");
     let second = workspace.path().join("downloads").join("second.webp");
     fs::create_dir_all(first.parent().unwrap()).unwrap();
@@ -267,8 +272,9 @@ fn materialization_deduplicates_files_with_identical_content() {
         }]}}
     });
 
-    let materialized = materialize_task_result_artifacts(
+    let materialized = materialize_scoped_task_artifacts(
         workspace.path(),
+        &alias,
         "task-duplicate-content",
         &result.to_string(),
     )
@@ -278,6 +284,9 @@ fn materialization_deduplicates_files_with_identical_content() {
 
     assert_eq!(manifests.len(), 1);
     assert_eq!(manifests[0].filename, "first.webp");
+    let published = validated_delivery_artifact_path(&alias, "task-duplicate-content", &manifests[0])
+        .unwrap();
+    assert_eq!(fs::read(published).unwrap(), b"identical-image");
     assert_eq!(value["artifact_delivery"]["candidate_count"], 2);
     assert_eq!(value["artifact_delivery"]["delivered_count"], 1);
     assert_eq!(value["artifact_delivery"]["truncated"], false);

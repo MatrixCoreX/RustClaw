@@ -28,8 +28,12 @@ fn personal_skill_config_is_a_single_reviewed_file_and_rejects_links() {
 #[test]
 fn authenticated_accounts_get_distinct_workspaces_with_stable_ownership() {
     let tmp = tempfile::tempdir().unwrap();
+    let runtime = tmp.path().join("runtime");
+    std::fs::create_dir(&runtime).unwrap();
+    let alias = tmp.path().join("runtime-alias");
+    symlink(&runtime, &alias).unwrap();
     let mut host = AppState::test_default_with_fixture_provider();
-    host.skill_rt.workspace_root = tmp.path().to_owned();
+    host.skill_rt.workspace_root = alias;
     for (key, role) in [
         ("account-first", "user"),
         ("account-second", "guest"),
