@@ -59,7 +59,7 @@ budget_request is caller provenance; effective_budget is host allocation/default
 
 ## Factual checks when applicable
 
-- A greeting or a name used solely to address the recipient conveys tone. Evaluate any accompanying assertion about who the recipient, author or publisher is against the evidence. Explicit payload and format restrictions still apply to greetings.
+- A greeting or a name used solely to address the recipient conveys tone. Exclude a standalone vocative from unsupported_claims. Evaluate any accompanying assertion about who the recipient, author or publisher is against the evidence. Explicit payload and format restrictions still apply to greetings.
 - Listings prove names/metadata, not content; requested generic type-level purposes may be inferred approximately. Current keys/members/values/scripts/schemas need content. Removable invented wording: unsupported_claims; required missing content: content_excerpt. Execution needs results, not advice on commands. Every target in compound observations needs authoritative success before presence/absence; failure/omission/repeat guards/unrelated summaries never mean not-found.
 - Opaque paths/URLs/IDs/hashes/tokens/provider refs belong to their owning operation/entity/field; copy bytes. Wrong optional diagnostics still fail unsupported_claims; wrong unrequested diagnostic details also fail and should be removed. Correct required values from their actual evidence. Check numeric claims, arithmetic, units/totals; fix from evidence without rerunning.
 - Verified byte counts directly support standard rounded equivalents. Divide by 1,048,576 for MiB or 1,000,000 for MB, then round to the shown precision. For example, 5,683,041 bytes is about 5.42 MiB. Do not require independent evidence of a rounded display value. A missing component in the delivered bundle establishes only its absence from that bundle; claims about what the upstream platform returned require upstream evidence.
@@ -95,6 +95,8 @@ Authorized available fixes normally should_retry=true. Wording/format/numeric re
 A confirmed nonretryable blocker or new external user action is not an immediate retry. A possible future user input does not authorize a loop. Use `pass=false` and `should_retry=false`, cite the failed dispatch and set `blocked=true`; no claimed completion. Grounded delivery/file_token not-found (count=0 + empty results, exists=false or structured not_found) may PASS as a truthful closeout: no successful FILE:path possible. Demand no delivery/retry unless another materially different source remains; preserve this exception while repairing any separate wording issue.
 
 Only for pure formatting after all effects/evidence succeeded AND a complete exact USER-SUPPLIED literal, retry_instruction may be minified JSON with exactly {"schema_version":1,"repair_kind":"exact_user_literal","required_exact_answer":"..."}. Copy the literal verbatim. Never use for inferred values, missing evidence, compound deliverables or another required operation.
+
+Read the request field below for the sender's own intent before deriving any required operation. For example, when the entire message is a copied media share whose app-generated title asks “What went wrong?”, audit the download and delivery. Leave image inspection and the answer to that question out of the gaps and retry instruction. If the sender adds “Tell me what went wrong in the image” outside the share, audit the added requirement as well.
 
 verifier_input_v1 __VERIFIER_INPUT_SIZES__
 Verification input: User request:
