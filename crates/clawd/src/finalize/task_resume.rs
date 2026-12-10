@@ -7,7 +7,6 @@ use crate::AppState;
 
 use super::task_content_evidence_delivery::route_has_file_delivery_contract;
 
-const ANSWER_VERIFIER_RETRY_TRACE_MAX_CHARS: usize = 64_000;
 const ANSWER_VERIFIER_RETRY_PROMPT_LOGICAL_PATH: &str = "prompts/answer_verifier_retry_prompt.md";
 
 fn resume_context_body(value: &Value) -> &Value {
@@ -502,13 +501,10 @@ pub(super) fn answer_verifier_retry_observed_trace(
         "finalizer_summary": trace.get("finalizer_summary").cloned().unwrap_or(Value::Null),
     });
     let serialized = serde_json::to_string(&compact).unwrap_or_else(|_| "{}".to_string());
-    if serialized.len() <= ANSWER_VERIFIER_RETRY_TRACE_MAX_CHARS {
+    if serialized.len() <= crate::answer_verifier::ANSWER_VERIFIER_RETRY_TRACE_MAX_BYTES {
         return serialized;
     }
-    let mut out =
-        crate::utf8_safe_prefix(&serialized, ANSWER_VERIFIER_RETRY_TRACE_MAX_CHARS).to_string();
-    out.push_str("...(truncated)");
-    out
+    crate::answer_verifier::bounded_retry_evidence(journal)
 }
 
 pub(super) fn bounded_answer_retry_prompt(

@@ -30,6 +30,14 @@ Action selection semantics:
 - `network_stats` reads the selected node's public aggregate contract. It does not require a local
   signer and does not expose device-level reward history. Use `my_rewards` for the current signer's
   private reward totals and records.
+- Report reward amounts from `my_rewards.records[].reward_aic` within the returned sample. If
+  amounts vary, report the latest observed amount, the observed range, or groups with verified
+  counts as appropriate. For a status summary, quote the latest dated record. A row preview cannot
+  establish totals or uniform rewards across the full history, even when its visible values match.
+  Keep network totals, reward policy weights, and a signer's observed grants separate.
+- A successful `bancor_account` or `bancor_market` result remains available during synthesis and
+  reply repair. Include supported fields within the request's scope and omit optional fields
+  silently. Report a requested value as unavailable only when its owning result supports that.
 - `reward_apr` is the self-contained action for APR or annualized reward questions. It requires the
   device's USD price, reads signed reward history and current Bancor market data concurrently from
   the selected node, and returns live plus week/month/year estimates. Do not call `my_rewards` and

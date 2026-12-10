@@ -7,6 +7,52 @@ use super::super::{
 };
 
 #[test]
+fn bounded_retry_evidence_keeps_later_results_after_oversized_entries() {
+    use crate::answer_verifier::{bounded_retry_evidence, ANSWER_VERIFIER_RETRY_TRACE_MAX_BYTES};
+    use claw_core::capability_result::CapabilityResultEnvelope;
+
+    let mut journal = crate::task_journal::TaskJournal::for_task("task", "ask", "read values");
+    for index in 0..12 {
+        journal
+            .capability_results
+            .push(CapabilityResultEnvelope::ok(
+                "fixture.large",
+                None,
+                json!({"data_block": "字".repeat(5_000), "index": index}),
+            ));
+    }
+    let mut later = CapabilityResultEnvelope::ok(
+        "fixture.latest",
+        None,
+        json!({"records": [{"amount": "1.25"}, {"amount": "1.75"}]}),
+    );
+    later.provenance["step_id"] = json!("late");
+    journal.capability_results.push(later);
+    journal
+        .step_results
+        .push(crate::task_journal::TaskJournalStepTrace::ok(
+            "late",
+            "fixture.latest",
+            r#"{"status":"ok"}"#,
+        ));
+
+    let serialized = bounded_retry_evidence(&journal);
+    assert!(serialized.len() <= ANSWER_VERIFIER_RETRY_TRACE_MAX_BYTES);
+    let evidence: serde_json::Value = serde_json::from_str(&serialized).unwrap();
+    assert_eq!(evidence["projection"], "bounded_retry_evidence_v1");
+    assert!(
+        evidence["omitted_rows"]["capability_result_evidence"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert!(evidence["capability_result_evidence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["step_id"] == "late" && row.to_string().contains("1.75")));
+}
+#[test]
 fn answer_verifier_prompt_request_preserves_original_language_over_resolved_intent() {
     let state = crate::AppState::test_default_with_fixture_provider();
     let task = crate::ClaimedTask {

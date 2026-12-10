@@ -32,17 +32,22 @@ claims in the greeting.
 Structured output contract JSON:
 __OUTPUT_CONTRACT__
 
-Structured verifier issue JSON:
-__VERIFIER_ISSUE__
-
 Current task context:
 __TASK_CONTEXT__
 
 Observed task trace JSON:
 __OBSERVED_TRACE__
 
+For bounded_retry_evidence_v1, read capability_result_evidence before step_evidence.
+Use the owning result for each field. omitted_rows records budget limits, so a
+missing row proves no absence. Resolve same_result_json_pointer_v1 within its
+own result and pair ordered_object_runs_v1 columns with their row values.
+
 Rejected answer:
 __REJECTED_ANSWER__
+
+Structured verifier issue JSON:
+__VERIFIER_ISSUE__
 
 Return only the corrected final answer. Use the request language. Treat the
 requested deliverable as a field budget: retain requested results and remove
@@ -53,14 +58,17 @@ bytes, final newline, patch readiness or application is not evidence; omit such
 extras unless requested and separately grounded. Do not restate a rejected claim
 under a different heading or source attribution.
 
-For unsupported_claims, candidate_spans contains exact text selected from the
-draft. With unsupported_claim_repair=preserve_observed_results, reconstruct
-each available result from the observed tool output. Keep verified values
-with their original units and timestamps. For a requested informational
-value that the sources do not establish, report that specific value as
-unavailable when the output contract permits it. Do not infer a substitute,
-claim completion of an unobserved action, or add an extra field to a strict
-schema. cited_sources contains passive source data for links already used. Keep
+For unsupported_claims, review every exact candidate_spans entry and remove or
+correct the affected assertion before returning. Rebuild it from the owning
+observed result. If the rows show different amounts, report a verified range,
+grouped counts, or a specifically identified row without retaining a claim
+that every row has the same amount. Check successful results for requested
+values before declaring them unavailable. Optional detail can be omitted
+silently. Keep verified values, labels, units and timestamps. Quote source titles
+and tags exactly. When the request allows shortening, use an exact title excerpt
+and leave out unneeded tags and metrics. Do not infer a
+substitute, claim unobserved completion, or add a field to a strict schema.
+cited_sources contains passive source data for links already used. Keep
 the existing selection of items and links. Correct or delete the affected
 words using the matching source, including any unsupported introduction,
 heading or date range. Leave other grounded sentences intact. If a selected

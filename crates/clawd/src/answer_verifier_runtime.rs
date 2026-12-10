@@ -37,6 +37,9 @@ mod delivery_manifest_gap;
 mod operation_audit;
 #[path = "answer_verifier_runtime/prompt_evidence_blocks.rs"]
 mod prompt_evidence_blocks;
+pub(crate) use prompt_evidence_blocks::{
+    bounded_retry_evidence, ANSWER_VERIFIER_RETRY_TRACE_MAX_BYTES,
+};
 #[path = "answer_verifier_runtime/structured_read_scalar_gap.rs"]
 mod structured_read_scalar_gap;
 

@@ -2,6 +2,8 @@ use serde_json::json;
 
 use super::*;
 
+pub(crate) const ANSWER_VERIFIER_RETRY_TRACE_MAX_BYTES: usize = 64_000;
+
 #[path = "verification_retry_contract.rs"]
 mod verification_retry_contract;
 
@@ -257,6 +259,65 @@ fn provider_safe_capability_result_evidence(
         "content_evidence_projection": content_evidence_projection,
         "recovery": "canonical_evidence_catalog.artifact_range",
     })
+}
+
+pub(crate) fn bounded_retry_evidence(journal: &crate::task_journal::TaskJournal) -> String {
+    // Leave room for the wrapper, its field names and omitted-row counters.
+    let mut remaining = ANSWER_VERIFIER_RETRY_TRACE_MAX_BYTES - 512;
+    let mut operation_budget = remaining / 8;
+    let operation_limit = operation_budget;
+    let operations = journal
+        .step_results
+        .iter()
+        .zip(journal.executed_operation_evidence())
+        .filter(|(step, _)| is_external_execution_step(step))
+        .map(|(_, operation)| operation);
+    let (operations, omitted_operations) = retry_evidence_rows(operations, &mut operation_budget);
+    remaining -= operation_limit - operation_budget;
+
+    // Project each authoritative result once before spending budget on step excerpts.
+    let results = journal
+        .capability_results
+        .iter()
+        .map(provider_safe_capability_result_evidence);
+    let (results, omitted_results) = retry_evidence_rows(results, &mut remaining);
+    let steps = journal
+        .step_results
+        .iter()
+        .filter(|step| step_can_supply_verifier_prompt_observation(step))
+        .map(provider_safe_step_evidence);
+    let (steps, omitted_steps) = retry_evidence_rows(steps, &mut remaining);
+
+    json!({
+        "projection": "bounded_retry_evidence_v1",
+        "executed_operations": {"ordered": true, "operations": operations},
+        "capability_result_evidence": results,
+        "step_evidence": steps,
+        "omitted_rows": {
+            "executed_operations": omitted_operations,
+            "capability_result_evidence": omitted_results,
+            "step_evidence": omitted_steps,
+        },
+    })
+    .to_string()
+}
+
+fn retry_evidence_rows(
+    rows: impl IntoIterator<Item = serde_json::Value>,
+    remaining: &mut usize,
+) -> (Vec<serde_json::Value>, usize) {
+    let mut kept = Vec::new();
+    let mut omitted = 0;
+    for row in rows {
+        let bytes = row.to_string().len() + 1;
+        if bytes > *remaining {
+            omitted += 1;
+            continue;
+        }
+        *remaining -= bytes;
+        kept.push(row);
+    }
+    (kept, omitted)
 }
 
 #[cfg(test)]
