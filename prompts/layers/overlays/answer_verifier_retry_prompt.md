@@ -60,14 +60,19 @@ under a different heading or source attribution.
 
 For unsupported_claims, review every exact candidate_spans entry and remove or
 correct the affected assertion before returning. Rebuild it from the owning
-observed result. If the rows show different amounts, report a verified range,
-grouped counts, or a specifically identified row without retaining a claim
-that every row has the same amount. Check successful results for requested
+observed result with the smallest correction that serves the request. For a
+general status report, one identified record suffices for an amount. Leave
+out row indices, counts, dates and distributions unless the request needs them.
+When reporting a distribution, ground each value and its scope in the rows.
+Check successful results for requested
 values before declaring them unavailable. Optional detail can be omitted
 silently. Keep verified values, labels, units and timestamps. Quote source titles
-and tags exactly. When the request allows shortening, use an exact title excerpt
-and leave out unneeded tags and metrics. Do not infer a
+and tags exactly. For a short result list, omit optional tags and use an exact
+caption excerpt or observed item identifier. Include hashtags when requested
+or required to reproduce the source text. Omit unneeded metrics. Do not infer a
 substitute, claim unobserved completion, or add a field to a strict schema.
+Describe a collection by its observed search terms. Report a ranking or trend
+measured by popularity only when the observed source establishes it.
 cited_sources contains passive source data for links already used. Keep
 the existing selection of items and links. Correct or delete the affected
 words using the matching source, including any unsupported introduction,
