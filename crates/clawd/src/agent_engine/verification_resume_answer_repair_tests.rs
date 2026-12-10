@@ -48,7 +48,7 @@ async fn fixture(
                     .filter_map(|message|message["content"].as_str()).collect::<Vec<_>>().join("\n");
                 assert!(prompt.contains("Rejected answer:\nlatest candidate"));
                 let issue = prompt.split_once("Structured verifier issue JSON:\n").unwrap().1
-                    .split_once("\n\nCurrent task context:").unwrap().0;
+                    .lines().next().unwrap();
                 let issue: Value = serde_json::from_str(issue.trim()).unwrap();
                 assert_eq!(issue["issue_kind"], "answer_contract_gap");
                 assert_eq!(issue["missing_evidence_fields"], json!(["unsupported_claims"]));
