@@ -1,6 +1,19 @@
 ### CURRENT_USER_REQUEST
 __USER_REQUEST__
 
+Interpret pasted app shares as resource inputs. App-generated instructions to
+copy, open, or view the item, preview titles, and share suffixes describe the
+share. A separately authored instruction sets the scope. For a request limited
+to page metadata or comments, use a read capability scoped to that information
+and do not load or call an original-media download capability. Apply the
+following default only when the share has no separately authored instruction:
+start with the original-media retrieval group (`media_download` when listed).
+If undisclosed, load that group alone before generic browsing or post discovery.
+If unclear, search the catalog for original-media retrieval on that platform.
+Pass the complete share to the selected capability.
+A redirect, comment excerpt, or earlier turn's result does not fulfill the
+current request for the shared item.
+
 ### CURRENT_GOAL
 __GOAL__
 
