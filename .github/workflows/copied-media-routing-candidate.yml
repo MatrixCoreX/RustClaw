@@ -1,0 +1,52 @@
+name: Verify standalone media share prompts
+
+on:
+  push:
+    branches: [ci/copied-media-routing-verify-20261215]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-prompts:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    env:
+      CANDIDATE: 154cd271cc1d50f3dae62383bf88fc76324b57eb
+      BASE_REVISION: 6a193f81dd1c620e939ea8c2960b721f4cccad77
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 154cd271cc1d50f3dae62383bf88fc76324b57eb
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - name: Verify the exact prompt candidate and its existing runtime base
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = "$BASE_REVISION"
+          expected=(
+            crates/skills/browser_web/INTERFACE.md
+            prompts/layers/generated/skills/browser_web.md
+            prompts/layers/overlays/native_turn_context.md
+          )
+          diff -u <(printf '%s\n' "${expected[@]}") <(git diff --name-only "$BASE_REVISION" "$CANDIDATE")
+          git diff --check "$BASE_REVISION" "$CANDIDATE"
+          python3 -m pip install -r scripts/nl_tests/requirements.txt
+          python3 scripts/check_skill_prompts.py
+          python3 scripts/check_planner_runtime_boundary.py
+          python3 scripts/check_answer_verifier_boundary.py
+          python3 scripts/check_no_nl_hardmatch.py
+          python3 -m unittest discover -s optional_skills/media_download/tests
+          stage="$RUNNER_TEMP/prompt-candidate"
+          mkdir -p "$stage"
+          git archive "$CANDIDATE" "${expected[@]}" | tar -x -C "$stage"
+          printf '%s\n' "$CANDIDATE" > "$stage/source-commit"
+          (cd "$stage" && sha256sum source-commit "${expected[@]}" > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: media-share-prompts-${{ env.CANDIDATE }}
+          path: ${{ runner.temp }}/prompt-candidate/
+          if-no-files-found: error
