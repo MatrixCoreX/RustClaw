@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  CANDIDATE: a7e1875463d21ea9cd3d9bdf47e48ce44723b650
+  CANDIDATE: 13f38cdd228a42aec26e7060b8f3570b9c3bb361
 jobs:
   runtime:
     runs-on: ubuntu-22.04
@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: a7e1875463d21ea9cd3d9bdf47e48ce44723b650
+          ref: 13f38cdd228a42aec26e7060b8f3570b9c3bb361
           persist-credentials: false
       - name: Verify exact source and install runtime test dependencies
         run: |
@@ -54,6 +54,7 @@ jobs:
           run_tests clawd repo::submit::ingress_tests --bin clawd
           run_tests clawd worker::runtime_support::background_workers --bin clawd
           run_tests clawd http::conversation_inputs --bin clawd
+          run_tests clawd ui_attachments --bin clawd
           run_tests clawd child_task --bin clawd
           run_tests clawd automation_workflow --bin clawd
           run_tests clawd scheduled_run_contract --bin clawd
@@ -82,7 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: a7e1875463d21ea9cd3d9bdf47e48ce44723b650
+          ref: 13f38cdd228a42aec26e7060b8f3570b9c3bb361
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
