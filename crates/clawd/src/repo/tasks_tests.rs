@@ -589,7 +589,8 @@ fn cancel_parent_task_cancels_structured_child_tasks_only() {
 
 #[test]
 fn enqueue_child_specs_creates_independent_child_tasks_and_parent_cancel_fanout() {
-    let state = state_with_tasks_table();
+    let mut state = state_with_tasks_table();
+    state.worker.queue_limit = 1;
     insert_task(
         &state,
         "task-parent-enqueue",
@@ -613,6 +614,10 @@ fn enqueue_child_specs_creates_independent_child_tasks_and_parent_cancel_fanout(
         sample_repo_child_spec("task-parent-enqueue", "task-child-enqueue-2", false),
     ];
 
+    let rejected = enqueue_child_task_specs(&state, &parent, &specs, 2, 1, 2);
+    assert!(matches!(rejected, Err(error) if error.is::<crate::repo::task_admission::TaskQueueFull>()));
+    assert_eq!(crate::repo::task_count_by_status(&state, "queued").unwrap(), 0);
+    state.worker.queue_limit = 2;
     let summary =
         enqueue_child_task_specs(&state, &parent, &specs, 2, 1, 2).expect("enqueue child specs");
 
