@@ -217,7 +217,8 @@ fn failed_child_retry_preserves_contract_and_supersedes_previous_attempt() {
 #[test]
 fn failed_graph_child_retry_rewires_dependencies_to_replacement() {
     let temp = TempDir::new();
-    let state = state_with_schema(&temp.path.join("tasks.sqlite"));
+    let mut state = state_with_schema(&temp.path.join("tasks.sqlite"));
+    state.worker.queue_limit = 1;
     let parent_task_id = "parent-graph-retry";
     let predecessor_task_id = "child-graph-predecessor";
     let child_task_id = "child-graph-failed";
@@ -301,6 +302,14 @@ fn failed_graph_child_retry_rewires_dependencies_to_replacement() {
         }
     }
 
+    let rejected = retry_child_task_with_revised_goal(
+        &state,
+        parent_task_id,
+        child_task_id,
+        "retry the failed graph node",
+    );
+    assert!(matches!(rejected, Err(error) if error.is::<crate::repo::task_admission::TaskQueueFull>()));
+    state.worker.queue_limit = 2;
     let update = retry_child_task_with_revised_goal(
         &state,
         parent_task_id,
