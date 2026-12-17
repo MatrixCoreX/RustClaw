@@ -96,7 +96,7 @@ rmcp = { version = "3.9.0", default-features = false, features = ["auth", "clien
 # bundled：从源码编译 SQLite，交叉编译 aarch64 时无需目标平台 libsqlite3
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 sha2 = "0.10"
 ripemd = "0.1"
 k256 = { version = "0.14", features = ["ecdsa"] }
