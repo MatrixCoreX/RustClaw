@@ -61,7 +61,7 @@ fn successful_terminal_content_prefers_structured_messages() {
         })),
     );
     let payload: Value = serde_json::from_str(&record.task.payload_json).unwrap();
-    let (text, notice) =
+    let (text, notice, _) =
         terminal_delivery_content(&state, &record, &payload, TaskStatus::Succeeded);
     assert_eq!(text, "first\n\nsecond");
     assert!(notice.is_none());
@@ -72,7 +72,8 @@ fn failed_terminal_content_uses_common_locale_not_raw_error() {
     let state = AppState::test_default_with_fixture_provider();
     let record = record("failed", None);
     let payload: Value = serde_json::from_str(&record.task.payload_json).unwrap();
-    let (text, notice) = terminal_delivery_content(&state, &record, &payload, TaskStatus::Failed);
+    let (text, notice, _) =
+        terminal_delivery_content(&state, &record, &payload, TaskStatus::Failed);
     assert_eq!(text, "请求未能完成，请重试。");
     assert!(!text.contains("private provider detail"));
     let notice = notice.expect("failure notice");
@@ -92,7 +93,7 @@ fn confirmed_quota_terminal_content_is_english_without_generic_failure_wrapping(
         );
         let mut payload: Value = serde_json::from_str(&record.task.payload_json).unwrap();
         payload["channel_ingress"]["locale"] = serde_json::json!(locale);
-        let (text, notice) =
+        let (text, notice, _) =
             terminal_delivery_content(&state, &record, &payload, TaskStatus::Failed);
         assert_eq!(text, "API quota exhausted. Task terminated.");
         assert!(notice.is_none());
@@ -109,7 +110,7 @@ fn quota_words_or_nonquota_machine_fields_do_not_select_the_fixed_notice() {
     ] {
         let record = record("failed", result);
         let payload: Value = serde_json::from_str(&record.task.payload_json).unwrap();
-        let (text, notice) =
+        let (text, notice, _) =
             terminal_delivery_content(&state, &record, &payload, TaskStatus::Failed);
         assert_ne!(text, "API quota exhausted. Task terminated.");
         assert!(notice.is_some());
@@ -134,7 +135,7 @@ fn quota_words_or_nonquota_machine_fields_do_not_select_the_fixed_notice() {
             Some(serde_json::json!({"task_lifecycle":lifecycle})),
         );
         let payload: Value = serde_json::from_str(&record.task.payload_json).unwrap();
-        let (text, notice) =
+        let (text, notice, _) =
             terminal_delivery_content(&state, &record, &payload, TaskStatus::Failed);
         assert_ne!(text, "API quota exhausted. Task terminated.");
         assert!(notice.is_some());
@@ -176,7 +177,8 @@ fn failed_terminal_content_delivers_sanitized_protocol_failure_reason() {
     );
     let payload: Value = serde_json::from_str(&record.task.payload_json).unwrap();
 
-    let (text, notice) = terminal_delivery_content(&state, &record, &payload, TaskStatus::Failed);
+    let (text, notice, _) =
+        terminal_delivery_content(&state, &record, &payload, TaskStatus::Failed);
 
     assert!(text.starts_with("请求未能完成，请重试。"));
     assert!(text.contains("转写引擎在当前平台不可用"));
@@ -231,7 +233,8 @@ fn interrupted_terminal_content_uses_shared_resume_notice() {
         Some(serde_json::json!({"resume_context": {"resume_context_id": "ctx-1"}})),
     );
     let payload: Value = serde_json::from_str(&record.task.payload_json).unwrap();
-    let (text, notice) = terminal_delivery_content(&state, &record, &payload, TaskStatus::Failed);
+    let (text, notice, _) =
+        terminal_delivery_content(&state, &record, &payload, TaskStatus::Failed);
     assert!(text.contains("直接回复"));
     assert!(!text.contains("private provider detail"));
     let notice = notice.expect("resume notice");

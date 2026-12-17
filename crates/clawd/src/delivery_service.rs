@@ -12,6 +12,7 @@ use claw_core::channel_ingress::{
 };
 use claw_core::channel_open_platform::{scoped_open_platform_receipt_key, OpenPlatformRegion};
 use claw_core::channel_provider_error::ChannelProviderError;
+use claw_core::task_delivery_artifacts::ResolvedTaskDeliveryArtifact;
 use claw_core::types::ChannelKind;
 use serde_json::Value;
 use tracing::warn;
@@ -314,7 +315,18 @@ pub(crate) async fn deliver_task_envelope(
     payload: &Value,
     envelope: &ChannelDeliveryEnvelope,
 ) -> anyhow::Result<ChannelDeliveryServiceResult> {
-    let result = parts::deliver(state, task, payload, envelope).await?;
+    deliver_task_envelope_with_artifacts(state, task, payload, envelope, None).await
+}
+
+pub(crate) async fn deliver_task_envelope_with_artifacts(
+    state: &AppState,
+    task: &ClaimedTask,
+    payload: &Value,
+    envelope: &ChannelDeliveryEnvelope,
+    artifacts: Option<&[ResolvedTaskDeliveryArtifact]>,
+) -> anyhow::Result<ChannelDeliveryServiceResult> {
+    let artifacts = artifacts.filter(|_| envelope.channel == ChannelKind::Wechat);
+    let result = parts::deliver(state, task, payload, envelope, artifacts).await?;
     failure_notice::deliver(state, task, payload, envelope, &result).await?;
     Ok(result)
 }
@@ -325,6 +337,25 @@ async fn deliver_task_envelope_once(
     payload: &Value,
     envelope: &ChannelDeliveryEnvelope,
     index_provider_messages: bool,
+) -> anyhow::Result<ChannelDeliveryServiceResult> {
+    deliver_task_part_once(
+        state,
+        task,
+        payload,
+        envelope,
+        index_provider_messages,
+        None,
+    )
+    .await
+}
+
+async fn deliver_task_part_once(
+    state: &AppState,
+    task: &ClaimedTask,
+    payload: &Value,
+    envelope: &ChannelDeliveryEnvelope,
+    index_provider_messages: bool,
+    wechat_body: Option<crate::channel_send::WechatDeliveryBody<'_>>,
 ) -> anyhow::Result<ChannelDeliveryServiceResult> {
     envelope
         .validate()
@@ -376,6 +407,7 @@ async fn deliver_task_envelope_once(
                 &envelope.delivery_id,
                 &envelope.conversation_window,
                 envelope.source,
+                wechat_body,
             ),
         ))
         .await;

@@ -1,5 +1,6 @@
 //! Durable logical parts reuse the existing dispatch lease and receipt state machine.
 use super::*;
+use crate::channel_send::WechatDeliveryBody;
 use claw_core::channel_delivery_tokens::{
     parse_legacy_delivery_line, strip_legacy_delivery_lines, LegacyDeliveryLocation,
 };
@@ -208,11 +209,45 @@ fn part_envelope(
     child
 }
 
+fn wechat_body<'a>(
+    text: &'a str,
+    artifacts: Option<&'a [ResolvedTaskDeliveryArtifact]>,
+) -> (Option<WechatDeliveryBody<'a>>, Option<&'a str>) {
+    let Some(artifacts) = artifacts else {
+        return (None, None);
+    };
+    let artifact = artifacts
+        .iter()
+        .find(|artifact| artifact.legacy_line() == text);
+    match artifact {
+        Some(artifact) => (
+            Some(WechatDeliveryBody::Artifact(&artifact.media)),
+            Some(artifact.sha256.as_str()),
+        ),
+        None => (Some(WechatDeliveryBody::Text(text)), None),
+    }
+}
+
+async fn check_file_digest(
+    path: std::path::PathBuf,
+    plan_digest: Option<&str>,
+    manifest_digest: Option<&str>,
+) -> Result<bool, String> {
+    let actual = tokio::task::spawn_blocking(move || file_digest(&path))
+        .await
+        .map_err(|_| "channel_delivery_artifact_check_failed".to_string())?;
+    Ok(actual.is_ok_and(|actual| {
+        plan_digest == Some(actual.as_str())
+            && manifest_digest.is_none_or(|expected| expected == actual)
+    }))
+}
+
 pub(super) async fn deliver(
     state: &AppState,
     task: &ClaimedTask,
     payload: &Value,
     envelope: &ChannelDeliveryEnvelope,
+    artifacts: Option<&[ResolvedTaskDeliveryArtifact]>,
 ) -> anyhow::Result<ChannelDeliveryServiceResult> {
     envelope.validate().map_err(|e| anyhow!(e.to_string()))?;
     // Transport-only notices keep their existing idempotency and formatting contract.
@@ -221,7 +256,24 @@ pub(super) async fn deliver(
     }
     let texts = texts(state, envelope)?;
     if texts.len() <= 1 {
-        return super::deliver_task_envelope_once(state, task, payload, envelope, true).await;
+        let Some(text) = texts.first().filter(|_| artifacts.is_some()) else {
+            return super::deliver_task_envelope_once(state, task, payload, envelope, true).await;
+        };
+        let (body, digest) = wechat_body(text, artifacts);
+        if let (Some(path), Some(digest)) = (local_file(state, text), digest) {
+            if !check_file_digest(path, Some(digest), None)
+                .await
+                .map_err(|e| anyhow!(e))?
+            {
+                let state = state.clone();
+                let envelope = envelope.clone();
+                return persistence::run_blocking("artifact_rejection", move || {
+                    reject_artifact(&state, &envelope)
+                })
+                .await;
+            }
+        }
+        return super::deliver_task_part_once(state, task, payload, envelope, true, body).await;
     }
     let state_for_plan = state.clone();
     let task_for_plan = task.clone();
@@ -277,12 +329,10 @@ pub(super) async fn deliver(
                 results.push(result_from_existing_receipt(receipt.clone()));
                 continue;
             }
+            let (body, manifest_digest) = wechat_body(text, artifacts);
             if let Some(path) = local_file(state, text) {
-                let actual = tokio::task::spawn_blocking(move || file_digest(&path))
-                    .await
-                    .map_err(|_| "channel_delivery_artifact_check_failed")?;
-                if actual.ok().as_ref() != plan.file_digests[index].as_ref()
-                    || plan.file_digests[index].is_none()
+                if !check_file_digest(path, plan.file_digests[index].as_deref(), manifest_digest)
+                    .await?
                 {
                     let state = state.clone();
                     results.push(
@@ -296,7 +346,7 @@ pub(super) async fn deliver(
                 }
             }
             results.push(
-                super::deliver_task_envelope_once(state, task, payload, &child, false)
+                super::deliver_task_part_once(state, task, payload, &child, false, body)
                     .await
                     .map_err(|_| "channel_delivery_part_dispatch_failed")?,
             );

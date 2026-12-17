@@ -6,6 +6,7 @@ use claw_core::channel_delivery::{
     ChannelTaskDeliveryStatus, CHANNEL_TASK_DELIVERY_RESPONSE_SCHEMA_VERSION,
 };
 use claw_core::channel_notice::{ChannelNotice, ChannelNoticeActionKind, ChannelNoticeNextAction};
+use claw_core::task_delivery_artifacts::ResolvedTaskDeliveryArtifact;
 use claw_core::{
     channel_ingress::{ChannelIngressEnvelope, ChannelReplyTargetKind},
     types::{ApiResponse, AuthIdentity, ChannelKind, TaskStatus},
@@ -78,7 +79,8 @@ pub(crate) async fn deliver_task_result(
     if waiting_for_task_artifact_materialization(&record, &status) {
         return api_ok(pending_artifact_materialization_response());
     }
-    let (text, notice) = terminal_delivery_content(&state, &record, &payload, status.clone());
+    let (text, notice, artifacts) =
+        terminal_delivery_content(&state, &record, &payload, status.clone());
     let text = if matches!(status, TaskStatus::Succeeded) {
         project_terminal_delivery_content(&text, request.content)
     } else {
@@ -119,8 +121,14 @@ pub(crate) async fn deliver_task_result(
             );
         }
     };
-    match crate::delivery_service::deliver_task_envelope(&state, &record.task, &payload, &envelope)
-        .await
+    match crate::delivery_service::deliver_task_envelope_with_artifacts(
+        &state,
+        &record.task,
+        &payload,
+        &envelope,
+        artifacts.as_deref(),
+    )
+    .await
     {
         Ok(result) => api_ok(result.into_task_response()),
         Err(error) => {
@@ -159,7 +167,8 @@ pub(crate) async fn deliver_loaded_terminal_task(
     if waiting_for_task_artifact_materialization(record, &status) {
         return Ok(pending_artifact_materialization_response());
     }
-    let (text, notice) = terminal_delivery_content(state, record, &payload, status.clone());
+    let (text, notice, artifacts) =
+        terminal_delivery_content(state, record, &payload, status.clone());
     let text = if matches!(status, TaskStatus::Succeeded) {
         project_terminal_delivery_content(&text, request.content)
     } else {
@@ -187,9 +196,15 @@ pub(crate) async fn deliver_loaded_terminal_task(
         notice,
     )
     .map_err(|_| anyhow::anyhow!("channel_task_delivery_envelope_invalid"))?;
-    crate::delivery_service::deliver_task_envelope(state, &record.task, &payload, &envelope)
-        .await
-        .map(crate::delivery_service::ChannelDeliveryServiceResult::into_task_response)
+    crate::delivery_service::deliver_task_envelope_with_artifacts(
+        state,
+        &record.task,
+        &payload,
+        &envelope,
+        artifacts.as_deref(),
+    )
+    .await
+    .map(crate::delivery_service::ChannelDeliveryServiceResult::into_task_response)
 }
 
 pub(super) fn authorized_delivery_request(
@@ -323,11 +338,15 @@ fn terminal_delivery_content(
     record: &TaskDeliveryRecord,
     payload: &Value,
     status: TaskStatus,
-) -> (String, Option<ChannelNotice>) {
+) -> (
+    String,
+    Option<ChannelNotice>,
+    Option<Vec<ResolvedTaskDeliveryArtifact>>,
+) {
     if matches!(status, TaskStatus::Failed) {
         if let Some(text) = crate::visible_text::quota_terminal_notice(record.result_json.as_ref())
         {
-            return (text.to_string(), None);
+            return (text.to_string(), None, None);
         }
     }
     let locale = payload
@@ -337,8 +356,8 @@ fn terminal_delivery_content(
         .unwrap_or("und");
     if matches!(status, TaskStatus::Succeeded) {
         let messages = terminal_success_messages(record.result_json.as_ref());
-        let mut messages =
-            claw_core::task_delivery_artifacts::merge_task_artifact_delivery_messages(
+        let (mut messages, artifacts) =
+            claw_core::task_delivery_artifacts::merge_task_artifact_delivery(
                 &record.task.task_id,
                 record.result_json.as_ref(),
                 &state.skill_rt.workspace_root,
@@ -378,7 +397,7 @@ fn terminal_delivery_content(
         } else {
             text
         };
-        return (text, None);
+        return (text, None, artifacts);
     }
 
     let has_resume_context = record
@@ -434,7 +453,7 @@ fn terminal_delivery_content(
             format!("{generic_text}\n\n{reason}")
         })
         .unwrap_or(generic_text);
-    (text, Some(notice))
+    (text, Some(notice), None)
 }
 
 fn project_terminal_delivery_content(text: &str, content: ChannelTaskDeliveryContent) -> String {

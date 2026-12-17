@@ -98,6 +98,7 @@ impl WorkerMonitor {
 
 #[derive(Default)]
 pub(crate) struct WorkerSupervision {
+    pub(crate) saved_workflow_wakeup: tokio::sync::Notify,
     pub(crate) task_claims: Mutex<HashMap<String, i64>>,
     configured: AtomicUsize,
     workers: Mutex<Vec<Arc<WorkerMonitor>>>,

@@ -232,6 +232,9 @@ pub(crate) async fn worker_once(state: &AppState) -> anyhow::Result<()> {
                 }
             }
         }
+        if payload.get("workflow_run_id").and_then(Value::as_str).is_some() {
+            state.worker.supervision.saved_workflow_wakeup.notify_one();
+        }
         crate::task_event_transport::publish_task_status_projection(state, &task.task_id);
         Ok(())
     }

@@ -157,3 +157,98 @@ fn recurring_run_does_not_overlap_and_stops_when_the_binding_is_revoked() {
     tick(&state).unwrap();
     assert!(list(&state, &owner.principal_id).unwrap()["items"][0]["next_run_at"].is_null());
 }
+
+#[test]
+fn active_step_uses_task_lifecycle_and_resumes_without_replaying_completed_steps() {
+    let (state, owner, other) = fixture();
+    let saved = save(&state, &owner, None, 0, definition()).unwrap();
+    let workflow = id(&saved);
+    let run = start(&state, &owner, workflow, Uuid::new_v4()).unwrap();
+    let child = run["steps"][0]["task_id"].as_str().unwrap();
+    let load = || runs(&state, &owner.principal_id, workflow).unwrap()["items"][0].clone();
+
+    for (lifecycle, reason) in [
+        ("needs_user", "confirmation_required"),
+        ("waiting", "resource_admission_wait"),
+        ("background", "provider_blocker_wait_background"),
+    ] {
+        terminal(
+            &state,
+            child,
+            "running",
+            json!({"task_lifecycle": {
+                "state": lifecycle,
+                "resume_reason": reason,
+                "checkpoint_id": "internal-checkpoint"
+            }}),
+        );
+        assert_eq!(tick(&state).unwrap(), RECONCILE_INTERVAL);
+        let paused = load();
+        assert_eq!(paused["status"], "running");
+        assert_eq!(paused["steps"][0]["lifecycle"]["state"], lifecycle);
+        assert_eq!(paused["steps"][0]["lifecycle"]["resume_reason"], reason);
+        assert!(paused["steps"][0]["lifecycle"]
+            .get("checkpoint_id")
+            .is_none());
+        assert!(paused["steps"][1]["task_id"].is_null());
+        assert_eq!(
+            start(&state, &owner, workflow, Uuid::new_v4())
+                .unwrap_err()
+                .to_string(),
+            "workflow_already_running"
+        );
+    }
+    assert!(runs(&state, &other.principal_id, workflow).is_err());
+
+    terminal(
+        &state,
+        child,
+        "succeeded",
+        json!({"task_journal":{"trace":{"capability_results":[
+            {"data":{"output":{"data":{"query":"camping"}}}}
+        ]}}}),
+    );
+    tick(&state).unwrap();
+    let resumed = load();
+    let next = resumed["steps"][1]["task_id"].as_str().unwrap();
+    assert_eq!(resumed["steps"][0]["task_id"], child);
+    assert_eq!(resumed["steps"][0]["status"], "succeeded");
+    assert_eq!(resumed["steps"][1]["lifecycle"]["state"], "queued");
+    tick(&state).unwrap();
+    assert_eq!(load()["steps"][1]["task_id"], next);
+    terminal(&state, next, "canceled", json!({}));
+    tick(&state).unwrap();
+    let stopped = load();
+    assert_eq!(stopped["error_code"], "workflow_step_canceled");
+    assert_eq!(stopped["can_retry"], false);
+}
+
+#[tokio::test]
+async fn workflow_definition_commits_before_wakeup_and_due_work_reconciles() {
+    let (state, owner, _) = fixture();
+    let mut spec = definition();
+    spec.interval_minutes = Some(10);
+    let saved = save(&state, &owner, None, 0, spec).unwrap();
+    tokio::time::timeout(
+        Duration::from_millis(100),
+        state.worker.supervision.saved_workflow_wakeup.notified(),
+    )
+    .await
+    .unwrap();
+    let workflow = id(&saved);
+    let db = state.core.db.get().unwrap();
+    db.execute(
+        "UPDATE saved_workflows SET next_run_at=1 WHERE id=?1",
+        [workflow.to_string()],
+    )
+    .unwrap();
+    drop(db);
+    assert_eq!(tick(&state).unwrap(), RECONCILE_INTERVAL);
+    assert_eq!(
+        runs(&state, &owner.principal_id, workflow).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}

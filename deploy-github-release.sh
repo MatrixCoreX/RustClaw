@@ -13,6 +13,7 @@ configure_python3_with_tomllib
 REPOSITORY="$APP_RELEASE_REPOSITORY"
 PLATFORM="auto"
 REQUESTED_TAG=""
+EXPECTED_COMMIT=""
 RESTART_MODE="auto"
 CHECK_ONLY=0
 FORCE=0
@@ -55,6 +56,8 @@ Options:
       Release platform. Default: auto-detect Linux/macOS and CPU architecture.
   --tag TAG
       Deploy one exact compatible release instead of the newest one.
+  --expected-commit SHA
+      Require this full Git commit in the signed Release manifest before deployment.
   --no-restart
       Deploy files without restarting the runtime. Used by the UI update job.
   --restart
@@ -133,6 +136,16 @@ while [[ $# -gt 0 ]]; do
       REQUESTED_TAG="${1#*=}"
       shift
       ;;
+    --expected-commit)
+      require_value "$1" "${2:-}"
+      EXPECTED_COMMIT="$2"
+      shift 2
+      ;;
+    --expected-commit=*)
+      EXPECTED_COMMIT="${1#*=}"
+      [[ -n "$EXPECTED_COMMIT" ]] || die "expected_commit_requires_value"
+      shift
+      ;;
     --no-restart)
       RESTART_MODE="none"
       shift
@@ -194,6 +207,11 @@ esac
   die "invalid_repository:$REPOSITORY"
 [[ -z "$REQUESTED_TAG" || "$REQUESTED_TAG" =~ ^[A-Za-z0-9._-]+$ ]] ||
   die "invalid_release_tag:$REQUESTED_TAG"
+[[ -z "$EXPECTED_COMMIT" || "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] ||
+  die "invalid_expected_release_commit"
+if [[ -n "$EXPECTED_COMMIT" && "$CHECK_ONLY" -eq 1 ]]; then
+  die "expected_release_commit_requires_verification"
+fi
 
 ROOT_DIR="$(python3 - "$ROOT_DIR" <<'PY'
 from pathlib import Path
@@ -794,7 +812,7 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
   fi
   exit 0
 fi
-if [[ "$INSTALLED_TAG" == "$TAG" && "$FORCE" -eq 0 ]]; then
+if [[ "$INSTALLED_TAG" == "$TAG" && "$FORCE" -eq 0 && -z "$EXPECTED_COMMIT" ]]; then
   printf 'release_update_status=already_current\n'
   exit 0
 fi
@@ -867,12 +885,17 @@ printf 'release_signature=verified\n'
 MANIFEST_DIGEST="$(hash_file "$MANIFEST_PATH")"
 
 MANIFEST_RECORD="$WORK_DIR/verified-manifest.json"
+commit_args=()
+if [[ -n "$EXPECTED_COMMIT" ]]; then
+  commit_args+=(--expected-commit "$EXPECTED_COMMIT")
+fi
 python3 "$RELEASE_MANIFEST_TOOL" verify \
   --artifact "$ARCHIVE_PATH" \
   --sbom "$SBOM_PATH" \
   --manifest "$MANIFEST_PATH" \
   --expected-target "$RUST_TARGET" \
-  --expected-package-root "$APP_RELEASE_ARTIFACT_ID" > "$MANIFEST_RECORD" ||
+  --expected-package-root "$APP_RELEASE_ARTIFACT_ID" \
+  ${commit_args[@]+"${commit_args[@]}"} > "$MANIFEST_RECORD" ||
   die "release_manifest_invalid"
 MANIFEST_VERSION="$(python3 - "$MANIFEST_RECORD" <<'PY'
 import json
@@ -889,6 +912,12 @@ EXPECTED_HASH="$(awk 'NR == 1 {print tolower($1)}' "$CHECKSUM_PATH")"
 ACTUAL_HASH="$(hash_file "$ARCHIVE_PATH")"
 [[ "$ACTUAL_HASH" == "$EXPECTED_HASH" ]] || die "release_checksum_mismatch"
 printf 'release_checksum=verified\n'
+if [[ "$INSTALLED_TAG" == "$TAG" && "$FORCE" -eq 0 &&
+      -f "$ROOT_DIR/.release-manifest-digest" &&
+      "$(head -n 1 "$ROOT_DIR/.release-manifest-digest")" == "$MANIFEST_DIGEST" ]]; then
+  printf 'release_result=already_current\n'
+  exit 0
+fi
 
 if [[ -f "$ROOT_DIR/VERSION" ]]; then
   INSTALLED_VERSION="$(head -n 1 "$ROOT_DIR/VERSION" | tr -d '\r\n')"

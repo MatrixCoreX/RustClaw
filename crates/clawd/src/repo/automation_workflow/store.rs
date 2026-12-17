@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use anyhow::{anyhow, Result};
 use claw_core::types::AuthIdentity;
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
@@ -11,6 +13,9 @@ use super::{
 use crate::AppState;
 
 const MAX_WORKFLOWS: u32 = 64;
+const ADVANCE_BATCH: usize = 8;
+const RECONCILE_INTERVAL: Duration = Duration::from_secs(10);
+const BUSY_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
 pub(crate) fn ensure_schema(db: &Connection) -> Result<()> {
     db.execute_batch(include_str!("schema.sql"))
@@ -74,6 +79,7 @@ pub(crate) fn save(
             _ => return Err(anyhow!("workflow_revision_conflict")),
         };
     tx.commit()?;
+    state.worker.supervision.saved_workflow_wakeup.notify_one();
     Ok(json!({"id":id,"revision":revision,"definition":definition,"next_run_at":next_run}))
 }
 
@@ -329,28 +335,43 @@ fn set_failed(db: &Connection, id: &str, index: usize, code: &str, retry_safe: b
     Ok(())
 }
 
-pub(crate) fn tick(state: &AppState) -> Result<()> {
+pub(crate) fn tick(state: &AppState) -> Result<Duration> {
     let mut db = state.core.db.get()?;
     let ready = {
         let mut stmt = db.prepare(
             "SELECT r.id,r.owner FROM saved_workflow_runs r LEFT JOIN tasks t ON t.task_id=r.active_task_id
              WHERE r.status='running' AND (t.task_id IS NULL OR t.status IN ('succeeded','failed','canceled','timeout'))
-             ORDER BY r.updated_at LIMIT 8"
+             ORDER BY r.updated_at LIMIT ?1"
         )?;
-        let rows = stmt.query_map([], |row| {
+        let rows = stmt.query_map([ADVANCE_BATCH], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
+    let more_ready = ready.len() == ADVANCE_BATCH;
     for (id, owner) in ready {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         match advance(state, &tx, &id, &owner) {
             Ok(()) => tx.commit()?,
-            Err(error) if error.to_string() == "workflow_queue_full" => return Ok(()),
+            Err(error) if error.to_string() == "workflow_queue_full" => {
+                return Ok(BUSY_RETRY_INTERVAL)
+            }
             Err(error) => return Err(error),
         }
     }
-    tick_schedules(state, &mut db)
+    tick_schedules(state, &mut db)?;
+    if more_ready {
+        return Ok(BUSY_RETRY_INTERVAL);
+    }
+    let next: Option<u64> = db.query_row(
+        "SELECT min(next_run_at) FROM saved_workflows WHERE next_run_at IS NOT NULL",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(next.map_or(RECONCILE_INTERVAL, |deadline| {
+        Duration::from_secs(deadline.saturating_sub(crate::now_ts_u64()))
+            .clamp(BUSY_RETRY_INTERVAL, RECONCILE_INTERVAL)
+    }))
 }
 
 fn advance(state: &AppState, tx: &Transaction<'_>, id: &str, owner: &str) -> Result<()> {
@@ -466,9 +487,10 @@ fn tick_schedules(state: &AppState, db: &mut Connection) -> Result<()> {
 }
 
 pub(crate) fn runs(state: &AppState, owner: &str, workflow: Uuid) -> Result<Value> {
-    let db = state.core.db.get()?;
+    let mut db = state.core.db.get()?;
+    let snapshot = db.transaction()?;
     let workflow = workflow.to_string();
-    let next_run_at = db
+    let next_run_at = snapshot
         .query_row(
             "SELECT next_run_at FROM saved_workflows WHERE owner=?1 AND id=?2",
             params![owner, workflow],
@@ -476,13 +498,14 @@ pub(crate) fn runs(state: &AppState, owner: &str, workflow: Uuid) -> Result<Valu
         )
         .optional()?
         .ok_or_else(|| anyhow!("workflow_not_found"))?;
-    let mut stmt = db.prepare("SELECT id FROM saved_workflow_runs WHERE workflow_id=?1 AND owner=?2 ORDER BY created_at DESC,rowid DESC LIMIT 20")?;
-    let ids = stmt
-        .query_map(params![workflow, owner], |row| row.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let ids = {
+        let mut stmt = snapshot.prepare("SELECT id FROM saved_workflow_runs WHERE workflow_id=?1 AND owner=?2 ORDER BY created_at DESC,rowid DESC LIMIT 20")?;
+        let rows = stmt.query_map(params![workflow, owner], |row| row.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
     let items = ids
         .iter()
-        .map(|id| run_projection(&db, owner, id))
+        .map(|id| run_projection(&snapshot, owner, id))
         .collect::<Result<Vec<_>>>()?;
     Ok(json!({"schema_version":1,"items":items,"next_run_at":next_run_at}))
 }
@@ -495,9 +518,11 @@ fn run_projection(db: &Connection, owner: &str, id: &str) -> Result<Value> {
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
     let mut stmt = db.prepare(
-        "SELECT a.task_id,t.status FROM saved_workflow_attempts a LEFT JOIN tasks t ON t.task_id=a.task_id
+        "SELECT a.task_id,t.status,
+                CASE WHEN t.task_id=?4 AND t.status IN ('queued','running') THEN t.result_json END
+         FROM saved_workflow_attempts a LEFT JOIN tasks t ON t.task_id=a.task_id
          WHERE a.run_id=?1 AND a.step_index=?2 AND (t.principal_id=?3 OR t.task_id IS NULL)
-         ORDER BY a.rowid DESC LIMIT 1"
+         ORDER BY a.rowid DESC LIMIT 1",
     )?;
     let steps = run
         .definition
@@ -506,12 +531,20 @@ fn run_projection(db: &Connection, owner: &str, id: &str) -> Result<Value> {
         .enumerate()
         .map(|(index, step)| -> Result<Value> {
             let attempt = stmt
-                .query_row(params![id, index, owner], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                .query_row(params![id, index, owner, run.actor_task], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
                 })
                 .optional()?;
-            let task_id = attempt.as_ref().map(|(id, _)| id);
-            let task_status = attempt.as_ref().and_then(|(_, status)| status.as_deref());
+            let task_id = attempt
+                .as_ref()
+                .and_then(|(id, status, _)| status.as_ref().map(|_| id));
+            let task_status = attempt
+                .as_ref()
+                .and_then(|(_, status, _)| status.as_deref());
             let status = if index < run.index || (index == run.index && run.status == "succeeded") {
                 "succeeded"
             } else if index == run.index && run.status == "failed" {
@@ -519,7 +552,24 @@ fn run_projection(db: &Connection, owner: &str, id: &str) -> Result<Value> {
             } else {
                 task_status.unwrap_or("pending")
             };
-            Ok(json!({"id":step.id,"name":step.name,"status":status,"task_id":task_id}))
+            let lifecycle = attempt
+                .as_ref()
+                .filter(|(task, _, _)| {
+                    run.status == "running" && run.actor_task.as_ref() == Some(task)
+                })
+                .and_then(|(_, db_status, raw)| {
+                    let db_status = db_status
+                        .as_deref()
+                        .filter(|status| matches!(*status, "queued" | "running"))?;
+                    let result = raw
+                        .as_deref()
+                        .and_then(|raw| serde_json::from_str(raw).ok());
+                    Some(workflow_step_lifecycle(db_status, result.as_ref()))
+                });
+            Ok(
+                json!({"id":step.id,"name":step.name,"status":status,"task_id":task_id,
+                "lifecycle":lifecycle}),
+            )
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(
@@ -527,6 +577,18 @@ fn run_projection(db: &Connection, owner: &str, id: &str) -> Result<Value> {
         "step_index":run.index,"error_code":error,"can_retry":run.status=="failed"&&run.retry_safe,
         "created_at":created,"steps":steps}),
     )
+}
+
+fn workflow_step_lifecycle(db_status: &str, result: Option<&Value>) -> Value {
+    let lifecycle = crate::task_lifecycle::task_query_lifecycle_projection(db_status, result, None);
+    json!({
+        "state": lifecycle["state"],
+        "can_cancel": lifecycle["can_cancel"],
+        "message_key": lifecycle["message_key"],
+        "resume_reason": lifecycle["resume_reason"],
+        "resume_due": lifecycle["resume_due"],
+        "next_action_kind": lifecycle["next_action_kind"],
+    })
 }
 
 fn contract_error(error: WorkflowError) -> anyhow::Error {

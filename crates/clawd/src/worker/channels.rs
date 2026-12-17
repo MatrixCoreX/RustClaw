@@ -243,6 +243,7 @@ pub(crate) async fn send_task_channel_message(
     delivery_id: &str,
     conversation_window: &claw_core::channel_delivery::ChannelConversationWindow,
     delivery_source: claw_core::channel_delivery::ChannelDeliverySource,
+    wechat_body: Option<crate::channel_send::WechatDeliveryBody<'_>>,
 ) -> Result<crate::channel_send::ChannelSendOutcome, String> {
     match runtime_channel_from_payload(state, payload) {
         crate::RuntimeChannel::Telegram => {
@@ -304,11 +305,11 @@ pub(crate) async fn send_task_channel_message(
             let context_token = latest_context_token
                 .as_deref()
                 .or_else(|| ingress_context_token_from_payload(payload));
-            crate::channel_send::send_wechat_text_message(
+            crate::channel_send::send_wechat_message(
                 state,
                 &to_user_id,
                 context_token,
-                text,
+                wechat_body.unwrap_or(crate::channel_send::WechatDeliveryBody::Legacy(text)),
                 delivery_id,
             )
             .await

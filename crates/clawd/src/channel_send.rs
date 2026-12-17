@@ -1132,11 +1132,17 @@ fn prioritize_wechat_outbound_media(media: &mut [WechatOutboundMedia]) {
     media.sort_by_key(wechat_media_delivery_priority);
 }
 
-pub(crate) async fn send_wechat_text_message(
+pub(crate) enum WechatDeliveryBody<'a> {
+    Legacy(&'a str),
+    Text(&'a str),
+    Artifact(&'a WechatOutboundMedia),
+}
+
+pub(crate) async fn send_wechat_message(
     state: &AppState,
     to_user_id: &str,
     context_token: Option<&str>,
-    text: &str,
+    body: WechatDeliveryBody<'_>,
     delivery_id: &str,
 ) -> Result<(), String> {
     let context_token = context_token
@@ -1163,20 +1169,30 @@ pub(crate) async fn send_wechat_text_message(
         sk_route_tag: config.sk_route_tag.as_deref().unwrap_or(""),
         wechat_uin_base64: config.wechat_uin_base64.as_deref().unwrap_or(""),
     };
-    let mut media = extract_wechat_outbound_media(text, &state.skill_rt.workspace_root);
-    prioritize_wechat_outbound_media(&mut media);
-    let stripped = strip_wechat_delivery_lines(text);
-    let send_text = if stripped.trim().is_empty() && media.is_empty() && !text.trim().is_empty() {
-        text
-    } else {
-        stripped.as_str()
+    let (send_text, media) = match body {
+        WechatDeliveryBody::Text(text) => (std::borrow::Cow::Borrowed(text), Vec::new()),
+        WechatDeliveryBody::Artifact(media) => {
+            (std::borrow::Cow::Borrowed(""), vec![media.clone()])
+        }
+        WechatDeliveryBody::Legacy(text) => {
+            let mut media = extract_wechat_outbound_media(text, &state.skill_rt.workspace_root);
+            prioritize_wechat_outbound_media(&mut media);
+            let stripped = strip_wechat_delivery_lines(text);
+            let visible =
+                if stripped.trim().is_empty() && media.is_empty() && !text.trim().is_empty() {
+                    std::borrow::Cow::Borrowed(text)
+                } else {
+                    std::borrow::Cow::Owned(stripped)
+                };
+            (visible, media)
+        }
     };
     let max_chunk = config
         .text_chunk_chars
         .max(1)
         .min(WECHAT_TEXT_CHUNK_CHARS)
         .saturating_sub(SEGMENT_PREFIX_MAX_CHARS);
-    let chunks = chunk_text_for_channel(send_text, max_chunk);
+    let chunks = chunk_text_for_channel(&send_text, max_chunk);
     let n = chunks.len();
     if n > 1 {
         info!(

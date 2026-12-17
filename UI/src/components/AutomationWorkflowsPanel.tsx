@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Archive, Play, Plus, RefreshCw, Save, Timer } from "lucide-react";
 
 import { newRequestUuid } from "../lib/request-id";
+import { buildTaskLifecycleView, type TaskLifecycleProjection } from "../lib/task-lifecycle";
 
 type Translate = (zh: string, en: string) => string;
 type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
@@ -24,7 +25,13 @@ type WorkflowRun = {
   error_code: string | null;
   can_retry: boolean;
   created_at: number;
-  steps: { id: string; name: string; status: string; task_id: string | null }[];
+  steps: {
+    id: string;
+    name: string;
+    status: string;
+    task_id: string | null;
+    lifecycle?: TaskLifecycleProjection | null;
+  }[];
 };
 
 type Props = {
@@ -99,6 +106,7 @@ export function AutomationWorkflowsPanel({ apiFetch, openTask, t }: Props) {
   const [advanced, setAdvanced] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const lang = t("zh", "en") === "zh" ? "zh" : "en";
   const current = items.find((item) => item.id === active);
   const hasActiveRun = runs.some((run) => run.status === "running");
 
@@ -273,21 +281,29 @@ export function AutomationWorkflowsPanel({ apiFetch, openTask, t }: Props) {
         {active && <section className="rounded-xl border border-white/10 p-4 sm:p-5">
           <h3 className="font-semibold">{t("运行记录", "Runs")}</h3>
           {runs.length === 0 && <p className="mt-2 text-sm text-white/60">{t("还没有运行记录。", "No runs yet.")}</p>}
-          {runs.map((entry) => <article key={entry.id} className="mt-3 space-y-2 border-t border-white/10 pt-3 text-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span>{new Date(entry.created_at * 1000).toLocaleString()}</span><strong>{statusLabel(entry.status, t)}</strong>
-            </div>
-            <ol className="space-y-1">
-              {entry.steps.map((step) => <li key={step.id} className="flex flex-wrap items-center justify-between gap-2">
-                <span>{step.name} · {statusLabel(step.status, t)}</span>
-                {step.task_id && <button type="button" className="theme-secondary-btn px-2 py-1 text-xs"
-                  onClick={() => { if (step.task_id) void openTask(step.task_id); }}>{t("打开任务报告", "Open task report")}</button>}
-              </li>)}
-            </ol>
-            {entry.error_code && <p className="text-white/65">{workflowNotice(entry.error_code, t)}</p>}
-            {entry.can_retry && <button type="button" className="theme-secondary-btn px-3 py-2 text-sm" disabled={busy || hasActiveRun}
-              onClick={() => run(`/v1/workflow-runs/${entry.id}/retry`)}><RefreshCw className="h-4 w-4" />{t("从失败步骤继续", "Retry failed step")}</button>}
-          </article>)}
+          {runs.map((entry) => {
+            const activeStep = entry.steps.find((step) => step.lifecycle);
+            const activeView = activeStep && buildTaskLifecycleView(activeStep.lifecycle, activeStep.status, lang);
+            return <article key={entry.id} className="mt-3 space-y-2 border-t border-white/10 pt-3 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>{new Date(entry.created_at * 1000).toLocaleString()}</span><strong>{activeView?.stateLabel ?? statusLabel(entry.status, t)}</strong>
+              </div>
+              <ol className="space-y-1">
+                {entry.steps.map((step) => <li key={step.id} className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{step.name} · {step === activeStep ? activeView?.stateLabel : statusLabel(step.status, t)}</span>
+                  {step.task_id && <button type="button" className="theme-secondary-btn px-2 py-1 text-xs"
+                    onClick={() => { if (step.task_id) void openTask(step.task_id); }}>
+                    {step.lifecycle?.state === "needs_user" ? t("查看待确认事项", "Review requested input") : t("打开任务报告", "Open task report")}
+                  </button>}
+                </li>)}
+              </ol>
+              {activeView && activeStep?.lifecycle && !["queued", "running"].includes(activeStep.lifecycle.state ?? "") &&
+                <p className="text-white/65">{activeView.detail || activeView.recommendedAction.detail}</p>}
+              {entry.error_code && <p className="text-white/65">{workflowNotice(entry.error_code, t)}</p>}
+              {entry.can_retry && <button type="button" className="theme-secondary-btn px-3 py-2 text-sm" disabled={busy || hasActiveRun}
+                onClick={() => run(`/v1/workflow-runs/${entry.id}/retry`)}><RefreshCw className="h-4 w-4" />{t("从失败步骤继续", "Retry failed step")}</button>}
+            </article>;
+          })}
         </section>}
       </div>
     </div>

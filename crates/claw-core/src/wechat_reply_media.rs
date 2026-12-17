@@ -480,7 +480,7 @@ fn is_probably_audio(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn classify_path_kind(p: &Path) -> WechatOutboundKind {
+pub(crate) fn classify_path_kind(p: &Path) -> WechatOutboundKind {
     if is_probably_image(p) {
         WechatOutboundKind::Image
     } else if is_probably_video(p) {

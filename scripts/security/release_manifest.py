@@ -14,6 +14,7 @@ SCHEMA_VERSION = 1
 SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 SAFE_TARGET = re.compile(r"^[A-Za-z0-9._-]+$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
+GIT_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 
 
 def sha256_file(path: Path) -> str:
@@ -114,6 +115,11 @@ def verify_manifest(args: argparse.Namespace) -> None:
         raise SystemExit("release_manifest_package_root_mismatch")
     if args.expected_version and release["version"] != args.expected_version:
         raise SystemExit("release_manifest_version_mismatch")
+    if args.expected_commit is not None:
+        if not GIT_COMMIT.fullmatch(args.expected_commit):
+            raise SystemExit("release_manifest_expected_commit_invalid")
+        if release["commit"] != args.expected_commit:
+            raise SystemExit("release_manifest_commit_mismatch")
     for field in ("version", "commit", "target", "package_root"):
         safe_token(str(release[field]), field)
     print(json.dumps(manifest, sort_keys=True, separators=(",", ":")))
@@ -138,6 +144,7 @@ def parser() -> argparse.ArgumentParser:
     verify.add_argument("--expected-target", required=True)
     verify.add_argument("--expected-package-root", required=True)
     verify.add_argument("--expected-version")
+    verify.add_argument("--expected-commit")
     verify.set_defaults(handler=verify_manifest)
     return root
 

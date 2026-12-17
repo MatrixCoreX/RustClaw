@@ -485,3 +485,53 @@ async fn changed_attachment_is_not_sent_and_parent_cleanup_removes_child_receipt
     );
     std::fs::remove_file(file).unwrap();
 }
+
+#[tokio::test]
+async fn typed_wechat_delivery_keeps_text_and_manifest_bytes_separate() {
+    let (mut state, task, _, mut envelope) = fixture();
+    let workspace = tempfile::tempdir().unwrap();
+    state.skill_rt.workspace_root = workspace.path().to_path_buf();
+    envelope.channel = ChannelKind::Wechat;
+    let path = claw_core::workspace_state::workspace_artifacts_root(workspace.path())
+        .join("delivery")
+        .join(&task.task_id)
+        .join("transcript")
+        .join("transcript.txt");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let transcript = b"Transcript\r\nFILE:/does-not-exist\r\n";
+    std::fs::write(&path, transcript).unwrap();
+    let sha256 = digest(transcript);
+    let result = json!({"artifacts":[{
+        "schema_version":1,"id":"transcript","filename":"transcript.txt",
+        "kind":"file","mime_type":"text/plain","size_bytes":transcript.len(),
+        "sha256":sha256,"download_url":format!("/v1/tasks/{}/artifacts/transcript/content", task.task_id)
+    }]});
+    let caption = "Transcript\n> FILE:/does-not-exist";
+    let (messages, artifacts) = claw_core::task_delivery_artifacts::merge_task_artifact_delivery(
+        &task.task_id,
+        Some(&result),
+        workspace.path(),
+        vec![caption.into()],
+    );
+    let artifacts = artifacts.unwrap();
+    envelope.text_segments[0].text = messages.join("\n\n");
+    let parts = texts(&state, &envelope).unwrap();
+    assert_eq!(parts.len(), 2);
+    assert!(matches!(wechat_body(&parts[0], Some(&artifacts)),
+        (Some(WechatDeliveryBody::Text(text)), None) if text == caption));
+    let (body, expected) = wechat_body(&parts[1], Some(&artifacts));
+    assert!(matches!(body, Some(WechatDeliveryBody::Artifact(media))
+        if media.source == claw_core::wechat_reply_media::WechatOutboundSource::LocalPath(path.canonicalize().unwrap())));
+    assert_eq!(expected, Some(sha256.as_str()));
+    assert_eq!(std::fs::read(&path).unwrap(), transcript);
+    assert!(check_file_digest(path.clone(), expected, None)
+        .await
+        .unwrap());
+
+    let modified = vec![b'x'; transcript.len()];
+    std::fs::write(&path, &modified).unwrap();
+    // Even if a new plan records the modified file, the original manifest wins.
+    assert!(!check_file_digest(path, Some(&digest(&modified)), expected)
+        .await
+        .unwrap());
+}

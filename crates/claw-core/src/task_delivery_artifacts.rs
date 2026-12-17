@@ -1,8 +1,5 @@
-//! Convert clawd task artifact manifests into safe, channel-ready delivery tokens.
-//!
-//! Channel adapters already understand language-neutral `IMAGE_FILE:`, `VIDEO_FILE:`,
-//! and `FILE:` tokens. This module makes the structured task artifact manifest the
-//! primary source, while retaining those tokens as the adapter boundary.
+//! Resolve immutable task artifacts for channel delivery.
+//! Legacy line rendering remains available for existing adapters and receipt identities.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -15,7 +12,10 @@ use crate::{
         legacy_delivery_tokens, parse_legacy_delivery_line_ref, scrub_inline_task_artifact_handles,
         LegacyDeliveryLocation,
     },
-    wechat_reply_media::strip_wechat_delivery_lines,
+    wechat_reply_media::{
+        classify_path_kind, strip_wechat_delivery_lines, WechatOutboundKind, WechatOutboundMedia,
+        WechatOutboundSource,
+    },
 };
 
 const TASK_ARTIFACT_SCHEMA_VERSION: u32 = 2;
@@ -67,15 +67,41 @@ pub fn merge_task_artifact_delivery_messages(
     workspace_root: &Path,
     messages: Vec<String>,
 ) -> Vec<String> {
+    merge_task_artifact_delivery(task_id, result_json, workspace_root, messages).0
+}
+
+#[derive(Debug, Clone)]
+pub struct ResolvedTaskDeliveryArtifact {
+    legacy_line: String,
+    pub media: WechatOutboundMedia,
+    pub sha256: String,
+}
+
+impl ResolvedTaskDeliveryArtifact {
+    /// Identity used by existing durable delivery plans, including in-flight retries.
+    pub fn legacy_line(&self) -> &str {
+        &self.legacy_line
+    }
+}
+
+pub fn merge_task_artifact_delivery(
+    task_id: &str,
+    result_json: Option<&Value>,
+    workspace_root: &Path,
+    messages: Vec<String>,
+) -> (Vec<String>, Option<Vec<ResolvedTaskDeliveryArtifact>>) {
     let messages = messages_without_internal_runtime_delivery_lines(messages, workspace_root);
     let preference = task_delivery_preference(result_json);
     if preference == DeliveryPreference::Disabled {
-        return messages_without_delivery_lines(messages);
+        return (messages_without_delivery_lines(messages), None);
     }
 
     let manifests = task_artifact_manifests(task_id, result_json);
     if manifests.is_empty() {
-        return messages_without_unresolved_task_artifact_lines(messages);
+        return (
+            messages_without_unresolved_task_artifact_lines(messages),
+            None,
+        );
     }
     let messages = messages_without_internal_manifest_delivery_lines(messages, &manifests);
     let mut explicit_references: Vec<String> = messages
@@ -98,14 +124,17 @@ pub fn merge_task_artifact_delivery_messages(
         .filter(|manifest| !internal_runtime_artifact(manifest))
         .collect::<Vec<_>>();
     if selected_manifests.is_empty() {
-        return if explicit_references
-            .iter()
-            .any(|reference| task_artifact_reference(reference))
-        {
-            messages_without_unresolved_task_artifact_lines(messages)
-        } else {
-            messages
-        };
+        return (
+            if explicit_references
+                .iter()
+                .any(|reference| task_artifact_reference(reference))
+            {
+                messages_without_unresolved_task_artifact_lines(messages)
+            } else {
+                messages
+            },
+            None,
+        );
     }
     if !explicit_references.is_empty()
         && !explicit_references.iter().all(|reference| {
@@ -117,7 +146,7 @@ pub fn merge_task_artifact_delivery_messages(
             .iter()
             .any(|reference| !task_artifact_reference(reference))
     {
-        return messages;
+        return (messages, None);
     }
     let mut seen_digests = HashSet::new();
     let selected_manifests = selected_manifests
@@ -135,23 +164,30 @@ pub fn merge_task_artifact_delivery_messages(
     // Named artifact handles that cannot be rematerialized must not reach adapters.
     // Missing files keep legacy local-path tokens only when no structured copy is ready.
     if resolved.is_empty() {
-        return if explicit_references
-            .iter()
-            .any(|reference| task_artifact_reference(reference))
-        {
-            messages_without_unresolved_task_artifact_lines(messages)
-        } else {
-            messages
-        };
+        return (
+            if explicit_references
+                .iter()
+                .any(|reference| task_artifact_reference(reference))
+            {
+                messages_without_unresolved_task_artifact_lines(messages)
+            } else {
+                messages
+            },
+            None,
+        );
     }
-    let tokens = resolved
+    let artifacts = resolved
         .iter()
-        .map(|(manifest, path)| artifact_delivery_token(manifest, path))
+        .map(|(manifest, path)| resolved_delivery_artifact(manifest, path))
         .collect::<Vec<_>>();
     let messages = rewrite_artifact_handles_for_visible_text(task_id, &resolved, messages);
 
     let mut merged = messages_without_delivery_lines(messages);
-    let token_block = tokens.join("\n");
+    let token_block = artifacts
+        .iter()
+        .map(ResolvedTaskDeliveryArtifact::legacy_line)
+        .collect::<Vec<_>>()
+        .join("\n");
     if let Some(last) = merged.last_mut() {
         if !last.trim().is_empty() {
             last.push('\n');
@@ -160,7 +196,7 @@ pub fn merge_task_artifact_delivery_messages(
     } else {
         merged.push(token_block);
     }
-    merged
+    (merged, Some(artifacts))
 }
 
 const VISIBLE_ARTIFACT_TOKEN_PREFIXES: &[&str] = &[
@@ -538,26 +574,41 @@ fn validated_task_artifact_path(
             let canonical_task_root = task_root.canonicalize().ok()?;
             let canonical = candidate.canonicalize().ok()?;
             let metadata = canonical.metadata().ok()?;
-            (canonical.starts_with(canonical_task_root)
+            let delivery_root = task_root.parent()?.canonicalize().ok()?;
+            (canonical_task_root == delivery_root.join(&task_component)
+                && canonical
+                    == canonical_task_root
+                        .join(&artifact_component)
+                        .join(safe_filename(&manifest.filename))
                 && metadata.is_file()
                 && metadata.len() == manifest.size_bytes)
                 .then_some(canonical)
         })
 }
 
-fn artifact_delivery_token(manifest: &TaskDeliveryArtifactManifest, path: &Path) -> String {
+fn resolved_delivery_artifact(
+    manifest: &TaskDeliveryArtifactManifest,
+    path: &Path,
+) -> ResolvedTaskDeliveryArtifact {
     let kind = manifest.kind.trim().to_ascii_lowercase();
     let mime = manifest.mime_type.trim().to_ascii_lowercase();
-    let prefix = if kind == "image" || mime.starts_with("image/") {
-        "IMAGE_FILE:"
+    let (prefix, outbound_kind) = if kind == "image" || mime.starts_with("image/") {
+        ("IMAGE_FILE:", WechatOutboundKind::Image)
     } else if kind == "video" || mime.starts_with("video/") {
-        "VIDEO_FILE:"
+        ("VIDEO_FILE:", WechatOutboundKind::Video)
     } else if kind == "audio" || mime.starts_with("audio/") || kind == "voice" || kind == "music" {
-        "AUDIO_FILE:"
+        ("AUDIO_FILE:", WechatOutboundKind::Audio)
     } else {
-        "FILE:"
+        ("FILE:", classify_path_kind(path))
     };
-    format!("{prefix}{}", path.display())
+    ResolvedTaskDeliveryArtifact {
+        legacy_line: format!("{prefix}{}", path.display()),
+        media: WechatOutboundMedia {
+            kind: outbound_kind,
+            source: WechatOutboundSource::LocalPath(path.to_path_buf()),
+        },
+        sha256: manifest.sha256.to_ascii_lowercase(),
+    }
 }
 
 fn task_identifier(value: &str) -> Option<String> {

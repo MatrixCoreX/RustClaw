@@ -31,7 +31,8 @@ python3 "$ROOT_DIR/scripts/security/release_manifest.py" verify \
   --manifest "$MANIFEST" \
   --expected-target x86_64-unknown-linux-gnu \
   --expected-package-root agent-runtime \
-  --expected-version 0.1.8 >/dev/null
+  --expected-version 0.1.8 \
+  --expected-commit 0123456789abcdef0123456789abcdef01234567 >/dev/null
 
 python3 - "$SBOM" <<'PY'
 import json
@@ -54,6 +55,18 @@ if python3 "$ROOT_DIR/scripts/security/release_manifest.py" verify \
   echo "wrong target unexpectedly verified" >&2
   exit 1
 fi
+
+if python3 "$ROOT_DIR/scripts/security/release_manifest.py" verify \
+  --artifact "$ARTIFACT" \
+  --sbom "$SBOM" \
+  --manifest "$MANIFEST" \
+  --expected-target x86_64-unknown-linux-gnu \
+  --expected-package-root agent-runtime \
+  --expected-commit ffffffffffffffffffffffffffffffffffffffff >"$TMP_ROOT/commit-check" 2>&1; then
+  echo "wrong commit unexpectedly verified" >&2
+  exit 1
+fi
+grep -qx "release_manifest_commit_mismatch" "$TMP_ROOT/commit-check"
 
 cp "$SBOM" "$TMP_ROOT/tampered.spdx.json"
 printf 'x' >> "$TMP_ROOT/tampered.spdx.json"

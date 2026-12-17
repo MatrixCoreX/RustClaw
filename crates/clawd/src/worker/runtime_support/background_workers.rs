@@ -177,15 +177,20 @@ fn spawn_workflow_worker(state: AppState) {
     super::worker_supervision::spawn_background_loop(
         &state,
         "saved_workflows".into(),
-        Duration::from_secs(1),
+        Duration::ZERO,
         move || {
             let state = worker_state.clone();
+            let supervision = worker_state.worker.supervision.clone();
             async move {
-                run_blocking_tick("saved_workflows", move || {
+                let delay = run_blocking_tick("saved_workflows", move || {
                     crate::repo::automation_workflow::store::tick(&state)
                 })
                 .await?;
-                Ok(false)
+                // A notification is only a hint. Reconcile durable SQLite state after
+                // restarts, missed notifications, and when the next schedule is due.
+                let _ =
+                    tokio::time::timeout(delay, supervision.saved_workflow_wakeup.notified()).await;
+                Ok(true)
             }
         },
     );
