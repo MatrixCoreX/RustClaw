@@ -123,6 +123,16 @@ pub(crate) fn claim_due_channel_terminal_delivery(
         .get()
         .context("channel_delivery_outbox_db_pool_failed")?;
     let now_ts = i64::try_from(now_ts).map_err(|_| anyhow!("outbox_timestamp_out_of_range"))?;
+    let due: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM channel_terminal_delivery_outbox
+                        WHERE (state='pending' AND next_attempt_at_ts<=?1)
+                           OR (state='dispatching' AND lease_expires_at_ts<=?1))",
+        [now_ts],
+        |row| row.get(0),
+    )?;
+    if !due {
+        return Ok(None);
+    }
     let lease_expires_at_ts = now_ts.saturating_add(
         i64::try_from(lease_seconds.max(1)).map_err(|_| anyhow!("outbox_lease_out_of_range"))?,
     );

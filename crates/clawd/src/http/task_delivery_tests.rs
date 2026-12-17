@@ -46,7 +46,27 @@ async fn scheduled_wechat_delivery_follows_task_commit_and_reuses_receipt() {
             [&record.task.task_id],
         )
         .unwrap();
+        db.execute(
+            "INSERT INTO tasks(task_id,user_id,chat_id,user_key,channel,external_chat_id,kind,
+                payload_json,status,result_json,created_at,updated_at)
+             VALUES ('mock-video',1,3,?1,'wechat','other-peer','ask',?2,'succeeded',?3,'1','1')",
+            params![
+                record.task.user_key,
+                r#"{"channel_ingress":{"schema_version":1}}"#,
+                r#"{"artifacts":[{"kind":"video"}]}"#,
+            ],
+        )
+        .unwrap();
     }
+    let media_claim = crate::repo::claim_due_channel_terminal_delivery(
+        &state.core.db,
+        1,
+        30,
+        crate::repo::TerminalDeliveryLane::Artifacts,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(media_claim.task_id, "mock-video");
     let messages = Arc::new(Mutex::new(Vec::<Value>::new()));
     let captured = messages.clone();
     let router = Router::new().route(
@@ -128,6 +148,14 @@ async fn scheduled_wechat_delivery_follows_task_commit_and_reuses_receipt() {
         (status.0.as_str(), status.1.as_str()),
         ("succeeded", "accepted")
     );
+    let media_state: String = db
+        .query_row(
+            "SELECT state FROM channel_terminal_delivery_outbox WHERE task_id=?1",
+            [&media_claim.task_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(media_state, "dispatching");
     server.abort();
 }
 
