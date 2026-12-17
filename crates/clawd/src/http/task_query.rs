@@ -14,8 +14,10 @@ pub(crate) async fn get_task(
     AxumPath(task_id): AxumPath<crate::task_read_id::TaskReadId>,
     Query(options): Query<TaskView>,
 ) -> (StatusCode, Json<ApiResponse<TaskQueryResponse>>) {
-    if options.view.as_deref() == Some("status") {
-        return status::get(&state, &headers, &task_id);
+    match options.view.as_deref() {
+        Some("status") => return status::get(&state, &headers, &task_id, false),
+        Some("progress") => return status::get(&state, &headers, &task_id, true),
+        _ => {}
     }
     let read_result = get_task_query_record(&state, &task_id);
 

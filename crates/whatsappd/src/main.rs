@@ -1238,7 +1238,7 @@ async fn query_task_status(
     task_id: &str,
     user_key: Option<&str>,
 ) -> anyhow::Result<TaskQueryResponse> {
-    let url = format!("{}/v1/tasks/{task_id}", state.clawd_base_url);
+    let url = format!("{}/v1/tasks/{task_id}?view=status", state.clawd_base_url);
     let mut req = state.core_client.get(&url);
     if let Some(user_key) = user_key.map(str::trim).filter(|v| !v.is_empty()) {
         req = req.header("X-Agent-Key", user_key);

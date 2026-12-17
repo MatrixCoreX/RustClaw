@@ -653,7 +653,7 @@ pub(super) async fn submit_wechat_task_with_payload(
         claw_core::channel_progress::ChannelProgressProjectionState::default();
     loop {
         let url = format!(
-            "{}/v1/tasks/{}",
+            "{}/v1/tasks/{}?view=progress",
             state.config.clawd_base_url.trim_end_matches('/'),
             task_id
         );
