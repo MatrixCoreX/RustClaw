@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde::Serialize;
@@ -60,6 +60,42 @@ pub(crate) struct MaterializedAttachment {
     size: usize,
 }
 
+/// Only the files created under this submission's server-generated call ID.
+pub(crate) struct PreparedUiAttachments {
+    root: PathBuf,
+    files: Vec<MaterializedAttachment>,
+}
+
+impl PreparedUiAttachments {
+    pub(crate) fn keep(mut self) {
+        self.files.clear();
+    }
+}
+
+impl Drop for PreparedUiAttachments {
+    fn drop(&mut self) {
+        let Some(first) = self.files.first() else {
+            return;
+        };
+        let file = self.root.join(&first.rel_path);
+        let Some(directory) = file.parent() else {
+            return;
+        };
+        for attachment in &self.files {
+            let _ = crate::secure_workspace_fs::remove_workspace_file(
+                &self.root,
+                &self.root.join(&attachment.rel_path),
+            );
+        }
+        for metadata in [".upload-manifest.json", ".upload-lock"] {
+            let _ = crate::secure_workspace_fs::remove_workspace_file(
+                &self.root,
+                &directory.join(metadata),
+            );
+        }
+    }
+}
+
 pub(crate) fn prepare_submission(
     state: &AppState,
     request: &mut claw_core::types::SubmitTaskRequest,
@@ -67,22 +103,34 @@ pub(crate) fn prepare_submission(
     user_id: i64,
     chat_id: i64,
     call_id: &str,
-) -> Result<(), (axum::http::StatusCode, String)> {
+) -> Result<PreparedUiAttachments, (axum::http::StatusCode, String)> {
     use axum::http::StatusCode;
     let root = match identity {
         Some(identity) => state.identity_files_root(identity).map_err(|_| {
-            (StatusCode::SERVICE_UNAVAILABLE, "workspace_scope_unavailable".to_owned())
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "workspace_scope_unavailable".to_owned(),
+            )
         })?,
         None => claw_core::channel_workspace::private_directory(
-            &state.skill_rt.workspace_root, &format!("legacy-task:{call_id}"),
-        ).map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "workspace_scope_unavailable".to_owned()))?,
+            &state.skill_rt.workspace_root,
+            &format!("legacy-task:{call_id}"),
+        )
+        .map_err(|_| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "workspace_scope_unavailable".to_owned(),
+            )
+        })?,
     };
     if let Some(ingress) = request.ingress.as_ref() {
         validate_channel_ingress_attachments(&root, &ingress.attachments)
             .map_err(|code| (StatusCode::BAD_REQUEST, code.to_string()))?;
     }
-    materialize_ui_task_attachments_at(&root, &mut request.payload, user_id, chat_id, call_id)
-        .map_err(|error| (StatusCode::BAD_REQUEST, error))
+    let files =
+        materialize_ui_task_attachments_at(&root, &mut request.payload, user_id, chat_id, call_id)
+            .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
+    Ok(PreparedUiAttachments { root, files })
 }
 
 #[cfg(test)]
@@ -100,6 +148,7 @@ pub(crate) fn materialize_ui_task_attachments(
         effective_chat_id,
         call_id,
     )
+    .map(|_| ())
 }
 
 pub(crate) fn materialize_ui_task_attachments_at(
@@ -108,10 +157,10 @@ pub(crate) fn materialize_ui_task_attachments_at(
     effective_user_id: i64,
     effective_chat_id: i64,
     call_id: &str,
-) -> Result<(), String> {
+) -> Result<Vec<MaterializedAttachment>, String> {
     let inputs = collect_ui_attachment_inputs(payload);
     if inputs.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     if inputs.len() > MAX_UI_ATTACHMENTS {
         return Err("ui_attachments_too_many".to_string());
@@ -141,7 +190,7 @@ pub(crate) fn materialize_ui_task_attachments_at(
         decoded,
     )?;
     rewrite_payload_attachments(payload, &materialized);
-    Ok(())
+    Ok(materialized)
 }
 
 #[path = "ui_attachment_upload.rs"]

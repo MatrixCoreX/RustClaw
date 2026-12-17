@@ -1810,7 +1810,7 @@ async fn submit_task(
 
     let task_id = Uuid::new_v4();
     let call_id = task_id.to_string();
-    if let Err((status, error)) = ui_attachments::prepare_submission(
+    let attachments = match ui_attachments::prepare_submission(
         &state,
         &mut req,
         submit_ctx.resolved_identity.as_ref(),
@@ -1818,9 +1818,12 @@ async fn submit_task(
         effective_chat_id,
         &call_id,
     ) {
-        warn!(%call_id, %error, "task attachment preparation failed");
-        return api_err::<SubmitTaskResponse>(status, error);
-    }
+        Ok(attachments) => attachments,
+        Err((status, error)) => {
+            warn!(%call_id, %error, "task attachment preparation failed");
+            return api_err::<SubmitTaskResponse>(status, error);
+        }
+    };
     let kind = task_kind_name(&req.kind);
     let mut ingress = build_channel_ingress_snapshot(
         req.ingress.as_ref(),
@@ -1932,6 +1935,7 @@ async fn submit_task(
             task_id: persisted_task_id,
         });
     }
+    attachments.keep();
     if let Some((external_user_id, received_at_ts)) = whatsapp_cloud_inbound {
         if let Err(err) = repo::record_whatsapp_cloud_inbound(
             &state.core.db,

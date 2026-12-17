@@ -30,6 +30,36 @@ fn data_url_decodes_mime_and_bytes() {
 }
 
 #[test]
+fn submission_discards_only_its_new_attachments_when_admission_fails() {
+    let root = tempfile::tempdir().unwrap();
+    let make = |id| {
+        let mut payload = json!({"attachments":[{
+            "name":"test.txt","kind":"file","data_url":"data:text/plain;base64,aGVsbG8="
+        }]});
+        let files =
+            materialize_ui_task_attachments_at(root.path(), &mut payload, 1, 1, id).unwrap();
+        let path = root.path().join(&files[0].rel_path);
+        let batch = PreparedUiAttachments {
+            root: root.path().to_path_buf(),
+            files,
+        };
+        (batch, path)
+    };
+    let (accepted, accepted_path) = make("accepted-task");
+    accepted.keep();
+    let (rejected, rejected_path) = make("rejected-task");
+    assert!(rejected_path.is_file());
+    drop(rejected);
+    assert_eq!(std::fs::read(accepted_path).unwrap(), b"hello");
+    assert!(!rejected_path.exists());
+    assert!(!rejected_path
+        .parent()
+        .unwrap()
+        .join(".upload-manifest.json")
+        .exists());
+}
+
+#[test]
 fn safe_upload_filename_adds_extension() {
     assert_eq!(
         safe_upload_filename("../voice", "audio", "audio/webm"),
