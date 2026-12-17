@@ -1,0 +1,174 @@
+name: Validate and build patched Rust runtime components
+
+on:
+  push:
+    branches: [ci/serde-json-security-20261217]
+
+permissions:
+  contents: read
+
+env:
+  CANDIDATE: 2e22bcd13f7b01a172fb11ae5b2645f8ff5e3aee
+  CARGO_BUILD_JOBS: "3"
+
+jobs:
+  regression-and-audit:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 2e22bcd13f7b01a172fb11ae5b2645f8ff5e3aee
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - name: Verify exact source and both JSON dependency locks
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          python3 - <<'PY'
+          import pathlib, tomllib
+          for filename in ("Cargo.lock", "llm-relay-server/Cargo.lock"):
+              packages = tomllib.loads(pathlib.Path(filename).read_text())["package"]
+              assert [p["version"] for p in packages if p["name"] == "serde_json"] == ["1.0.157"]
+          PY
+          python3 scripts/check_github_action_pins.py
+          python3 -m unittest discover -s scripts/tests -p test_rust_dependency_audit.py
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config make perl clang libclang-dev protobuf-compiler
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: linux-runtime-read
+          prefix-key: v1-rust-cargo-profiles
+          cache-targets: "false"
+          cache-directories: |
+            target/debug
+            target/release
+          cache-bin: "false"
+          cache-on-failure: "false"
+      - name: Audit both Rust lockfiles with the repository's audit gate
+        working-directory: ${{ runner.temp }}
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/cargo-audit-target
+        run: |
+          set -euo pipefail
+          cargo install cargo-audit --version 0.22.2 --locked --root "$RUNNER_TEMP/cargo-audit-tool"
+          export PATH="$RUNNER_TEMP/cargo-audit-tool/bin:$PATH"
+          result=0
+          for lockfile in Cargo.lock llm-relay-server/Cargo.lock; do
+            report="$RUNNER_TEMP/rustsec-audit/$lockfile"
+            mkdir -p "$report"
+            code=0
+            cargo audit --json --file "$GITHUB_WORKSPACE/$lockfile" > "$report/audit.json" 2> "$report/stderr.log" || code=$?
+            python3 "$GITHUB_WORKSPACE/scripts/report_rust_dependency_audit.py" "$report/audit.json" --audit-exit-code "$code" --summary "$GITHUB_STEP_SUMMARY" || result=1
+          done
+          exit "$result"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rust-dependency-audit
+          path: ${{ runner.temp }}/rustsec-audit/
+          if-no-files-found: warn
+      - name: Test runtime JSON contracts, WeChat and the independent Relay
+        run: |
+          cargo test --locked -p clawd --bin clawd capability_result_synthesis::tests -- --test-threads=3
+          cargo test --locked -p clawd --bin clawd answer_verifier_runtime:: -- --test-threads=3
+          cargo test --locked -p wechatd -p webd -p skill-runner -- --test-threads=3
+          cargo test --locked --manifest-path llm-relay-server/Cargo.toml
+
+  components:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 2e22bcd13f7b01a172fb11ae5b2645f8ff5e3aee
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - name: Prepare build tools
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config make perl clang libclang-dev protobuf-compiler
+          if [[ "$ARCH" == aarch64 ]]; then
+            sudo apt-get install -y -qq gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+            rustup target add aarch64-unknown-linux-gnu
+          fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: ${{ matrix.arch == 'aarch64' && 'release-aarch64-unknown-linux-gnu' || 'linux-runtime-read' }}
+          prefix-key: v1-rust-cargo-profiles
+          cache-targets: "false"
+          cache-directories: |
+            target/debug
+            target/release
+            target/aarch64-unknown-linux-gnu/release
+          cache-bin: "false"
+          cache-on-failure: "false"
+      - name: Build and package the runtime binaries and associated skill sources
+        run: |
+          set -euo pipefail
+          metadata="$RUNNER_TEMP/workspace-binaries.json"
+          cargo metadata --locked --no-deps --format-version 1 > "$metadata"
+          python3 - "$metadata" "$RUNNER_TEMP" <<'PY'
+          import json, pathlib, sys
+          metadata = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          out = pathlib.Path(sys.argv[2])
+          packages = []
+          bins = []
+          for package in metadata["packages"]:
+              if package["id"] not in metadata["workspace_members"]:
+                  continue
+              binary_names = [t["name"] for t in package["targets"] if "bin" in t["kind"]]
+              if binary_names:
+                  packages.append(package["name"])
+                  bins.extend(binary_names)
+          assert {"clawd", "webd", "wechatd", "telegramd", "skillctl", "skill-runner"} <= set(bins)
+          assert len(bins) == len(set(bins))
+          (out / "workspace-packages").write_text("\n".join(sorted(packages)) + "\n")
+          (out / "workspace-bins").write_text("\n".join(sorted(bins)) + "\n")
+          PY
+          if [[ "$ARCH" == aarch64 ]]; then
+            packages=()
+            while IFS= read -r package; do
+              [[ "$package" == clawd ]] || packages+=(-p "$package")
+            done < "$RUNNER_TEMP/workspace-packages"
+            INSTALL_DEPS=0 bash scripts/archive/cross-build/cross-build-pi.sh --target pi64 --package clawd --no-ui --skip-deps -- --locked --bins "${packages[@]}"
+            bin_dir=target/aarch64-unknown-linux-gnu/release
+          else
+            cargo build --locked --release --workspace --bins
+            bin_dir=target/release
+          fi
+          stage="$RUNNER_TEMP/security-components"
+          output="$RUNNER_TEMP/security-artifact"
+          mkdir -p "$stage/bin" "$output"
+          while IFS= read -r name; do
+            python3 scripts/verify_release_binary.py "$bin_dir/$name" "$ARCH-unknown-linux-gnu"
+            install -m 755 "$bin_dir/$name" "$stage/bin/$name"
+          done < "$RUNNER_TEMP/workspace-bins"
+          git archive HEAD -- Cargo.lock configs/skills_registry.toml crates/skills optional_skills | tar -x -C "$stage"
+          printf '%s\n' "$CANDIDATE" > "$stage/source-commit"
+          (cd "$stage" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          tar -czf "$output/security-components-$ARCH-$CANDIDATE.tar.gz" -C "$stage" .
+          (cd "$output" && sha256sum *.tar.gz > SHA256SUMS)
+      - uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661
+        with:
+          subject-path: ${{ runner.temp }}/security-artifact/*.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: security-components-${{ matrix.arch }}-${{ env.CANDIDATE }}
+          path: ${{ runner.temp }}/security-artifact/
+          if-no-files-found: error
+          retention-days: 2
