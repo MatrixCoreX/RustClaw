@@ -1,0 +1,71 @@
+name: Build verified transcript components for Raspberry Pi
+
+on:
+  push:
+    branches: [ci/wechat-transcript-workstation-20261217]
+    paths: [.github/workflows/wechat-transcript-pi.yml]
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+jobs:
+  pi-components:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    env:
+      CANDIDATE: fbbf67638f1c25a3045b56a70030643b39c490db
+      CARGO_BUILD_JOBS: "3"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: fbbf67638f1c25a3045b56a70030643b39c490db
+          persist-credentials: false
+      - name: Prepare the aarch64 toolchain
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu libc6-dev-arm64-cross pkg-config make perl clang libclang-dev protobuf-compiler
+          rustup target add aarch64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: release-aarch64-unknown-linux-gnu
+          prefix-key: v1-rust-cargo-profiles
+          cache-targets: "false"
+          cache-directories: |
+            target/debug
+            target/release
+            target/aarch64-unknown-linux-gnu/debug
+            target/aarch64-unknown-linux-gnu/release
+          cache-bin: "false"
+          cache-on-failure: "false"
+      - name: Build and stage the same verified source for Raspberry Pi
+        run: |
+          for package in clawd audio-transcribe-skill; do
+            INSTALL_DEPS=0 bash scripts/archive/cross-build/cross-build-pi.sh --target pi64 --package "$package" --no-ui --skip-deps -- --locked
+          done
+          stage="$RUNNER_TEMP/transcript-pi"
+          output="$RUNNER_TEMP/transcript-pi-artifact"
+          mkdir -p "$stage/bin" "$output"
+          for component in clawd audio-transcribe-skill; do
+            binary="target/aarch64-unknown-linux-gnu/release/$component"
+            python3 scripts/verify_release_binary.py "$binary" aarch64-unknown-linux-gnu
+            install -m 755 "$binary" "$stage/bin/$component"
+          done
+          mapfile -t assets < <(git diff --diff-filter=AM --name-only 3d5dd4d3104410e3aad8990e57accf0182a9b08c HEAD -- configs prompts crates/skills optional_skills)
+          printf '%s\n' "${assets[@]}" > "$stage/source-files"
+          git archive HEAD -- "${assets[@]}" crates/skills/audio_transcribe | tar -x -C "$stage"
+          printf '%s\n' "$CANDIDATE" > "$stage/source-commit"
+          (cd "$stage" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          tar -czf "$output/agent-pi-$CANDIDATE.tar.gz" -C "$stage" .
+          (cd "$output" && sha256sum *.tar.gz > SHA256SUMS)
+      - uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661
+        with:
+          subject-path: ${{ runner.temp }}/transcript-pi-artifact/*.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: transcript-pi-${{ env.CANDIDATE }}
+          path: ${{ runner.temp }}/transcript-pi-artifact/
+          if-no-files-found: error
+          retention-days: 2
