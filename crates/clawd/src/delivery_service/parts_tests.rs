@@ -200,7 +200,7 @@ async fn explicit_owner_retry_uses_the_original_plan_without_resending_accepted_
     )
     .unwrap();
     assert!(
-        deliver(&state, &task, &payload, &envelope)
+        deliver(&state, &task, &payload, &envelope, None)
             .await
             .unwrap()
             .retryable
@@ -221,7 +221,7 @@ async fn explicit_owner_retry_uses_the_original_plan_without_resending_accepted_
             "queued"
         );
     }
-    assert!(deliver(&state, &task, &payload, &envelope)
+    assert!(deliver(&state, &task, &payload, &envelope, None)
         .await
         .unwrap()
         .accepted());
@@ -258,7 +258,9 @@ async fn partial_file_retry_survives_service_restart_and_never_resends_accepted_
     let file = std::env::temp_dir().join(format!("delivery-{}.txt", Uuid::new_v4()));
     std::fs::write(&file, b"fixture transcript").unwrap();
     envelope.text_segments[0].text = format!("fixture text\nFILE:{}", file.display());
-    let first = deliver(&state, &task, &payload, &envelope).await.unwrap();
+    let first = deliver(&state, &task, &payload, &envelope, None)
+        .await
+        .unwrap();
     assert_eq!(
         first.receipt.as_ref().unwrap().status,
         ChannelDeliveryStatus::Partial
@@ -270,13 +272,13 @@ async fn partial_file_retry_survives_service_restart_and_never_resends_accepted_
     drop(state);
     restarted.core.db = open_pool();
     let (second, concurrent) = tokio::join!(
-        deliver(&restarted, &task, &payload, &envelope),
-        deliver(&restarted, &task, &payload, &envelope)
+        deliver(&restarted, &task, &payload, &envelope, None),
+        deliver(&restarted, &task, &payload, &envelope, None)
     );
     let second = second.unwrap();
     let concurrent = concurrent.unwrap();
     assert!(second.accepted() || concurrent.accepted());
-    let last = deliver(&restarted, &task, &payload, &envelope)
+    let last = deliver(&restarted, &task, &payload, &envelope, None)
         .await
         .unwrap();
     assert!(last.accepted());
@@ -360,7 +362,7 @@ async fn canceled_dispatch_keeps_accepted_prefix_and_requires_query_after_lease_
             payload.clone(),
             envelope.clone(),
         );
-        tokio::spawn(async move { deliver(&state, &task, &payload, &envelope).await })
+        tokio::spawn(async move { deliver(&state, &task, &payload, &envelope, None).await })
     };
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         while mock.file.load(Ordering::SeqCst) == 0 {
@@ -381,7 +383,9 @@ async fn canceled_dispatch_keeps_accepted_prefix_and_requires_query_after_lease_
             [],
         )
         .unwrap();
-    let result = deliver(&state, &task, &payload, &envelope).await.unwrap();
+    let result = deliver(&state, &task, &payload, &envelope, None)
+        .await
+        .unwrap();
     assert_eq!(result.status, ChannelDeliveryServiceStatus::QueryRequired);
     assert!(!result.retryable);
     assert_eq!(mock.text.load(Ordering::SeqCst), 1);
@@ -450,7 +454,9 @@ async fn changed_attachment_is_not_sent_and_parent_cleanup_removes_child_receipt
     receipt.provider_message_ids.clear();
     crate::repo::record_channel_delivery_receipt(&state.core.db, &receipt).unwrap();
     std::fs::write(&file, b"changed").unwrap();
-    let result = deliver(&state, &task, &payload, &envelope).await.unwrap();
+    let result = deliver(&state, &task, &payload, &envelope, None)
+        .await
+        .unwrap();
     let receipt = result.receipt.unwrap();
     assert_eq!(receipt.status, ChannelDeliveryStatus::Partial);
     assert_eq!(receipt.parts[0].status, ChannelDeliveryStatus::Accepted);
