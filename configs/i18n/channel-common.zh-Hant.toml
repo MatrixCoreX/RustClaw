@@ -2,3 +2,4 @@ locale = "zh-Hant"
 
 [dict]
 "common.audio_transcript_label" = "音訊轉寫"
+"common.audio_transcript_unreviewed_label" = "音訊轉寫（自動辨識，未經校訂）"

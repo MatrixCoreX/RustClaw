@@ -9,6 +9,24 @@ use super::*;
 struct TempWorkspace(PathBuf);
 
 #[test]
+fn artifact_range_binds_only_observed_current_task_delivery_references() {
+    use claw_core::capability_result::{ArtifactRef, CapabilityResultEnvelope};
+    let mut result = CapabilityResultEnvelope::ok("audio.transcribe", None, json!({}));
+    let reference = "artifact:task/owned/transcript-fallback:fixture";
+    let path = ".agent-runtime/artifacts/transcript-fallback/owned/transcript.txt";
+    result.artifacts.push(serde_json::from_value::<ArtifactRef>(json!({
+        "id":"transcript-fallback:fixture", "artifact_ref":reference, "path":path,
+        "visibility":"user_delivery", "owner_task_id":"owned"
+    })).unwrap());
+    for (task_id, expected_path) in [("owned", path), ("other", reference)] {
+        let mut args = json!({"action":"read_artifact_range","path":reference,"start_byte":5});
+        bind_current_task_artifact_read("system_basic", &mut args, task_id, std::slice::from_ref(&result));
+        assert_eq!(args["path"], expected_path);
+        assert_eq!(args["start_byte"], 5);
+    }
+}
+
+#[test]
 fn scoped_publication_remains_downloadable_after_account_changes_its_copy() {
     let host = TempWorkspace::new();
     let personal = host.path().join("personal");

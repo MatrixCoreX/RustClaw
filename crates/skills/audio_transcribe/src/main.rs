@@ -390,6 +390,8 @@ fn execute(
         AudioInput::Url(url) => url.clone(),
     };
     let response_language = transcript_response_language(args_obj, context);
+    let review_requested = args_obj.and_then(|args| args.get("review")).and_then(Value::as_bool)
+        == Some(true);
     let raw_character_count = text.chars().count();
     let mut extra = json!({
         "schema_version": 1,
@@ -405,6 +407,7 @@ fn execute(
         "transcription_review": {
             "schema_version": 1,
             "required": true,
+            "mode": if review_requested { "review" } else { "raw" },
             "source": "configured_stt",
             "source_engine": format!("{vendor_name}:{model}"),
             "raw_text": text,

@@ -2,7 +2,7 @@ schema_version = 2
 
 [package]
 name = "local_asr"
-version = "0.1.1"
+version = "0.1.2"
 description = "Run local speech recognition in an isolated on-demand process so large model dependencies and model memory are not part of ordinary media downloading."
 protocol = "agent-jsonl-v1"
 supported_os = ["linux", "macos"]
@@ -57,12 +57,12 @@ update_strategy = "atomic_replace"
 
 [capability_request]
 schema_version = 1
-input_schema = { type = "object", required = ["action"], additionalProperties = false, properties = { action = { type = "string", enum = ["capabilities", "transcribe"] }, input_path = { type = "string", minLength = 1, maxLength = 4096 }, engine = { type = "string", enum = ["whisper", "funasr"] }, language = { type = "string", minLength = 1, maxLength = 64 }, response_language = { type = "string", minLength = 1, maxLength = 64 }, whisper_bin = { type = "string", minLength = 1, maxLength = 4096 }, whisper_model = { type = "string", minLength = 1, maxLength = 4096 }, threads = { type = "integer", minimum = 1, maximum = 64 }, translate = { type = "boolean" }, fast = { type = "boolean" }, no_gpu = { type = "boolean" }, funasr_model = { type = "string", minLength = 1, maxLength = 512 }, funasr_vad_model = { type = "string", minLength = 1, maxLength = 512 }, funasr_batch_size_s = { type = "integer", minimum = 1, maximum = 600 }, rich_text = { type = "boolean" } } }
+input_schema = { type = "object", required = ["action"], additionalProperties = false, properties = { review = { type = "boolean" }, action = { type = "string", enum = ["capabilities", "transcribe"] }, input_path = { type = "string", minLength = 1, maxLength = 4096 }, engine = { type = "string", enum = ["whisper", "funasr"] }, language = { type = "string", minLength = 1, maxLength = 64 }, response_language = { type = "string", minLength = 1, maxLength = 64 }, whisper_bin = { type = "string", minLength = 1, maxLength = 4096 }, whisper_model = { type = "string", minLength = 1, maxLength = 4096 }, threads = { type = "integer", minimum = 1, maximum = 64 }, translate = { type = "boolean" }, fast = { type = "boolean" }, no_gpu = { type = "boolean" }, funasr_model = { type = "string", minLength = 1, maxLength = 512 }, funasr_vad_model = { type = "string", minLength = 1, maxLength = 512 }, funasr_batch_size_s = { type = "integer", minimum = 1, maximum = 600 }, rich_text = { type = "boolean" } } }
 output_schema = { type = "object", required = ["text", "extra"], properties = { text = { type = "string" }, extra = { type = "object", required = ["schema_version", "source_skill", "status", "action"], properties = { schema_version = { type = "integer" }, source_skill = { type = "string" }, status = { type = "string", enum = ["ok", "error"] }, action = { type = "string" }, engine = { type = "string" }, artifacts = { type = "array", items = { type = "object" } }, saved_files = { type = "array", items = { type = "object" } }, delivery = { type = "object" }, chunking = { type = "object" }, transcription = { type = "object" }, transcription_review = { type = "object" }, error_code = { type = "string" }, message_key = { type = "string" }, retryable = { type = "boolean" } } } } }
 config_entry_points = []
 capabilities = [
   { name = "local_asr.capabilities", action = "capabilities", effect = "observe", execution_mode = "sync_short", required = [], optional = [], timeout_seconds = 15, description = "Report local speech-recognition engines and process lifecycle metadata without loading a model." },
-  { name = "local_asr.transcribe", action = "transcribe", effect = "mutate", execution_mode = "async_preferred", required = ["input_path"], optional = ["engine", "language", "response_language", "whisper_bin", "whisper_model", "threads", "translate", "fast", "no_gpu", "funasr_model", "funasr_vad_model", "funasr_batch_size_s", "rich_text"], description = "Transcribe a local audio or video file only after audio.preview_transcribe selects a local provider. Load the chosen model for this invocation and return raw transcript evidence for shared model review." },
+  { name = "local_asr.transcribe", action = "transcribe", effect = "mutate", execution_mode = "async_preferred", required = ["input_path"], optional = ["engine", "language", "response_language", "whisper_bin", "whisper_model", "threads", "translate", "fast", "no_gpu", "funasr_model", "funasr_vad_model", "funasr_batch_size_s", "rich_text", "review"], current_request_evidence = ["review"], description = "Transcribe a local audio or video file only after audio.preview_transcribe selects a local provider. Load the chosen model for this invocation and return raw transcript evidence for shared model review." },
 ]
 
 [capability_request.permissions]

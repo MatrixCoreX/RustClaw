@@ -14,6 +14,7 @@ mod capability_cancellation;
 mod capability_catalog;
 mod capability_discovery;
 mod capability_result_synthesis;
+pub(crate) use capability_result_synthesis::expected_unreviewed_transcript_delivery;
 mod checkpoint_resume_state;
 #[allow(dead_code)]
 mod context_compaction;

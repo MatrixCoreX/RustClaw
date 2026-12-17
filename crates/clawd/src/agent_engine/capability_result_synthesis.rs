@@ -6,7 +6,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use super::{AgentRunContext, LoopState};
 use crate::{AppState, ClaimedTask};
@@ -68,6 +68,7 @@ enum TranscriptContentKind {
 struct TranscriptReviewContract {
     result_index: usize,
     raw_text: String,
+    review_requested: bool,
     response_language: String,
     source: String,
     text_filename: String,
@@ -225,48 +226,42 @@ async fn synthesize_from_capability_results_with_policy(
             crate::language_policy::task_response_language_hint(state, task, user_text);
         let target_language =
             normalized_transcript_language(&contract.response_language, &request_language_hint);
-        let synthesis = synthesize_reviewed_transcript(
-            state,
-            task,
-            user_text,
-            loop_state,
-            contract.clone(),
-            evidence_count,
-        )
-        .await;
-        let mut synthesis = match synthesis {
-            Ok(synthesis) => synthesis,
-            Err(error_code)
-                if error_code == crate::llm_gateway::CONVERSATION_INPUT_INTERRUPTED_ERR =>
-            {
-                return Err(error_code);
-            }
-            Err(error_code) => synthesize_unreviewed_transcript_fallback(
-                state,
-                task,
-                loop_state,
-                contract,
-                evidence_count,
-                &error_code,
-                &target_language,
-            ),
-        };
-        if has_companion_user_delivery_artifacts(&loop_state.capability_results) {
-            if let Ok(Some(detailed)) = synthesize_model_capability_answer(
+        let review_error = if contract.review_requested {
+            match synthesize_reviewed_transcript(
                 state,
                 task,
                 user_text,
                 loop_state,
-                agent_run_context,
-                execution_context,
+                &contract,
+                evidence_count,
             )
             .await
             {
-                synthesis.answer = detailed.answer;
-                synthesis.confidence = detailed.confidence;
-                synthesis.evidence_count = detailed.evidence_count;
+                Ok(mut reviewed) => {
+                    reviewed.answer = append_user_delivery_artifact_tokens(
+                        reviewed.answer,
+                        &loop_state.capability_results,
+                        &task.task_id,
+                    );
+                    return Ok(Some(reviewed));
+                }
+                Err(error) if error == crate::llm_gateway::CONVERSATION_INPUT_INTERRUPTED_ERR => {
+                    return Err(error);
+                }
+                Err(error) => Some(error),
             }
-        }
+        } else {
+            None
+        };
+        let mut synthesis = synthesize_unreviewed_transcript_fallback(
+            state,
+            task,
+            loop_state,
+            contract,
+            evidence_count,
+            review_error.as_deref(),
+            &target_language,
+        );
         synthesis.answer = append_user_delivery_artifact_tokens(
             synthesis.answer,
             &loop_state.capability_results,
@@ -409,8 +404,7 @@ fn transcript_review_contract(
             let raw_text = contract
                 .get("raw_text")
                 .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|text| !text.is_empty())?
+                .filter(|text| !text.trim().is_empty())?
                 .to_string();
             let delivery = contract.get("delivery").and_then(Value::as_object);
             let text_filename = delivery
@@ -422,6 +416,7 @@ fn transcript_review_contract(
             Some(TranscriptReviewContract {
                 result_index,
                 raw_text,
+                review_requested: contract.get("mode").and_then(Value::as_str) != Some("raw"),
                 response_language: contract
                     .get("response_language")
                     .and_then(Value::as_str)
@@ -442,7 +437,7 @@ async fn synthesize_reviewed_transcript(
     task: &ClaimedTask,
     user_text: &str,
     loop_state: &mut LoopState,
-    contract: TranscriptReviewContract,
+    contract: &TranscriptReviewContract,
     evidence_count: usize,
 ) -> Result<CapabilitySynthesis, String> {
     let request_language_hint =
@@ -465,49 +460,72 @@ async fn synthesize_reviewed_transcript(
     for (index, chunk) in chunks.iter().enumerate() {
         let chunk_index = (index + 1).to_string();
         let chunk_count = chunks.len().to_string();
-        let prompt = crate::render_prompt_template(
-            &template,
-            &[
-                ("__TARGET_LANGUAGE__", &target_language),
-                ("__CURRENT_USER_REQUEST__", &current_request),
-                ("__CHUNK_INDEX__", &chunk_index),
-                ("__CHUNK_COUNT__", &chunk_count),
-                ("__RAW_TRANSCRIPT__", chunk),
-            ],
-        );
-        crate::log_prompt_render(
-            state,
-            &task.task_id,
-            "transcript_revision_prompt",
-            &source,
-            None,
-        );
-        let raw =
-            crate::llm_gateway::run_with_fallback_with_prompt_source(state, task, &prompt, &source)
-                .await
-                .map_err(|error| {
-                    if error == crate::llm_gateway::CONVERSATION_INPUT_INTERRUPTED_ERR {
-                        error
-                    } else {
-                        "transcript_revision_provider_unavailable".to_string()
+        let mut pending = VecDeque::from([(chunk.clone(), true)]);
+        while let Some((chunk, may_split)) = pending.pop_front() {
+            let prompt = crate::render_prompt_template(
+                &template,
+                &[
+                    ("__TARGET_LANGUAGE__", &target_language),
+                    ("__CURRENT_USER_REQUEST__", &current_request),
+                    ("__CHUNK_INDEX__", &chunk_index),
+                    ("__CHUNK_COUNT__", &chunk_count),
+                    ("__RAW_TRANSCRIPT__", &chunk),
+                ],
+            );
+            crate::log_prompt_render(
+                state,
+                &task.task_id,
+                "transcript_revision_prompt",
+                &source,
+                None,
+            );
+            let mut hints = crate::ChatRequestHints::default();
+            crate::task_model_selection::apply_task_model_policy_hints(task, &mut hints);
+            let (raw, finish) = crate::llm_gateway::run_with_provider_resource(
+                state,
+                task,
+                &prompt,
+                &source,
+                hints,
+                state.task_llm_providers(task),
+                None,
+            )
+            .await
+            .map_err(|error| {
+                if error == crate::llm_gateway::CONVERSATION_INPUT_INTERRUPTED_ERR {
+                    error
+                } else {
+                    "transcript_revision_provider_unavailable".to_string()
+                }
+            })?;
+            if finish == claw_core::model_turn::ModelFinishReason::Length {
+                let max_chars = chunk.chars().count().div_ceil(2);
+                if may_split && max_chars != 0 {
+                    let parts = split_transcript_chunks(&chunk, max_chars);
+                    if parts.len() > 1 {
+                        pending.extend(parts.into_iter().map(|part| (part, false)));
+                        continue;
                     }
-                })?;
-        let parsed = crate::prompt_utils::validate_against_schema::<TranscriptRevisionOutput>(
-            raw.trim(),
-            crate::prompt_utils::PromptSchemaId::TranscriptRevision,
-        )
-        .map_err(|_| "transcript_revision_schema_invalid".to_string())?
-        .value;
-        let reviewed = parsed.reviewed_text.trim();
-        let valid_non_speech = parsed.content_kind == TranscriptContentKind::NonSpeech;
-        if (!parsed.qualified && !valid_non_speech)
-            || parsed.content_kind == TranscriptContentKind::Unusable
-            || reviewed.is_empty()
-        {
-            return Err("transcript_revision_unqualified".to_string());
+                }
+                return Err("transcript_revision_output_truncated".to_string());
+            }
+            let parsed = crate::prompt_utils::validate_against_schema::<TranscriptRevisionOutput>(
+                raw.trim(),
+                crate::prompt_utils::PromptSchemaId::TranscriptRevision,
+            )
+            .map_err(|_| "transcript_revision_schema_invalid".to_string())?
+            .value;
+            let reviewed = parsed.reviewed_text.trim();
+            let valid_non_speech = parsed.content_kind == TranscriptContentKind::NonSpeech;
+            if (!parsed.qualified && !valid_non_speech)
+                || parsed.content_kind == TranscriptContentKind::Unusable
+                || reviewed.is_empty()
+            {
+                return Err("transcript_revision_unqualified".to_string());
+            }
+            confidence = confidence.min(parsed.confidence.clamp(0.0, 1.0));
+            reviewed_chunks.push(reviewed.to_string());
         }
-        confidence = confidence.min(parsed.confidence.clamp(0.0, 1.0));
-        reviewed_chunks.push(reviewed.to_string());
     }
     let reviewed_text = normalize_transcript_script_for_language(
         reviewed_chunks.join("\n\n").trim(),
@@ -612,13 +630,12 @@ fn attach_reviewed_transcript_artifact(
     reviewed_text: &str,
     transcript_label: &str,
 ) -> Result<String, String> {
-    let path = artifact
+    artifact
         .path
         .as_deref()
         .map(str::trim)
         .filter(|path| !path.is_empty())
-        .ok_or_else(|| "transcript_revision_artifact_path_missing".to_string())?
-        .to_string();
+        .ok_or_else(|| "transcript_revision_artifact_path_missing".to_string())?;
     artifact.visibility = Some(ArtifactVisibility::UserDelivery);
     artifact.artifact_role = Some("transcript_text".to_string());
     artifact.filename = Some(filename.to_string());
@@ -645,7 +662,6 @@ fn attach_reviewed_transcript_artifact(
     Ok(format_labeled_audio_transcript(
         reviewed_text,
         transcript_label,
-        Some(&path),
     ))
 }
 
@@ -659,17 +675,79 @@ fn audio_transcript_label(state: &AppState, language: &str) -> String {
     )
 }
 
-fn format_labeled_audio_transcript(
-    text: &str,
-    transcript_label: &str,
-    artifact_path: Option<&str>,
-) -> String {
-    artifact_path.map_or_else(
-        || format!("{transcript_label}:\n{text}"),
-        |path| format!("{transcript_label}:\n{text}\nFILE:{path}"),
+fn unreviewed_audio_transcript_label(state: &AppState, language: &str) -> String {
+    crate::i18n_t_for_language_hint_with_default_vars(
+        state,
+        language,
+        "common.audio_transcript_unreviewed_label",
+        "Audio transcript (automatic, unreviewed)",
+        &[],
     )
 }
 
+pub(crate) fn expected_unreviewed_transcript_delivery<'a>(
+    state: &AppState,
+    task_id: &str,
+    results: &'a [CapabilityResultEnvelope],
+) -> Option<(&'a ArtifactRef, String)> {
+    let result = results.iter().rev().find(|result| {
+        matches!(result.status, CapabilityResultStatus::Ok)
+            && result.delivery.intent == CapabilityDeliveryIntent::Artifact
+            && result.continuation.is_none()
+            && result
+                .data
+                .pointer("/extra/transcription_delivery/reviewed_by_model")
+                .and_then(Value::as_bool)
+                == Some(false)
+    })?;
+    let text = result
+        .data
+        .pointer("/extra/transcription_review/raw_text")?
+        .as_str()?;
+    let language = result
+        .data
+        .pointer("/extra/transcription_delivery/target_language")?
+        .as_str()?;
+    let digest = format!("{:x}", Sha256::digest(text.as_bytes()));
+    let artifact = result.artifacts.iter().find(|artifact| {
+        artifact.owner_task_id.as_deref() == Some(task_id)
+            && artifact.visibility == Some(ArtifactVisibility::UserDelivery)
+            && artifact.artifact_role.as_deref() == Some("transcript_text")
+            && artifact.size_bytes == Some(text.len() as u64)
+            && artifact.sha256.as_deref() == Some(digest.as_str())
+    })?;
+    let reference = claw_core::task_delivery_artifacts::canonical_task_artifact_ref(
+        task_id,
+        artifact.id.as_deref()?,
+    )?;
+    if artifact.artifact_ref.as_deref() != Some(reference.as_str()) {
+        return None;
+    }
+    let label = unreviewed_audio_transcript_label(state, language);
+    let answer = append_user_delivery_artifact_tokens(
+        format_labeled_audio_transcript(text, &label),
+        results,
+        task_id,
+    );
+    Some((artifact, answer))
+}
+
+fn format_labeled_audio_transcript(text: &str, transcript_label: &str) -> String {
+    let inline = text
+        .split('\n')
+        .map(|line| {
+            if claw_core::channel_delivery_tokens::parse_legacy_delivery_line_ref(line).is_some() {
+                format!("> {line}")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!("{transcript_label}:\n{inline}")
+}
+
+#[cfg(test)]
 fn has_companion_user_delivery_artifacts(results: &[CapabilityResultEnvelope]) -> bool {
     results.iter().any(|result| {
         result.artifacts.iter().any(|artifact| {
@@ -746,6 +824,14 @@ fn processing_audio_delivery_token(
     result: &CapabilityResultEnvelope,
     task_id: &str,
 ) -> Option<String> {
+    if result
+        .data
+        .pointer("/extra/delivery/deliver_to_user")
+        .and_then(Value::as_bool)
+        == Some(false)
+    {
+        return None;
+    }
     let audio = result
         .data
         .pointer("/extra/processing_inputs/video_audio")?;
@@ -852,22 +938,26 @@ fn synthesize_unreviewed_transcript_fallback(
     loop_state: &mut LoopState,
     contract: TranscriptReviewContract,
     evidence_count: usize,
-    error_code: &str,
+    error_code: Option<&str>,
     target_language: &str,
 ) -> CapabilitySynthesis {
-    let normalized_text =
-        normalize_transcript_script_for_language(&contract.raw_text, target_language);
-    let character_count = normalized_text.chars().count();
+    let raw_text = &contract.raw_text;
+    let character_count = raw_text.chars().count();
+    let review_status = if error_code.is_some() {
+        "degraded"
+    } else {
+        "raw"
+    };
     let artifact = crate::skill_output_artifact::publish_task_text_artifact(
         state.skill_rt.files_root(),
         &task.task_id,
         "transcript-fallback",
         &contract.text_filename,
-        &(normalized_text.clone() + "\n"),
+        raw_text,
         json!({
             "artifact_role": "transcript_text",
             "reviewed_by_model": false,
-            "review_status": "degraded",
+            "review_status": review_status,
             "review_error_code": error_code,
             "target_language": target_language,
             "source": contract.source,
@@ -880,7 +970,7 @@ fn synthesize_unreviewed_transcript_fallback(
         .as_ref()
         .and_then(|artifact| artifact.path.as_deref())
         .is_some_and(|path| !path.trim().is_empty());
-    let transcript_label = audio_transcript_label(state, target_language);
+    let transcript_label = unreviewed_audio_transcript_label(state, target_language);
     let answer = loop_state
         .capability_results
         .get_mut(contract.result_index)
@@ -889,18 +979,18 @@ fn synthesize_unreviewed_transcript_fallback(
                 result,
                 artifact,
                 &contract.text_filename,
-                &normalized_text,
+                raw_text,
                 target_language,
                 &transcript_label,
                 &contract.source,
                 error_code,
             )
         })
-        .unwrap_or_else(|| normalized_text.clone());
+        .unwrap_or_else(|| format_labeled_audio_transcript(raw_text, &transcript_label));
     loop_state.task_observations.push(json!({
         "schema_version": 1,
         "owner_layer": "transcript_revision",
-        "status": "degraded",
+        "status": review_status,
         "error_code": error_code,
         "source": contract.source,
         "target_language": target_language,
@@ -927,8 +1017,13 @@ fn attach_unreviewed_transcript_fallback(
     target_language: &str,
     transcript_label: &str,
     source: &str,
-    error_code: &str,
+    error_code: Option<&str>,
 ) -> String {
+    let review_status = if error_code.is_some() {
+        "degraded"
+    } else {
+        "raw"
+    };
     let mut artifact_path = None;
     if let Some(mut artifact) = artifact {
         artifact_path = artifact
@@ -982,7 +1077,7 @@ fn attach_unreviewed_transcript_fallback(
                 "artifact_included": artifact_path.is_some(),
                 "character_count": raw_text.chars().count(),
                 "reviewed_by_model": false,
-                "review_status": "degraded",
+                "review_status": review_status,
                 "review_error_code": error_code,
                 "target_language": target_language,
                 "source": source,
@@ -1009,14 +1104,11 @@ fn attach_unreviewed_transcript_fallback(
                 "result_label_kind".to_string(),
                 Value::String("audio_transcript".to_string()),
             );
-            review.insert("status".to_string(), Value::String("degraded".to_string()));
-            review.insert(
-                "error_code".to_string(),
-                Value::String(error_code.to_string()),
-            );
+            review.insert("status".to_string(), json!(review_status));
+            review.insert("error_code".to_string(), json!(error_code));
         }
     }
-    format_labeled_audio_transcript(raw_text, transcript_label, artifact_path.as_deref())
+    format_labeled_audio_transcript(raw_text, transcript_label)
 }
 
 fn normalized_transcript_language(requested: &str, fallback: &str) -> String {

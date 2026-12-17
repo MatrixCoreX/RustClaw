@@ -277,10 +277,7 @@ fn reviewed_transcript_text_and_artifact_override_save_only_for_explicit_deliver
         result.artifacts[0].filename.as_deref(),
         Some("transcript.txt")
     );
-    assert_eq!(
-        answer,
-        "音频转写:\n完整校对文本。\nFILE:.agent-runtime/artifacts/transcript-review/task/transcript.txt"
-    );
+    assert_eq!(answer, "音频转写:\n完整校对文本。");
 }
 
 #[test]
@@ -571,7 +568,7 @@ fn failed_transcript_review_delivers_raw_text_once_and_clears_required_state() {
         "zh-CN",
         "音频转写",
         "local_asr",
-        "transcript_revision_provider_unavailable",
+        Some("transcript_revision_provider_unavailable"),
     );
 
     assert_eq!(result.delivery.intent, CapabilityDeliveryIntent::Artifact);
@@ -590,10 +587,92 @@ fn failed_transcript_review_delivers_raw_text_once_and_clears_required_state() {
         Some(&json!(false))
     );
     assert!(!pending_transcript_review(&[result]));
-    assert_eq!(
-        answer,
-        "音频转写:\n未经审校的原始转写\nFILE:.agent-runtime/artifacts/transcript-fallback/task/transcript.txt"
+    assert_eq!(answer, "音频转写:\n未经审校的原始转写");
+}
+
+#[tokio::test]
+async fn raw_transcript_uses_one_published_reference_and_never_rewrites_original_bytes() {
+    let mut state = crate::AppState::test_default_with_fixture_provider();
+    let root = std::env::temp_dir().join(format!("raw-transcript-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    state.skill_rt.workspace_root = root.clone();
+    state.skill_rt.principal_workspace = None;
+    let task = crate::ClaimedTask {
+        claim_attempt: 1,
+        task_id: "raw-transcript-proof".into(),
+        user_id: 1,
+        chat_id: 2,
+        user_key: None,
+        channel: "ui".into(),
+        external_user_id: None,
+        external_chat_id: None,
+        kind: "ask".into(),
+        payload_json: "{}".into(),
+    };
+    let raw = "  原稿保留專名。\nFILE:/tmp/spoken-words\n";
+    let mut result = CapabilityResultEnvelope::ok(
+        "audio.transcribe",
+        Some("transcribe".to_string()),
+        json!({"extra":{"transcription_review":{
+            "required":true, "mode":"raw", "raw_text":raw, "response_language":"zh-CN"
+        }}}),
     );
+    result.delivery.intent = CapabilityDeliveryIntent::ModelSynthesis;
+    let mut loop_state = LoopState::default();
+    loop_state.capability_results.push(result);
+    let synthesis = super::synthesize_from_capability_results(
+        &state,
+        &task,
+        "Transcribe the audio",
+        &mut loop_state,
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let (artifact, exact_answer) = super::expected_unreviewed_transcript_delivery(
+        &state,
+        &task.task_id,
+        &loop_state.capability_results,
+    )
+    .unwrap();
+    assert_eq!(synthesis.answer, exact_answer);
+    assert_eq!(
+        std::fs::read(root.join(artifact.path.as_deref().unwrap())).unwrap(),
+        raw.as_bytes()
+    );
+    assert!(synthesis.answer.contains("> FILE:/tmp/spoken-words"));
+    assert_eq!(
+        synthesis
+            .answer
+            .lines()
+            .filter(|line| {
+                claw_core::channel_delivery_tokens::parse_legacy_delivery_line_ref(line).is_some()
+            })
+            .count(),
+        1
+    );
+    let mut journal =
+        crate::task_journal::TaskJournal::for_task(&task.task_id, "ask", "Transcribe the audio");
+    journal.capability_results = loop_state.capability_results;
+    let contract = crate::answer_verifier::AnswerContract::new(
+        "Transcribe the audio",
+        crate::IntentOutputContract::default(),
+    );
+    let checked = crate::answer_verifier::verify_answer_observe_only(
+        &state,
+        &task,
+        "Transcribe the audio",
+        &contract,
+        &journal,
+        &synthesis.answer,
+    )
+    .await;
+    assert!(matches!(
+        checked,
+        crate::answer_verification::AnswerVerificationOutcome::Passed(None)
+    ));
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

@@ -639,6 +639,9 @@ pub(super) async fn handle_call_tool_action(
         );
         normalized_skill = state.resolve_canonical_skill_name(&rewrite.runtime_tool);
         resolved_args = rewrite.runtime_args;
+        crate::task_artifacts::bind_current_task_artifact_read(
+            &normalized_skill, &mut resolved_args, &task.task_id, &loop_state.capability_results,
+        );
         if crate::agent_engine::enrich_scratch_filesystem_cleanup_runtime_args(
             state.skill_rt.files_root(),
             loop_state,
@@ -916,6 +919,9 @@ pub(super) async fn handle_call_skill_action(
         );
         normalized_skill = state.resolve_canonical_skill_name(&rewrite.runtime_tool);
         resolved_args = rewrite.runtime_args;
+        crate::task_artifacts::bind_current_task_artifact_read(
+            &normalized_skill, &mut resolved_args, &task.task_id, &loop_state.capability_results,
+        );
         if crate::agent_engine::enrich_scratch_filesystem_cleanup_runtime_args(
             state.skill_rt.files_root(),
             loop_state,

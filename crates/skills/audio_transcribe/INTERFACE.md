@@ -13,7 +13,7 @@
 - If preview returns `provider_location=remote`, use `audio.transcribe`. If it returns `provider_location=local`, use `local_asr.transcribe` so local recognition and its model dependencies stay inside that skill's private environment.
 - If the configured remote `audio.transcribe` call fails, use its structured error evidence to explain the failure in the user's language. Do not call local Whisper/FunASR or change provider/model to recover automatically. Local recognition is available when the user selects a local STT configuration.
 - For a public video share, `media_download.download` prepares a task-scoped WAV when the structured conversion scope includes audio. Preview and transcribe that exact returned path; do not guess an artifact path.
-- Successful remote and local results both declare `transcription_review`; the shared main-model finalizer corrects recognition errors and broken sentences, uses the user's response language, and always delivers the complete reviewed text inline and as a UTF-8 text artifact.
+- Successful remote and local results use the same transcript delivery contract. Plain transcription returns the original recognized text inline and as a UTF-8 text artifact. Set `review=true` only when the current user explicitly requests proofreading, recognition correction, or translation. If review fails, deliver the original result with its unreviewed status.
 - Keep the user-provided source in a structured audio field. Do not infer paths or URLs from unrelated prose.
 
 ## Actions
@@ -32,6 +32,7 @@
 | transcribe | `vendor` | no | string | impl default | Backend vendor selector. |
 | transcribe | `model` | no | string | impl default | Backend model selector. |
 | transcribe | `response_language` | no | string | task language | Explicit final transcript language. Omit unless the user requests a different language. |
+| transcribe | `review` | no | boolean | `false` | Request host transcript review only with explicit current-turn evidence. |
 
 Provide one audio source: local path or URL.
 

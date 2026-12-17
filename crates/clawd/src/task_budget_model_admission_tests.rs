@@ -143,6 +143,7 @@ fn direct_verification_hint_is_stage_scoped_and_preserves_explicit_reasoning_pre
     let state = AppState::test_default_with_fixture_provider();
     for (label, explicit, direct, effort, cap) in [
         ("verifier", None, true, Some("low"), 4096),
+        ("transcript_review", None, true, Some("low"), 8192),
         ("plan", None, false, None, 8192),
         ("verifier", Some("high"), false, Some("high"), 4096),
     ] {

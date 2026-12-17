@@ -33,6 +33,8 @@ mod child_result_evidence;
 mod compacted_machine_ref_gap;
 #[path = "answer_verifier_runtime/delivery_manifest_gap.rs"]
 mod delivery_manifest_gap;
+#[path = "answer_verifier_runtime/transcript_delivery.rs"]
+mod transcript_delivery;
 #[path = "answer_verifier_runtime/operation_audit.rs"]
 mod operation_audit;
 #[path = "answer_verifier_runtime/prompt_evidence_blocks.rs"]
@@ -71,6 +73,9 @@ pub(crate) async fn verify_answer_observe_only(
         candidate_answer,
     ) {
         return AnswerVerificationOutcome::from_verdict(gap);
+    }
+    if transcript_delivery::verify_exact_transcript_delivery(state, task, route_result, journal, candidate_answer) {
+        return AnswerVerificationOutcome::Passed(None);
     }
     if let Some(local_gap) =
         local_compacted_machine_ref_answer_verifier_gap(journal, candidate_answer)

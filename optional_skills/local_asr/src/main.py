@@ -746,6 +746,7 @@ def respond(request: dict[str, Any], progress: ProgressReporter | None = None) -
             "transcription_review": {
                 "schema_version": 1,
                 "required": True,
+                "mode": "review" if args.get("review") is True else "raw",
                 "source": "local_asr",
                 "source_engine": engine,
                 "raw_text": raw_text,

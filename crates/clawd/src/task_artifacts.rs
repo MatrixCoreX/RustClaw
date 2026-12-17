@@ -383,6 +383,42 @@ pub(crate) fn delivery_artifact_path(
         .join(safe_filename(filename))
 }
 
+/// Resolve a canonical reference only from this task's observed delivery artifacts.
+/// The resolved path still goes through the ordinary artifact-range sandbox checks.
+pub(crate) fn bind_current_task_artifact_read(
+    skill: &str,
+    args: &mut Value,
+    task_id: &str,
+    results: &[claw_core::capability_result::CapabilityResultEnvelope],
+) {
+    use claw_core::capability_result::{ArtifactVisibility, CapabilityResultStatus};
+    if skill != "system_basic"
+        || args.get("action").and_then(Value::as_str) != Some("read_artifact_range")
+    {
+        return;
+    }
+    let Some(reference) = args.get("path").and_then(Value::as_str)
+        .filter(|path| path.starts_with("artifact:task/"))
+    else {
+        return;
+    };
+    let path = results.iter()
+        .filter(|result| result.status == CapabilityResultStatus::Ok)
+        .flat_map(|result| &result.artifacts)
+        .filter(|artifact| {
+            artifact.visibility == Some(ArtifactVisibility::UserDelivery)
+                && artifact.owner_task_id.as_deref() == Some(task_id)
+                && artifact.artifact_ref.as_deref() == Some(reference)
+                && artifact.id.as_deref().and_then(|id| {
+                    claw_core::task_delivery_artifacts::canonical_task_artifact_ref(task_id, id)
+                }).as_deref() == Some(reference)
+        })
+        .find_map(|artifact| artifact.path.as_deref().filter(|path| !path.trim().is_empty()));
+    if let Some(path) = path {
+        args["path"] = Value::String(path.to_owned());
+    }
+}
+
 pub(crate) fn validated_delivery_artifact_path(
     workspace_root: &Path,
     task_id: &str,

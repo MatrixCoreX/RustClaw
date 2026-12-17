@@ -255,6 +255,8 @@ pub(crate) fn classify_prompt_source(prompt_source: &str) -> &'static str {
         "nl2cmd"
     } else if s.contains("memory_") || s.contains("memory_extract") || s.contains("memory_judge") {
         "memory"
+    } else if s.contains("transcript_revision_prompt") {
+        "transcript_review"
     } else if s.contains("verifier") || s.contains("verify_") {
         "verifier"
     } else if s.contains("chat_") || s.contains("chat:") || s.contains("chat_template") {

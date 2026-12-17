@@ -6,14 +6,14 @@
 - Support a release-bundled `whisper.cpp` binary/model and a package-owned FunASR/ModelScope/Torch backend. Development installs may instead select an operator-provided Whisper binary/model.
 - Load the selected model for one invocation only; the model never remains resident in `clawd`.
 - Split long or large inputs into bounded 16 kHz mono segments, recognize them in source order, and merge every non-empty part without truncation.
-- Return raw transcript evidence for the shared model finalizer, which performs language-preserving correction and user delivery.
+- Return original recognition evidence for the shared transcript finalizer. The host delivers it inline and as a text artifact by default. Use `review=true` only for explicitly requested proofreading, recognition correction, or translation. Unavailable review preserves the original result.
 
 ## Actions
 
 | Action | Required | Optional | Result |
 |---|---|---|---|
 | `capabilities` | none | none | Engine and lifecycle metadata. |
-| `transcribe` | `input_path` | `engine`, `language`, `response_language`, `whisper_bin`, `whisper_model`, `threads`, `translate`, `fast`, `no_gpu`, `funasr_model`, `funasr_vad_model`, `funasr_batch_size_s`, `rich_text` | A private raw transcript artifact and `transcription_review` contract. |
+| `transcribe` | `input_path` | `engine`, `language`, `response_language`, `whisper_bin`, `whisper_model`, `threads`, `translate`, `fast`, `no_gpu`, `funasr_model`, `funasr_vad_model`, `funasr_batch_size_s`, `rich_text`, `review` | A private raw transcript artifact and `transcription_review` contract. |
 
 `engine` is `whisper` by default and may be `funasr`. The host selects this capability only after `audio.preview_transcribe` reports a local provider. Remote provider failure does not authorize a local fallback.
 

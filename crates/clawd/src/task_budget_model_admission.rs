@@ -85,7 +85,7 @@ pub(crate) fn prepare(
         .ok_or_else(|| admission.denied(available))?;
     hints.max_tokens = Some(output_cap);
     hints.structured_verification = false;
-    if label == "verifier" && hints.reasoning_effort.is_none() {
+    if matches!(label, "verifier" | "transcript_review") && hints.reasoning_effort.is_none() {
         hints.structured_verification = true;
         hints.reasoning_effort = Some("low".into());
     }
