@@ -339,7 +339,14 @@ fn transcript_bundle_keeps_video_audio_and_transcript_delivery_tokens() {
     assert!(merged.contains("完整校对文本。"));
     assert!(merged.contains("VIDEO_FILE:artifact:task/task-1/a_video"));
     assert!(merged.contains("FILE:/workspace/clip_video_audio.wav"));
-    assert!(merged.contains("FILE:.agent-runtime/artifacts/transcript-review/task/transcript.txt"));
+    assert_eq!(
+        merged
+            .lines()
+            .filter(|line| *line == "FILE:artifact:task/task-1/transcript-review:fixture")
+            .count(),
+        1
+    );
+    assert!(!merged.contains("FILE:.agent-runtime/artifacts/transcript-review/"));
     assert!(super::transcript_bundle_delivery_is_complete(
         &merged, &results, "task-1"
     ));
