@@ -306,6 +306,26 @@ fn catalog_tool_searches_then_expands_exact_authorized_contracts() {
         .loaded_capability_skills
         .contains(&entry.skill_id));
     assert_eq!(executed, 2);
+
+    let mut direct = LoopState::new();
+    let mut steps = 0;
+    handle_capability_group_load(
+        &state,
+        &task,
+        &mut direct,
+        &json!({"op":"search","query":entry.capability_id,"expand_top":1}),
+        "catalog:search-expand",
+        1,
+        1,
+        &mut steps,
+    )
+    .unwrap();
+    let output: Value = serde_json::from_str(direct.last_output.as_deref().unwrap()).unwrap();
+    assert_eq!(output["contracts"].as_array().unwrap().len(), 1);
+    let skill = output["contracts"][0]["skill_id"].as_str().unwrap();
+    assert!(direct.loaded_capability_skills.contains(skill));
+    assert_eq!(output["next_action"], "replan_with_expanded_contracts");
+    assert_eq!(steps, 1);
 }
 
 #[test]

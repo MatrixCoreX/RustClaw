@@ -346,26 +346,28 @@ pub(crate) fn tick(state: &AppState) -> Result<Duration> {
                     THEN json_extract(t.result_json, '$.task_lifecycle.state') IS NOT 'cancel_requested'
                     ELSE 1 END)
              )
-             ORDER BY r.updated_at LIMIT ?1"
+             ORDER BY CASE WHEN t.status='succeeded' AND json_valid(r.definition_json)
+                      THEN r.step_index+1 < json_array_length(r.definition_json,'$.steps')
+                      ELSE 0 END, r.updated_at, r.id LIMIT ?1"
         )?;
         let rows = stmt.query_map([ADVANCE_BATCH], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
-    let more_ready = ready.len() == ADVANCE_BATCH;
+    let mut retry_soon = ready.len() == ADVANCE_BATCH;
     for (id, owner) in ready {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         match advance(state, &tx, &id, &owner) {
             Ok(()) => tx.commit()?,
             Err(error) if error.to_string() == "workflow_queue_full" => {
-                return Ok(BUSY_RETRY_INTERVAL)
+                retry_soon = true;
             }
             Err(error) => return Err(error),
         }
     }
     tick_schedules(state, &mut db)?;
-    if more_ready {
+    if retry_soon {
         return Ok(BUSY_RETRY_INTERVAL);
     }
     let next: Option<u64> = db.query_row(

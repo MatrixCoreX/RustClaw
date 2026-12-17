@@ -72,7 +72,7 @@ fn runtime_channel_label(channel: crate::RuntimeChannel) -> &'static str {
 pub(crate) fn schedule_notify_observation(outcome: &ScheduleNotifyOutcome) -> Value {
     let pending = matches!(
         outcome.delivery_status.as_str(),
-        "in_progress" | "query_required"
+        "pending" | "in_progress" | "query_required"
     );
     let mut value = json!({
         "source": "schedule_notify",
@@ -95,7 +95,7 @@ pub(crate) fn schedule_notify_observation(outcome: &ScheduleNotifyOutcome) -> Va
             obj.insert("diagnostic_id".to_string(), json!(diagnostic_id));
         }
     }
-    if !outcome.accepted {
+    if !outcome.accepted && outcome.delivery_status != "pending" {
         if let Some(obj) = value.as_object_mut() {
             let error_code = match outcome.delivery_status.as_str() {
                 "in_progress" => Some("channel_delivery_in_progress"),
@@ -394,219 +394,86 @@ fn child_requires_noninteractive_approval_failure(payload: &Value) -> bool {
 #[path = "worker_error_finalization_tests.rs"]
 mod worker_error_finalization_tests;
 
-pub(crate) async fn maybe_notify_schedule_result(
+pub(crate) fn stage_schedule_delivery(
     state: &AppState,
     task: &crate::ClaimedTask,
     payload: &Value,
     success: bool,
-    text: &str,
-) -> Option<ScheduleNotifyOutcome> {
-    let is_scheduled = payload
-        .get("schedule_triggered")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    if !is_scheduled {
-        return None;
-    }
-    let Some(job_id) = payload.get("schedule_job_id").and_then(|v| v.as_str()) else {
-        return None;
+) -> anyhow::Result<Option<ScheduleNotifyOutcome>> {
+    let Some(job_id) = payload.get("schedule_job_id").and_then(Value::as_str) else {
+        return Ok(None);
     };
+    if payload["schedule_triggered"] != true {
+        return Ok(None);
+    }
+
     let preview = task.channel == "ui" && payload["schedule_preview"] == true;
     let notification_flag = if success {
         "schedule_notify_success"
     } else {
         "schedule_notify_failure"
     };
-    if preview || payload[notification_flag] == false {
-        let delivery_status = if preview { "preview_only" } else { "disabled" };
-        record_schedule_run_history(
-            state,
-            task,
-            payload,
-            job_id,
-            success,
-            &json!({"delivery_status": delivery_status, "accepted": false, "delivered": false}),
-        );
-        return None;
-    }
-    let prefix = if success {
-        crate::i18n_t_with_default(
-            state,
-            "clawd.msg.schedule_run_success_prefix",
-            "Scheduled job executed successfully",
-        )
+    let delivery_status = if preview {
+        "preview_only"
+    } else if task.channel == "ui" || payload[notification_flag] == false {
+        "disabled"
     } else {
-        crate::i18n_t_with_default(
-            state,
-            "clawd.msg.schedule_run_failed_prefix",
-            "Scheduled job execution failed",
-        )
+        "pending"
     };
-    let job_id_label =
-        crate::i18n_t_with_default(state, "clawd.msg.schedule_run_job_id_label", "Job ID");
-    let status_block = format!("{prefix}\n{job_id_label}: {job_id}");
-    let text_trimmed = text.trim();
-    let message = if text_trimmed.is_empty() {
-        status_block
-    } else {
-        format!("{text_trimmed}\n\n{status_block}")
-    };
-    let runtime_ch = runtime_channel_from_payload(state, payload);
-    let runtime_channel = runtime_channel_label(runtime_ch).to_string();
-    let channel_str = task.channel.trim();
-    info!(
-        "schedule notify push: task_id={} channel={} runtime_channel={:?}",
-        task.task_id, channel_str, runtime_ch
-    );
-    let delivery_result = match crate::delivery_service::build_scheduled_delivery_envelope(
-        state, task, payload, &message,
-    ) {
-        Ok(envelope) => {
-            use crate::delivery_service::{deliver_task_envelope, ChannelDeliveryServiceStatus};
-            let mut result = deliver_task_envelope(state, task, payload, &envelope).await;
-            for delay in [2, 4] {
-                if !result.as_ref().is_ok_and(|outcome| {
-                    outcome.status == ChannelDeliveryServiceStatus::Failed && outcome.retryable
-                }) {
-                    break;
-                }
-                // Reuse the same envelope and receipt claim. A prior accepted
-                // or ambiguous dispatch will be returned without resending.
-                tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
-                result = deliver_task_envelope(state, task, payload, &envelope).await;
-            }
-            result
-        }
-        Err(err) => Err(err),
-    };
-    let result = match delivery_result {
-        Ok(result) => result,
-        Err(error) => crate::delivery_service::ChannelDeliveryServiceResult {
-            status: crate::delivery_service::ChannelDeliveryServiceStatus::Failed,
-            receipt: None,
-            error_code: Some(
-                match error.to_string().as_str() {
-                    code @ ("channel_delivery_reply_target_missing"
-                    | "channel_delivery_reply_target_parse_failed"
-                    | "whatsapp_cloud_conversation_identity_missing") => code,
-                    _ => "channel.delivery.internal",
-                }
-                .to_string(),
-            ),
-            message_key: Some("channel.error.delivery_failed".to_string()),
-            retryable: false,
-            failed_parts: Vec::new(),
-        },
-    };
-    let accepted = result.accepted();
-    let delivered = result.delivered();
-    let delivery_status = result.status_token().to_string();
-    let delivery_id = result
-        .receipt
-        .as_ref()
-        .map(|receipt| receipt.delivery_id.clone());
-    let diagnostic_id = result
-        .receipt
-        .as_ref()
-        .and_then(|receipt| receipt.diagnostic_id.clone());
-    let error_code = match result.status {
-        crate::delivery_service::ChannelDeliveryServiceStatus::InProgress => {
-            Some("channel_delivery_in_progress".to_string())
-        }
-        crate::delivery_service::ChannelDeliveryServiceStatus::QueryRequired => {
-            Some("channel_delivery_receipt_query_required".to_string())
-        }
-        crate::delivery_service::ChannelDeliveryServiceStatus::Failed => result
-            .error_code
-            .clone()
-            .or_else(|| Some("channel_send_failed".to_string())),
-        _ => None,
-    };
-    if accepted {
-        info!(
-            "schedule notify accepted: task_id={} channel={} runtime_channel={:?} delivery_status={}",
-            task.task_id, channel_str, runtime_ch, delivery_status
-        );
-    } else {
-        warn!(
-            "schedule notify not accepted: task_id={} channel={} runtime_channel={:?} delivery_status={} error_code={} retryable={}",
-            task.task_id,
-            channel_str,
-            runtime_ch,
-            delivery_status,
-            error_code.as_deref().unwrap_or("none"),
-            result.retryable
-        );
-    }
-    let mut notification = json!({
-        "accepted": accepted,
-        "delivered": delivered,
+    let runtime_channel = runtime_channel_label(runtime_channel_from_payload(state, payload));
+    let notification = json!({
+        "accepted": false,
+        "delivered": false,
         "delivery_status": delivery_status,
-        "runtime_channel": runtime_channel.clone(),
+        "runtime_channel": runtime_channel,
+        "delivery_owner": "terminal_outbox",
     });
-    if let Some(obj) = notification.as_object_mut() {
-        if let Some(delivery_id) = delivery_id.as_deref() {
-            obj.insert("delivery_id".to_string(), json!(delivery_id));
-        }
-        if let Some(diagnostic_id) = diagnostic_id.as_deref() {
-            obj.insert("diagnostic_id".to_string(), json!(diagnostic_id));
-        }
-        if let Some(error_code) = error_code.as_deref() {
-            obj.insert("error_code".to_string(), json!(error_code));
-        }
-        if let Some(message_key) = result.message_key.as_deref() {
-            obj.insert("message_key".to_string(), json!(message_key));
-        }
-        if !accepted {
-            obj.insert("retryable".to_string(), json!(result.retryable));
-        }
-    }
-    record_schedule_run_history(state, task, payload, job_id, success, &notification);
-    Some(ScheduleNotifyOutcome {
-        job_id: job_id.to_string(),
-        channel: channel_str.to_string(),
-        runtime_channel,
-        task_success: success,
-        accepted,
-        delivered,
-        delivery_status,
-        delivery_id,
-        diagnostic_id,
-        error_code: result.error_code,
-        message_key: result.message_key,
-        retryable: result.retryable,
-    })
-}
-
-fn record_schedule_run_history(
-    state: &AppState,
-    task: &crate::ClaimedTask,
-    payload: &Value,
-    job_id: &str,
-    success: bool,
-    notification: &Value,
-) {
-    let terminal_status = if success { "succeeded" } else { "failed" };
-    let terminal_result = crate::scheduled_run_contract::scheduled_run_terminal_result(
+    let result = crate::scheduled_run_contract::scheduled_run_terminal_result(
         success,
         payload,
-        Some(notification),
+        Some(&notification),
     );
-    if let Ok(db) = state.core.db.get() {
-        if let Err(err) = crate::scheduled_run_contract::update_scheduled_run_terminal(
-            &db,
+    let task_status = if success { "succeeded" } else { "failed" };
+    let triage = crate::scheduled_run_contract::scheduled_run_triage_from_machine(
+        task_status,
+        Some(&result),
+    );
+    let db = state.core.db.get()?;
+    // A stale worker cannot stage delivery for the claim that replaced it.
+    // Outbox insertion is driven by the ensuing terminal task commit.
+    let staged = db.execute(
+        "UPDATE scheduled_job_runs SET result_json=?4,triage_status=?5
+         WHERE job_id=?1 AND task_id=?2 AND run_id=?3
+         AND EXISTS(SELECT 1 FROM tasks
+                    WHERE task_id=?2 AND (status='running' OR (status='succeeded' AND ?8=1))
+                      AND lease_owner=?6 AND claim_attempt=?7)",
+        rusqlite::params![
             job_id,
-            &task.task_id,
-            terminal_status,
-            &crate::now_ts(),
-            &terminal_result,
-        ) {
-            warn!(
-                "schedule run history update failed: task_id={} job_id={} err={}",
-                task.task_id, job_id, err
-            );
-        }
-    }
+            task.task_id,
+            payload["automation_run_id"].as_str(),
+            result.to_string(),
+            triage.as_str(),
+            state.worker.worker_id,
+            task.claim_attempt,
+            success,
+        ],
+    )?;
+    Ok(
+        (staged > 0 && delivery_status == "pending").then(|| ScheduleNotifyOutcome {
+            job_id: job_id.to_string(),
+            channel: task.channel.clone(),
+            runtime_channel: runtime_channel.to_string(),
+            task_success: success,
+            accepted: false,
+            delivered: false,
+            delivery_status: delivery_status.to_string(),
+            delivery_id: None,
+            diagnostic_id: None,
+            error_code: None,
+            message_key: None,
+            retryable: true,
+        }),
+    )
 }
 
 pub(crate) async fn process_ask_task(
@@ -703,12 +570,18 @@ pub(crate) async fn process_run_skill_task(
     if verification.needs_confirmation() {
         // Confirmation authorizes a permitted effect. A denied capability cannot
         // become available by approving an interactive checkpoint.
-        if let Err(error) = crate::skills::ensure_task_skill_access(
-            state, task, &step.skill, &step.args,
-        ) {
+        if let Err(error) =
+            crate::skills::ensure_task_skill_access(state, task, &step.skill, &step.args)
+        {
             return finalize_run_skill_result(
-                state, task, payload, &step.skill, &verification, Err(error),
-            ).await;
+                state,
+                task,
+                payload,
+                &step.skill,
+                &verification,
+                Err(error),
+            )
+            .await;
         }
         return finalize_run_skill_confirmation_required(
             state,
@@ -720,13 +593,8 @@ pub(crate) async fn process_run_skill_task(
         .await;
     }
     let mutation_guard = if verification.allowed() {
-        run_skill_mutation::prepare_direct_run_skill_mutation(
-            state,
-            task,
-            &step.skill,
-            &step.args,
-        )
-        .map_err(anyhow::Error::msg)?
+        run_skill_mutation::prepare_direct_run_skill_mutation(state, task, &step.skill, &step.args)
+            .map_err(anyhow::Error::msg)?
     } else {
         run_skill_mutation::DirectRunSkillMutationGuard::NotRequired
     };
@@ -812,15 +680,7 @@ pub(crate) async fn process_run_skill_task(
         }
     }
 
-    finalize_run_skill_result(
-        state,
-        task,
-        payload,
-        &step.skill,
-        &verification,
-        result,
-    )
-    .await
+    finalize_run_skill_result(state, task, payload, &step.skill, &verification, result).await
 }
 
 #[cfg(test)]

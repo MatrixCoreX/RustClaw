@@ -81,3 +81,75 @@ fn ui_and_non_ingress_tasks_do_not_enter_channel_outbox() {
         .expect("count");
     assert_eq!(count, 0);
 }
+
+#[test]
+fn scheduled_delivery_is_committed_with_the_result_and_failure_updates_only_its_own_history() {
+    let manager = r2d2_sqlite::SqliteConnectionManager::memory();
+    let pool = r2d2::Pool::builder().max_size(1).build(manager).unwrap();
+    let mut db = pool.get().unwrap();
+    db.execute_batch(
+        r#"CREATE TABLE tasks (task_id TEXT PRIMARY KEY, user_key TEXT, channel TEXT,
+            payload_json TEXT, status TEXT, result_json TEXT);
+         CREATE TABLE scheduled_job_runs (task_id TEXT PRIMARY KEY, result_json TEXT);
+         INSERT INTO tasks VALUES ('scheduled','key','wechat','{}','running',NULL);
+         INSERT INTO tasks VALUES ('preview','key','ui','{}','running',NULL);
+         INSERT INTO tasks VALUES ('legacy','key','wechat',
+            '{"channel_ingress":{"schema_version":1}}','running',NULL);
+         INSERT INTO scheduled_job_runs VALUES ('scheduled',
+            '{"task_success":true,"notification":{"delivery_owner":"terminal_outbox","delivery_status":"pending"}}');
+         INSERT INTO scheduled_job_runs VALUES ('preview',
+            '{"task_success":true,"notification":{"delivery_owner":"terminal_outbox","delivery_status":"preview_only"}}');
+         INSERT INTO scheduled_job_runs VALUES ('legacy','{}');"#,
+    )
+    .unwrap();
+    ensure_channel_delivery_outbox_schema(&db).unwrap();
+
+    let count = |conn: &rusqlite::Connection| -> i64 {
+        conn.query_row(
+            "SELECT count(*) FROM channel_terminal_delivery_outbox",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(count(&db), 0);
+    {
+        let tx = db.transaction().unwrap();
+        tx.execute(
+            "UPDATE tasks SET status='succeeded' WHERE task_id='scheduled'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(count(&tx), 1);
+        tx.rollback().unwrap();
+    }
+    assert_eq!(count(&db), 0);
+    db.execute("UPDATE tasks SET status='succeeded',result_json='{}'", [])
+        .unwrap();
+    assert_eq!(count(&db), 1);
+    drop(db);
+
+    let claimed = claim_due_channel_terminal_delivery(&pool, 10, 30)
+        .unwrap()
+        .unwrap();
+    assert_eq!(claimed.task_id, "scheduled");
+    finish_channel_terminal_delivery(
+        &pool,
+        &claimed,
+        false,
+        None,
+        Some("channel_delivery_confirmation_required"),
+        11,
+    )
+    .unwrap();
+    let db = pool.get().unwrap();
+    let status: String = db
+        .query_row(
+            "SELECT json_extract(result_json,'$.notification.delivery_status')
+         FROM scheduled_job_runs WHERE task_id='scheduled'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(status, "query_required");
+}

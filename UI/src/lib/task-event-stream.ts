@@ -208,7 +208,7 @@ async function taskReachedFollowBoundary(
   signal?: AbortSignal,
 ): Promise<boolean> {
   try {
-    const response = await apiFetch(`/v1/tasks/${normalizedTaskId}`, {
+    const response = await apiFetch(`/v1/tasks/${normalizedTaskId}?view=status`, {
       headers: { Accept: "application/json" },
       signal,
     });

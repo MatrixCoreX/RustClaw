@@ -36,5 +36,6 @@ fn search_and_expand_keep_distinct_required_machine_fields() {
     assert_eq!(variants[0]["required"], json!(["op", "query"]));
     assert_eq!(variants[1]["required"], json!(["op", "capability_refs"]));
     assert_eq!(variants[0]["properties"]["op"]["enum"], json!(["search"]));
+    assert_eq!(variants[0]["properties"]["expand_top"]["maximum"], 3);
     assert_eq!(variants[1]["properties"]["op"]["enum"], json!(["expand"]));
 }

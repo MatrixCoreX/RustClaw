@@ -748,8 +748,7 @@ async fn finalize_run_skill_success(
     journal.record_final_answer(&clean_text);
     journal.record_final_status(crate::task_journal::TaskJournalFinalStatus::Success);
     if outcome.notify.unwrap_or(true) {
-        let notify_outcome =
-            super::maybe_notify_schedule_result(state, task, payload, true, &clean_text).await;
+        let notify_outcome = super::stage_schedule_delivery(state, task, payload, true)?;
         super::record_schedule_notify_outcome(&mut journal, notify_outcome);
     }
     let result = journal.attach_to_result_with_state(
@@ -958,8 +957,7 @@ async fn finalize_run_skill_failure(
     journal.record_final_answer(err_text);
     journal.record_final_status(crate::task_journal::TaskJournalFinalStatus::Failure);
     journal.record_final_failure_attribution_from_error(err_text);
-    let notify_outcome =
-        super::maybe_notify_schedule_result(state, task, payload, false, err_text).await;
+    let notify_outcome = super::stage_schedule_delivery(state, task, payload, false)?;
     super::record_schedule_notify_outcome(&mut journal, notify_outcome);
     let retain_shared =
         crate::task_result_retention::retains_shared_outcome(state, &task.task_id, payload);
@@ -1206,8 +1204,7 @@ pub(super) async fn finalize_run_skill_confirmation_required(
     }
     journal.record_final_status(crate::task_journal::TaskJournalFinalStatus::Failure);
     journal.record_final_failure_attribution_from_error(failure_reason);
-    let notify_outcome =
-        super::maybe_notify_schedule_result(state, task, payload, false, &user_error).await;
+    let notify_outcome = super::stage_schedule_delivery(state, task, payload, false)?;
     super::record_schedule_notify_outcome(&mut journal, notify_outcome);
     let result = journal.attach_to_result_with_state(
         state,

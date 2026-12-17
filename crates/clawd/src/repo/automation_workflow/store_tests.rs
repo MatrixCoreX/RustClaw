@@ -273,3 +273,40 @@ async fn workflow_definition_commits_before_wakeup_and_due_work_reconciles() {
         1
     );
 }
+
+#[test]
+fn a_full_queue_does_not_hold_up_workflows_that_only_need_to_settle() {
+    let (mut state, owner, _) = fixture();
+    let continuing = id(&save(&state, &owner, None, 0, definition()).unwrap());
+    let mut single = definition();
+    single.steps.truncate(1);
+    let finishing = id(&save(&state, &owner, None, 0, single).unwrap());
+    let first = start(&state, &owner, continuing, Uuid::new_v4()).unwrap();
+    let last = start(&state, &owner, finishing, Uuid::new_v4()).unwrap();
+    let first_task = first["steps"][0]["task_id"].as_str().unwrap();
+    let last_task = last["steps"][0]["task_id"].as_str().unwrap();
+    terminal(
+        &state,
+        first_task,
+        "succeeded",
+        json!({"task_journal":{"trace":{"capability_results":[
+            {"data":{"output":{"data":{"query":"camping"}}}}
+        ]}}}),
+    );
+    terminal(&state, last_task, "succeeded", json!({}));
+    state.worker.queue_limit = 0;
+
+    assert_eq!(tick(&state).unwrap(), BUSY_RETRY_INTERVAL);
+    let waiting = runs(&state, &owner.principal_id, continuing).unwrap();
+    assert_eq!(waiting["items"][0]["status"], "running");
+    assert!(waiting["items"][0]["steps"][1]["task_id"].is_null());
+    assert_eq!(
+        runs(&state, &owner.principal_id, finishing).unwrap()["items"][0]["status"],
+        "succeeded"
+    );
+
+    state.worker.queue_limit = 10;
+    tick(&state).unwrap();
+    let queued = runs(&state, &owner.principal_id, continuing).unwrap();
+    assert_eq!(queued["items"][0]["steps"][1]["status"], "queued");
+}

@@ -60,7 +60,50 @@ pub(super) fn handle_capability_group_load(
                 executed_actions,
             );
         };
-        let output = super::capability_catalog::search_catalog(state, task, query);
+        let mut output = super::capability_catalog::search_catalog(state, task, query);
+        if let Some(top) = args.get("expand_top") {
+            let Some(limit) = top.as_u64().filter(|limit| (1..=3).contains(limit)) else {
+                return record_loader_failure(
+                    loop_state,
+                    json!({"error_code":"capability_catalog_expand_top_invalid"}),
+                    args,
+                    fingerprint,
+                    global_step,
+                    step_in_round,
+                    executed_actions,
+                );
+            };
+            let references = output["matches"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(limit as usize)
+                .filter_map(|entry| entry["capability_ref"].as_str().map(str::to_owned))
+                .collect::<Vec<_>>();
+            if !references.is_empty() {
+                match super::capability_catalog::expand_catalog(state, task, &references) {
+                    Ok((contracts, groups)) => {
+                        let evicted_scopes = activate_registry_groups(loop_state, &groups);
+                        output["contracts"] = contracts["contracts"].clone();
+                        output["loaded_groups"] = json!(groups);
+                        output["evicted_scopes"] = json!(evicted_scopes);
+                        output["active_scopes"] = json!(loop_state.active_capability_scopes);
+                        output["next_action"] = json!("replan_with_expanded_contracts");
+                    }
+                    Err(error) => {
+                        return record_loader_failure(
+                            loop_state,
+                            structured_loader_error(&error),
+                            args,
+                            fingerprint,
+                            global_step,
+                            step_in_round,
+                            executed_actions,
+                        )
+                    }
+                }
+            }
+        }
         return record_catalog_observation(
             loop_state,
             output,

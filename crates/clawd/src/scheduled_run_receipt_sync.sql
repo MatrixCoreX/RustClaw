@@ -1,6 +1,9 @@
 -- Only a registered run's own delivery can settle its notification. Accepted and
 -- delivered are distinct. Partial or retryable failures still need reconciliation.
-CREATE VIEW IF NOT EXISTS scheduled_run_final_receipt AS
+DROP VIEW IF EXISTS scheduled_run_final_receipt;
+DROP TRIGGER IF EXISTS scheduled_notification_on_receipt_insert;
+DROP TRIGGER IF EXISTS scheduled_notification_on_receipt_update;
+CREATE VIEW scheduled_run_final_receipt AS
 SELECT r.task_id, json_patch(r.result_json, json_object('notification', json_object(
     'accepted', json(CASE WHEN c.status = 'failed' THEN 'false' ELSE 'true' END),
     'delivered', json(CASE WHEN c.status IN ('delivered','read') THEN 'true' ELSE 'false' END),
@@ -11,26 +14,29 @@ SELECT r.task_id, json_patch(r.result_json, json_object('notification', json_obj
     'retryable', json(CASE WHEN c.status = 'failed' THEN 'false' END)
 ))) AS final_result
 FROM scheduled_job_runs r JOIN channel_delivery_receipts c
-  ON c.idempotency_key = r.task_id || ':schedule-terminal'
- AND c.delivery_id = 'delivery:' || c.idempotency_key
+  ON c.delivery_id = 'delivery:' || r.task_id || ':schedule-terminal'
+ AND c.idempotency_key = (CASE c.channel
+        WHEN 'feishu' THEN 'feishu_open_platform_delivery:'
+        WHEN 'lark' THEN 'lark_open_platform_delivery:'
+        ELSE '' END) || r.task_id || ':schedule-terminal'
 WHERE json_type(r.result_json,'$.notification') = 'object'
   AND c.channel = json_extract(r.result_json,'$.notification.runtime_channel')
   AND (c.status IN ('accepted','delivered','read') OR
        (c.status = 'failed' AND json_extract(c.receipt_json,'$.retryable') = 0));
 
 CREATE TRIGGER IF NOT EXISTS scheduled_notification_on_receipt_insert
-AFTER INSERT ON channel_delivery_receipts WHEN NEW.idempotency_key LIKE '%:schedule-terminal'
+AFTER INSERT ON channel_delivery_receipts WHEN NEW.delivery_id LIKE 'delivery:%:schedule-terminal'
 BEGIN
   UPDATE scheduled_job_runs
   SET result_json = p.final_result FROM scheduled_run_final_receipt p
-  WHERE p.task_id = substr(NEW.idempotency_key,1,length(NEW.idempotency_key)-length(':schedule-terminal'))
+  WHERE p.task_id = substr(NEW.delivery_id,length('delivery:')+1,length(NEW.delivery_id)-length('delivery:')-length(':schedule-terminal'))
     AND scheduled_job_runs.task_id = p.task_id AND scheduled_job_runs.result_json != p.final_result;
 END;
 CREATE TRIGGER IF NOT EXISTS scheduled_notification_on_receipt_update
-AFTER UPDATE OF status, receipt_json ON channel_delivery_receipts WHEN NEW.idempotency_key LIKE '%:schedule-terminal'
+AFTER UPDATE OF status, receipt_json ON channel_delivery_receipts WHEN NEW.delivery_id LIKE 'delivery:%:schedule-terminal'
 BEGIN
   UPDATE scheduled_job_runs SET result_json = p.final_result FROM scheduled_run_final_receipt p
-  WHERE p.task_id = substr(NEW.idempotency_key,1,length(NEW.idempotency_key)-length(':schedule-terminal'))
+  WHERE p.task_id = substr(NEW.delivery_id,length('delivery:')+1,length(NEW.delivery_id)-length('delivery:')-length(':schedule-terminal'))
     AND scheduled_job_runs.task_id = p.task_id AND scheduled_job_runs.result_json != p.final_result;
 END;
 CREATE TRIGGER IF NOT EXISTS scheduled_notification_on_result

@@ -349,7 +349,8 @@ async fn conversation_reply_delivery_once(state: &AppState) -> anyhow::Result<bo
             let error_code = error.to_string();
             let retry_after = (!matches!(
                 error_code.as_str(),
-                "channel_delivery_authorization_revoked"
+                "channel_delivery_schedule_not_queued"
+                    | "channel_delivery_authorization_revoked"
                     | "channel_delivery_owner_missing"
                     | "channel_delivery_owner_mismatch"
                     | "channel_delivery_ingress_missing"

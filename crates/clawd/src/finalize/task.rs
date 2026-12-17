@@ -106,8 +106,7 @@ async fn finalize_ask_success(
     agent_display_name_hint: &str,
     journal: &mut crate::task_journal::TaskJournal,
 ) -> Result<()> {
-    let notify_outcome =
-        crate::worker::maybe_notify_schedule_result(state, task, payload, true, answer_text).await;
+    let notify_outcome = crate::worker::stage_schedule_delivery(state, task, payload, true)?;
     crate::worker::record_schedule_notify_outcome(journal, notify_outcome);
     let result = journal.attach_to_result_with_state(
         state,
@@ -204,8 +203,7 @@ async fn finalize_ask_resume_failure(
     journal: &mut crate::task_journal::TaskJournal,
 ) -> Result<()> {
     journal.record_final_failure_attribution_from_error(user_error);
-    let notify_outcome =
-        crate::worker::maybe_notify_schedule_result(state, task, payload, false, user_error).await;
+    let notify_outcome = crate::worker::stage_schedule_delivery(state, task, payload, false)?;
     crate::worker::record_schedule_notify_outcome(journal, notify_outcome);
     let mut result = ask_result_payload(user_error, answer_messages, None);
     if let Some(obj) = result.as_object_mut() {
@@ -247,8 +245,7 @@ async fn finalize_ask_failure(
         task.task_id, err_text
     );
     journal.record_final_failure_attribution_from_error(err_text);
-    let notify_outcome =
-        crate::worker::maybe_notify_schedule_result(state, task, payload, false, answer_text).await;
+    let notify_outcome = crate::worker::stage_schedule_delivery(state, task, payload, false)?;
     crate::worker::record_schedule_notify_outcome(journal, notify_outcome);
     let mut result = ask_result_payload(answer_text, answer_messages, None);
     if let Some(obj) = result.as_object_mut() {
@@ -334,8 +331,7 @@ pub(crate) async fn finalize_ask_direct_success(
     ));
     journal.record_final_answer(answer_text);
     journal.record_final_status(crate::task_journal::TaskJournalFinalStatus::Success);
-    let notify_outcome =
-        crate::worker::maybe_notify_schedule_result(state, task, payload, true, answer_text).await;
+    let notify_outcome = crate::worker::stage_schedule_delivery(state, task, payload, true)?;
     crate::worker::record_schedule_notify_outcome(&mut journal, notify_outcome);
     let result = journal.attach_to_result_with_state(state, task, json!({ "text": answer_text }));
     repo::update_task_success(

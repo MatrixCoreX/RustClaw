@@ -1,10 +1,22 @@
 use crate::*;
+use axum::extract::Query;
+
+mod status;
+
+#[derive(Default, serde::Deserialize)]
+pub(crate) struct TaskView {
+    view: Option<String>,
+}
 
 pub(crate) async fn get_task(
     State(state): State<AppState>,
     headers: HeaderMap,
     AxumPath(task_id): AxumPath<crate::task_read_id::TaskReadId>,
+    Query(options): Query<TaskView>,
 ) -> (StatusCode, Json<ApiResponse<TaskQueryResponse>>) {
+    if options.view.as_deref() == Some("status") {
+        return status::get(&state, &headers, &task_id);
+    }
     let read_result = get_task_query_record(&state, &task_id);
 
     match read_result {

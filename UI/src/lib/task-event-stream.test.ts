@@ -97,7 +97,7 @@ await followTaskEventStream(
         { status: 200 },
       );
     }
-    assert.equal(path, "/v1/tasks/task-terminal-fallback");
+    assert.equal(path, "/v1/tasks/task-terminal-fallback?view=status");
     return Response.json({
       ok: true,
       data: {
@@ -120,7 +120,7 @@ assert.deepEqual(
   [[1, "tool_finished"]],
 );
 assert.equal(fallbackPaths[0], "/v1/tasks/task-terminal-fallback/events?cursor=0");
-assert.equal(fallbackPaths[1], "/v1/tasks/task-terminal-fallback");
+assert.equal(fallbackPaths[1], "/v1/tasks/task-terminal-fallback?view=status");
 assert.equal(fallbackStreamCancelled, true);
 
 const handlerOrder: string[] = [];

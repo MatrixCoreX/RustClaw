@@ -20,6 +20,8 @@ use uuid::Uuid;
 use crate::repo::TaskDeliveryRecord;
 use crate::AppState;
 
+mod scheduled;
+
 pub(crate) async fn deliver_task_result(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -75,6 +77,16 @@ pub(crate) async fn deliver_task_result(
     };
     if !authorized_delivery_request(&state, &headers, &record, &payload) {
         return api_error(StatusCode::UNAUTHORIZED, "task_delivery_unauthorized");
+    }
+    match scheduled::registered_run(&state, &record.task.task_id) {
+        Ok(Some(_)) => return api_error(StatusCode::CONFLICT, "channel_delivery_schedule_owned"),
+        Ok(None) => {}
+        Err(_) => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "channel_delivery_schedule_lookup_failed",
+            )
+        }
     }
     if waiting_for_task_artifact_materialization(&record, &status) {
         return api_ok(pending_artifact_materialization_response());
@@ -163,6 +175,9 @@ pub(crate) async fn deliver_loaded_terminal_task(
     }
     let payload = serde_json::from_str::<Value>(&record.task.payload_json)
         .map_err(|_| anyhow::anyhow!("channel_task_delivery_payload_invalid"))?;
+    if let Some(run) = scheduled::registered_run(state, &record.task.task_id)? {
+        return scheduled::deliver(state, record, &payload, run, status).await;
+    }
     current_delivery_identity(state, record, &payload).map_err(|code| anyhow::anyhow!(code))?;
     if waiting_for_task_artifact_materialization(record, &status) {
         return Ok(pending_artifact_materialization_response());
