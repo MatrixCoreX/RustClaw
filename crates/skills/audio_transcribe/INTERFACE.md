@@ -4,7 +4,7 @@
 > Keep this spec aligned with the audio_transcribe implementation.
 
 ## Capability Summary
-- `audio_transcribe` previews or converts audio input through the configured STT provider. Use only the configured transcription backend; local configuration is delegated to the isolated optional `local_asr` skill. Remote failure never authorizes automatic local recognition. Oversized or long local files sent to a remote provider are normalized into ordered temporary chunks, transcribed by that same provider/model, and merged before shared transcript review. Local STT keeps the original file and does not use this remote-upload chunker.
+- `audio_transcribe` previews or converts audio input through the configured STT provider. Use only the configured transcription backend; local configuration is delegated to the isolated optional `local_asr` skill. Remote failure never authorizes automatic local recognition. Oversized or long local files sent to a remote provider are normalized into ordered temporary chunks, transcribed by that same provider/model, and merged in source order. Local STT keeps the original file and does not use this remote-upload chunker.
 - It supports local file path input or public audio URL input, plus optional hints and backend model/vendor selection.
 - Successful responses include machine-readable `extra` metadata such as `provider`, `provider_location`, `recommended_capability`, `fallback_recommended`, `model`, `model_kind`, `audio_path`, and `transcription_review`.
 
@@ -68,7 +68,7 @@ Provide one audio source: local path or URL.
 - `model_kind`: adapter/runtime mode chosen by implementation
 - `audio_path`: original local path or URL string actually used
 - `outputs`: bounded machine-readable raw STT preview.
-- `transcription_review`: on actual success, contains the complete raw STT text, source provider/model, requested response language, correction requirements, and the shared `inline_and_artifact` delivery contract. The protocol `text` field is `AUDIO_TRANSCRIPTION_READY`; the complete reviewed result and its UTF-8 text artifact are synthesized from this structured contract.
+- `transcription_review`: on actual success, contains the complete raw STT text, source provider/model, requested response language, `mode` (`raw` or `review`), and the shared `inline_and_artifact` delivery contract. The protocol `text` field is `AUDIO_TRANSCRIPTION_READY`. The host delivers the original recognized text unless requested review succeeds.
 - `remote_chunking`: preview-only machine policy showing whether remote chunking is enabled and its byte/time boundaries. It is disabled when the resolved provider is local.
 - `chunking`: present on a successful split remote transcription. It records the normalization strategy, original size/duration, ordered segment count, segment time ranges and character counts, and merge order. It never exposes temporary paths.
 - `latency_ms`: reserved latency field
@@ -101,7 +101,7 @@ Request:
 ```
 Response:
 ```json
-{"request_id":"demo-2","status":"ok","text":"AUDIO_TRANSCRIPTION_READY","extra":{"provider":"openai","provider_location":"remote","model":"gpt-4o-mini-transcribe","model_kind":"compat","audio_path":"recordings/meeting.wav","outputs":[{"type":"text","preview":"Transcription: ..."}],"transcription_review":{"required":true,"source":"configured_stt","raw_text":"Transcription: ...","response_language":"request-language","delivery":{"mode":"inline_and_artifact","text_format":"text/plain; charset=utf-8","text_filename":"transcript.txt"}},"latency_ms":0},"error_text":null}
+{"request_id":"demo-2","status":"ok","text":"AUDIO_TRANSCRIPTION_READY","extra":{"provider":"openai","provider_location":"remote","model":"gpt-4o-mini-transcribe","model_kind":"compat","audio_path":"recordings/meeting.wav","outputs":[{"type":"text","preview":"Transcription: ..."}],"transcription_review":{"required":true,"mode":"raw","source":"configured_stt","raw_text":"Transcription: ...","response_language":"request-language","delivery":{"mode":"inline_and_artifact","text_format":"text/plain; charset=utf-8","text_filename":"transcript.txt"}},"latency_ms":0},"error_text":null}
 ```
 
 ### Example 3: preview a local configuration and select local recognition

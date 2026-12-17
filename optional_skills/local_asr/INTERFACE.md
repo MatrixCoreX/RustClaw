@@ -40,5 +40,5 @@ Errors return `status=error`, readable `error_text`, and canonical `extra.{schem
 ```
 
 ```json
-{"request_id":"local-asr-2","status":"ok","text":"LOCAL_ASR_READY","error_text":null,"extra":{"schema_version":1,"source_skill":"local_asr","status":"ok","action":"transcribe","engine":"whisper","artifacts":[],"saved_files":[{"path":"/workspace/artifacts/meeting_transcript.txt","artifact_role":"transcript_text"}],"delivery":{"intent":"model_synthesis","deliver_to_user":true},"transcription_review":{"schema_version":1,"required":true,"source":"local_asr","source_engine":"whisper","raw_text":"...","response_language":"zh-CN"}}}
+{"request_id":"local-asr-2","status":"ok","text":"LOCAL_ASR_READY","error_text":null,"extra":{"schema_version":1,"source_skill":"local_asr","status":"ok","action":"transcribe","engine":"whisper","artifacts":[],"saved_files":[{"path":"/workspace/artifacts/meeting_transcript.txt","artifact_role":"transcript_text"}],"delivery":{"intent":"model_synthesis","deliver_to_user":true},"transcription_review":{"schema_version":1,"required":true,"mode":"raw","source":"local_asr","source_engine":"whisper","raw_text":"...","response_language":"zh-CN"}}}
 ```
