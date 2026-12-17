@@ -36,20 +36,24 @@ jobs:
       - name: Test workflow, lifecycle and durable delivery
         run: |
           set -eo pipefail
+          cargo test --locked -p clawd --bin clawd --no-run
+          failures=()
           run_tests() {
             local log="$RUNNER_TEMP/test-${2}.log"
             local package="$1" filter="$2"
             shift 2
-            cargo test --locked -p "$package" "$@" "$filter" -- --test-threads=3 | tee "$log"
-            grep -Eq 'test result: ok[.] [1-9][0-9]* passed' "$log"
+            if ! cargo test --locked -p "$package" "$@" "$filter" -- --test-threads=3 | tee "$log" ||
+               ! grep -Eq 'test result: ok[.] [1-9][0-9]* passed' "$log"; then
+              failures+=("$package/$filter")
+            fi
           }
           run_tests clawd automation_workflow --bin clawd
           run_tests clawd scheduled_run_contract --bin clawd
           run_tests clawd channel_delivery_outbox --bin clawd
-          run_tests clawd channel_delivery_reconciliation --bin clawd
+          run_tests clawd channel_delivery_receipt::reconciliation --bin clawd
           run_tests clawd http::task_query --bin clawd
           run_tests clawd capability_discovery --bin clawd
-          run_tests clawd capability_map_loader_contract --bin clawd
+          run_tests clawd capability_map::loader_contract --bin clawd
           run_tests clawd task_lifecycle::tests --bin clawd
           run_tests clawd delivery_service --bin clawd
           run_tests clawd http::task_delivery --bin clawd
@@ -60,6 +64,10 @@ jobs:
           run_tests claw-core wechat_reply_media --lib
           run_tests wechatd task_flow --bin wechatd
           run_tests whatsappd tests --bin whatsappd
+          if (( ${#failures[@]} )); then
+            printf 'Failed suite: %s\n' "${failures[@]}"
+            exit 1
+          fi
   ui-and-release:
     runs-on: ubuntu-22.04
     timeout-minutes: 16
