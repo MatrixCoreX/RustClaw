@@ -62,7 +62,7 @@ output_schema = { type = "object", required = ["text", "extra"], properties = { 
 config_entry_points = []
 capabilities = [
   { name = "local_asr.capabilities", action = "capabilities", effect = "observe", execution_mode = "sync_short", required = [], optional = [], timeout_seconds = 15, description = "Report local speech-recognition engines and process lifecycle metadata without loading a model." },
-  { name = "local_asr.transcribe", action = "transcribe", effect = "mutate", execution_mode = "async_preferred", required = ["input_path"], optional = ["engine", "language", "response_language", "whisper_bin", "whisper_model", "threads", "translate", "fast", "no_gpu", "funasr_model", "funasr_vad_model", "funasr_batch_size_s", "rich_text", "review"], current_request_evidence = ["review"], description = "Transcribe a local audio or video file only after audio.preview_transcribe selects a local provider. Load the chosen model for this invocation and return raw transcript evidence for shared model review." },
+  { name = "local_asr.transcribe", action = "transcribe", effect = "mutate", execution_mode = "async_preferred", required = ["input_path"], optional = ["engine", "language", "response_language", "whisper_bin", "whisper_model", "threads", "translate", "fast", "no_gpu", "funasr_model", "funasr_vad_model", "funasr_batch_size_s", "rich_text", "review"], current_request_evidence = ["review"], description = "Transcribe a local audio or video file only after audio.preview_transcribe selects a local provider. Load the chosen model for this invocation and return original recognition evidence for delivery. Set review=true only for explicit proofreading, correction, or translation." },
 ]
 
 [capability_request.permissions]

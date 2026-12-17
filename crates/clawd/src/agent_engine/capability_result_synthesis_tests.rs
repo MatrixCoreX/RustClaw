@@ -675,6 +675,98 @@ async fn raw_transcript_uses_one_published_reference_and_never_rewrites_original
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[tokio::test]
+async fn truncated_transcript_review_retries_a_smaller_segment_then_delivers_original() {
+    use axum::{routing::post, Json, Router};
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::Semaphore;
+
+    let requests = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+    let captured = requests.clone();
+    let app = Router::new().route(
+        "/chat/completions",
+        post(move |Json(body): Json<serde_json::Value>| {
+            let captured = captured.clone();
+            async move {
+                captured.lock().unwrap().push(body);
+                Json(json!({
+                    "model":"MiniMax-M3",
+                    "choices":[{
+                        "message":{"role":"assistant","content":null,"reasoning_content":"fixture"},
+                        "finish_reason":"length"
+                    }],
+                    "usage":{"prompt_tokens":16,"completion_tokens":8192,"total_tokens":8208}
+                }))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut state = crate::AppState::test_default_with_fixture_provider().with_seeded_db_schema();
+    let root = tempfile::tempdir().unwrap();
+    state.skill_rt.workspace_root =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    state.skill_rt.principal_workspace = Some(root.path().to_owned());
+    let mut config = state.core.llm_providers[0].config.clone();
+    config.name = "vendor-minimax".into();
+    config.provider_type = "openai_compat".into();
+    config.model = "MiniMax-M3".into();
+    config.base_url = format!("http://{address}");
+    config.timeout_seconds = 10;
+    config.params.stream = Some(false);
+    state.core.llm_providers = vec![Arc::new(crate::LlmProviderRuntime {
+        config,
+        pricing: None,
+        latency: Arc::new(crate::providers::LlmProviderLatencyTracker::default()),
+        client: crate::providers::build_llm_http_client(10).unwrap(),
+        semaphore: Arc::new(Semaphore::new(1)),
+        breaker: Arc::new(crate::providers::CircuitBreaker::new()),
+    })];
+    let id = uuid::Uuid::new_v4().to_string();
+    state.seed_ask_task_row(&id, 7, 11, r#"{"text":"Proofread this transcript"}"#);
+    let task = crate::repo::claim_next_task(&state).unwrap().unwrap();
+    state.worker.register_active_task(&task.task_id);
+    let raw = "原稿保留專名。錄音內容逐字交付。";
+    let mut result = CapabilityResultEnvelope::ok(
+        "audio.transcribe",
+        Some("transcribe".to_string()),
+        json!({"extra":{"transcription_review":{
+            "required":true, "mode":"review", "raw_text":raw, "response_language":"zh-CN"
+        }}}),
+    );
+    result.delivery.intent = CapabilityDeliveryIntent::ModelSynthesis;
+    let mut loop_state = LoopState::default();
+    loop_state.capability_results.push(result);
+    let synthesis = tokio::time::timeout(
+        std::time::Duration::from_secs(16),
+        super::synthesize_from_capability_results(
+            &state,
+            &task,
+            "Proofread this transcript",
+            &mut loop_state,
+            None,
+        ),
+    )
+    .await;
+    server.abort();
+    let synthesis = synthesis.unwrap().unwrap().unwrap();
+    assert!(synthesis.answer.contains(raw));
+    assert_eq!(
+        loop_state.capability_results[0]
+            .data
+            .pointer("/extra/transcription_delivery/review_error_code"),
+        Some(&json!("transcript_revision_output_truncated"))
+    );
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0]["messages"].to_string().contains(raw));
+    assert!(!requests[1]["messages"].to_string().contains(raw));
+    assert!(requests
+        .iter()
+        .all(|body| body["thinking"]["type"] == "disabled"));
+}
+
 #[test]
 fn audio_transcript_source_label_follows_response_language() {
     let mut state = crate::AppState::test_default_with_fixture_provider();

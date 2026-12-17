@@ -8,7 +8,7 @@
 - If the request exceeds interface scope, ask a concise clarification instead of guessing.
 
 ## Capability Summary (from interface)
-- `audio_transcribe` previews or converts audio input through the configured STT provider. Use only the configured transcription backend; local configuration is delegated to the isolated optional `local_asr` skill. Remote failure never authorizes automatic local recognition. Oversized or long local files sent to a remote provider are normalized into ordered temporary chunks, transcribed by that same provider/model, and merged before shared transcript review. Local STT keeps the original file and does not use this remote-upload chunker.
+- `audio_transcribe` previews or converts audio input through the configured STT provider. Use only the configured transcription backend; local configuration is delegated to the isolated optional `local_asr` skill. Remote failure never authorizes automatic local recognition. Oversized or long local files sent to a remote provider are normalized into ordered temporary chunks, transcribed by that same provider/model, and merged in source order. Local STT keeps the original file and does not use this remote-upload chunker.
 - It supports local file path input or public audio URL input, plus optional hints and backend model/vendor selection.
 - Successful responses include machine-readable `extra` metadata such as `provider`, `provider_location`, `recommended_capability`, `fallback_recommended`, `model`, `model_kind`, `audio_path`, and `transcription_review`.
 
@@ -89,7 +89,7 @@ Request:
 ```
 Response:
 ```json
-{"request_id":"demo-2","status":"ok","text":"AUDIO_TRANSCRIPTION_READY","extra":{"provider":"openai","provider_location":"remote","model":"gpt-4o-mini-transcribe","model_kind":"compat","audio_path":"recordings/meeting.wav","outputs":[{"type":"text","preview":"Transcription: ..."}],"transcription_review":{"required":true,"source":"configured_stt","raw_text":"Transcription: ...","response_language":"request-language","delivery":{"mode":"inline_and_artifact","text_format":"text/plain; charset=utf-8","text_filename":"transcript.txt"}},"latency_ms":0},"error_text":null}
+{"request_id":"demo-2","status":"ok","text":"AUDIO_TRANSCRIPTION_READY","extra":{"provider":"openai","provider_location":"remote","model":"gpt-4o-mini-transcribe","model_kind":"compat","audio_path":"recordings/meeting.wav","outputs":[{"type":"text","preview":"Transcription: ..."}],"transcription_review":{"required":true,"mode":"raw","source":"configured_stt","raw_text":"Transcription: ...","response_language":"request-language","delivery":{"mode":"inline_and_artifact","text_format":"text/plain; charset=utf-8","text_filename":"transcript.txt"}},"latency_ms":0},"error_text":null}
 ```
 
 ### Example 3: preview a local configuration and select local recognition
