@@ -1,0 +1,42 @@
+name: Validate patched sandbox and channel contracts
+
+on:
+  push:
+    branches: [ci/serde-json-regression-20261217]
+    paths: [.github/workflows/serde-json-security-regression.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  runtime-and-relay:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 22
+    env:
+      CANDIDATE: 2e22bcd13f7b01a172fb11ae5b2645f8ff5e3aee
+      CARGO_BUILD_JOBS: "3"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 2e22bcd13f7b01a172fb11ae5b2645f8ff5e3aee
+          persist-credentials: false
+      - name: Verify source and sandbox availability
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config make perl clang libclang-dev protobuf-compiler bubblewrap
+          bwrap --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: linux-runtime-read
+          prefix-key: v1-rust-cargo-profiles
+          cache-targets: "false"
+          cache-directories: |
+            target/debug
+            target/release
+          cache-bin: "false"
+          cache-on-failure: "false"
+      - name: Test channel services and real sandbox execution
+        run: cargo test --locked -p wechatd -p webd -p skill-runner -- --test-threads=3
+      - name: Test the independent LLM Relay with the patched dependency
+        run: cargo test --locked --manifest-path llm-relay-server/Cargo.toml
