@@ -383,9 +383,12 @@ fn begin_route_mutation<'a>(
         Ok(crate::repo::task_admin_mutation_receipts::TaskAdminMutationClaim::InProgress) => Err(
             super::api_err::<Value>(StatusCode::CONFLICT, "task_mutation_in_progress"),
         ),
-        Ok(crate::repo::task_admin_mutation_receipts::TaskAdminMutationClaim::OutcomeUnknown) => Err(
-            super::api_err::<Value>(StatusCode::CONFLICT, "task_mutation_outcome_unconfirmed"),
-        ),
+        Ok(crate::repo::task_admin_mutation_receipts::TaskAdminMutationClaim::OutcomeUnknown) => {
+            Err(super::api_err::<Value>(
+                StatusCode::CONFLICT,
+                "task_mutation_outcome_unconfirmed",
+            ))
+        }
         Ok(crate::repo::task_admin_mutation_receipts::TaskAdminMutationClaim::Conflict) => Err(
             super::api_err::<Value>(StatusCode::CONFLICT, "idempotency_key_payload_conflict"),
         ),
@@ -661,15 +664,17 @@ pub(super) async fn list_automation_plans(
             )?;
             let rows = query.query_map(
                 rusqlite::params![identity.principal_id, identity.user_key],
-                |row| Ok(json!({
-                    "job_id": row.get::<_, String>(0)?,
-                    "schedule_type": row.get::<_, String>(1)?,
-                    "time_of_day": row.get::<_, Option<String>>(2)?,
-                    "enabled": row.get::<_, i64>(3)? != 0,
-                    "every_minutes": row.get::<_, Option<i64>>(4)?,
-                    "last_run_at": row.get::<_, Option<String>>(5)?,
-                    "summary": row.get::<_, Option<String>>(6)?,
-                })),
+                |row| {
+                    Ok(json!({
+                        "job_id": row.get::<_, String>(0)?,
+                        "schedule_type": row.get::<_, String>(1)?,
+                        "time_of_day": row.get::<_, Option<String>>(2)?,
+                        "enabled": row.get::<_, i64>(3)? != 0,
+                        "every_minutes": row.get::<_, Option<i64>>(4)?,
+                        "last_run_at": row.get::<_, Option<String>>(5)?,
+                        "summary": row.get::<_, Option<String>>(6)?,
+                    }))
+                },
             )?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
         })();
@@ -677,14 +682,20 @@ pub(super) async fn list_automation_plans(
             Ok(plans) => super::api_ok(json!({"plans": plans})),
             Err(error) => {
                 error!(%error, "automation_plans_query_failed");
-                super::api_err(StatusCode::INTERNAL_SERVER_ERROR, "automation_plans_unavailable")
+                super::api_err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "automation_plans_unavailable",
+                )
             }
         }
     })
     .await
     {
         Ok(result) => result,
-        Err(_) => super::api_err(StatusCode::INTERNAL_SERVER_ERROR, "automation_plans_unavailable"),
+        Err(_) => super::api_err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "automation_plans_unavailable",
+        ),
     }
 }
 
@@ -783,6 +794,9 @@ pub(super) async fn trigger_automation_run(
         }
         Ok(Ok(ManualScheduledRun::Active)) => {
             super::api_err(StatusCode::CONFLICT, "scheduled_job_already_active")
+        }
+        Ok(Err(error)) if error.is::<crate::repo::task_admission::TaskQueueFull>() => {
+            super::api_err(StatusCode::TOO_MANY_REQUESTS, "task_queue_full")
         }
         Ok(Err(error)) => {
             error!(%error, "scheduled_run_trigger_failed");
@@ -1407,6 +1421,7 @@ fn child_retry_error_code(error: &anyhow::Error) -> &'static str {
         "parent_task_not_active" => "parent_task_not_active",
         "child_retry_limit_exceeded" => "child_retry_limit_exceeded",
         "child_retry_history_limit_exceeded" => "child_retry_history_limit_exceeded",
+        "task_queue_full" => "task_queue_full",
         "parent_task_retry_update_conflict" => "parent_task_retry_update_conflict",
         _ => "child_task_retry_failed",
     }

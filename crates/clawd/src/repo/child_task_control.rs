@@ -33,7 +33,7 @@ pub(crate) fn retry_child_task_with_revised_goal(
         .db
         .get()
         .map_err(|error| anyhow::anyhow!("db_pool:{error}"))?;
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
     let child_row = tx
         .query_row(
@@ -163,6 +163,7 @@ pub(crate) fn retry_child_task_with_revised_goal(
         },
         "task_lifecycle": lifecycle,
     });
+    super::task_admission::require_queue_slots(&tx, state.worker.queue_limit, 1)?;
     tx.execute(
         "INSERT INTO tasks (
             task_id, user_id, chat_id, user_key, channel, external_user_id,

@@ -71,11 +71,14 @@ async fn scheduled_wechat_delivery_follows_task_commit_and_reuses_receipt() {
         text_chunk_chars: 1600,
     });
     crate::worker::stage_schedule_delivery(&state, &record.task, &payload, true).unwrap();
-    assert!(
-        crate::repo::claim_due_channel_terminal_delivery(&state.core.db, 1, 30)
-            .unwrap()
-            .is_none()
-    );
+    assert!(crate::repo::claim_due_channel_terminal_delivery(
+        &state.core.db,
+        1,
+        30,
+        crate::repo::TerminalDeliveryLane::Text
+    )
+    .unwrap()
+    .is_none());
     crate::repo::update_task_success(
         &state,
         &record.task.task_id,
@@ -83,9 +86,14 @@ async fn scheduled_wechat_delivery_follows_task_commit_and_reuses_receipt() {
         r#"{"text":"scheduled fixture result"}"#,
     )
     .unwrap();
-    let claim = crate::repo::claim_due_channel_terminal_delivery(&state.core.db, 2, 30)
-        .unwrap()
-        .unwrap();
+    let claim = crate::repo::claim_due_channel_terminal_delivery(
+        &state.core.db,
+        2,
+        30,
+        crate::repo::TerminalDeliveryLane::Text,
+    )
+    .unwrap()
+    .unwrap();
     let record = crate::repo::get_task_delivery_record(&state, &claim.task_id)
         .unwrap()
         .unwrap();

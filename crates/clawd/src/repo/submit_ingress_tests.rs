@@ -261,3 +261,56 @@ fn submitted_task_idempotency_key_allows_exactly_one_task() {
         .expect("count idempotent tasks");
     assert_eq!(count, 1);
 }
+
+#[test]
+fn concurrent_submitters_share_the_last_queue_slot_and_allow_idempotent_retry() {
+    let mut state = crate::AppState::test_default_with_fixture_provider().with_seeded_db_schema();
+    state.worker.queue_limit = 1;
+    let scratch = tempfile::tempdir().unwrap();
+    let database = scratch.path().join("queue.db");
+    state
+        .core
+        .db
+        .get()
+        .unwrap()
+        .execute("VACUUM INTO ?1", [database.to_str().unwrap()])
+        .unwrap();
+    let manager = crate::db_init::sqlite_file_manager(&database, 5_000).unwrap();
+    state.core.db = r2d2::Pool::builder().max_size(2).build(manager).unwrap();
+    let submit = |key: &str| {
+        insert_submitted_task(
+            &state,
+            &Uuid::new_v4(),
+            1,
+            1,
+            None,
+            ChannelKind::Ui,
+            None,
+            None,
+            None,
+            Some(key),
+            "ask",
+            "{}",
+        )
+    };
+    let barrier = std::sync::Barrier::new(2);
+    let (a, b) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| {
+            barrier.wait();
+            submit("candidate-a")
+        });
+        let b = scope.spawn(|| {
+            barrier.wait();
+            submit("candidate-b")
+        });
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    let ((id, inserted), winner, rejected) = match (a, b) {
+        (Ok(row), Err(error)) => (row, "candidate-a", error),
+        (Err(error), Ok(row)) => (row, "candidate-b", error),
+        outcome => panic!("expected one admitted task and one full queue: {outcome:?}"),
+    };
+    assert!(inserted);
+    assert!(rejected.is::<crate::repo::task_admission::TaskQueueFull>());
+    assert_eq!(submit(winner).unwrap(), (id, false));
+}

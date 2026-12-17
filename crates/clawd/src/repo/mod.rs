@@ -1,7 +1,7 @@
 pub(crate) mod approval_scope;
 pub(crate) mod audit;
-pub(crate) mod automation_workflow;
 pub(crate) mod auth;
+pub(crate) mod automation_workflow;
 pub(crate) mod channel_delivery_outbox;
 pub(crate) mod channel_delivery_receipt;
 pub(crate) mod channel_event_admission;
@@ -22,6 +22,7 @@ pub(crate) mod principal_ownership;
 pub(crate) mod submit;
 pub(crate) mod task_admin;
 pub(crate) mod task_admin_mutation_receipts;
+pub(crate) mod task_admission;
 pub(crate) mod task_approval;
 pub(crate) mod task_checkpoint_action;
 pub(crate) mod task_control_mailbox;
@@ -38,9 +39,9 @@ pub(crate) use approval_scope::{
 };
 pub(crate) use audit::{insert_audit_log, insert_audit_log_raw};
 pub(crate) use auth::{
-    bind_channel_identity, create_auth_key,
-    create_pending_channel_bind_session, delete_auth_key_by_id, ensure_bootstrap_admin_key,
-    ensure_key_auth_schema, exchange_credential_status_for_user_key, factory_reset_auth_state,
+    bind_channel_identity, create_auth_key, create_pending_channel_bind_session,
+    delete_auth_key_by_id, ensure_bootstrap_admin_key, ensure_key_auth_schema,
+    exchange_credential_status_for_user_key, factory_reset_auth_state,
     finalize_pending_channel_bind_session, get_auth_key_value_by_id,
     get_pending_channel_bind_session_by_id, get_pending_channel_bind_session_by_token,
     has_channel_binding_for_user_key, list_auth_keys, mark_pending_channel_bind_session_detected,
@@ -52,7 +53,7 @@ pub(crate) use auth::{
 };
 pub(crate) use channel_delivery_outbox::{
     claim_due_channel_terminal_delivery, ensure_channel_delivery_outbox_schema,
-    finish_channel_terminal_delivery,
+    finish_channel_terminal_delivery, TerminalDeliveryLane,
 };
 pub(crate) use channel_delivery_receipt::{
     claim_channel_delivery_dispatch, complete_channel_delivery_dispatch,

@@ -59,6 +59,12 @@ pub(crate) struct ClaimedChannelTerminalDelivery {
     pub(crate) attempt_count: u32,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum TerminalDeliveryLane {
+    Text,
+    Artifacts,
+}
+
 pub(crate) fn ensure_channel_delivery_outbox_schema(
     db: &rusqlite::Connection,
 ) -> anyhow::Result<()> {
@@ -111,6 +117,7 @@ pub(crate) fn claim_due_channel_terminal_delivery(
     pool: &DbPool,
     now_ts: u64,
     lease_seconds: u64,
+    lane: TerminalDeliveryLane,
 ) -> anyhow::Result<Option<ClaimedChannelTerminalDelivery>> {
     let mut db = pool
         .get()
@@ -119,16 +126,11 @@ pub(crate) fn claim_due_channel_terminal_delivery(
     let lease_expires_at_ts = now_ts.saturating_add(
         i64::try_from(lease_seconds.max(1)).map_err(|_| anyhow!("outbox_lease_out_of_range"))?,
     );
-    let tx = db.transaction()?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let task_id = tx
         .query_row(
-            "SELECT task_id
-             FROM channel_terminal_delivery_outbox
-             WHERE (state = 'pending' AND next_attempt_at_ts <= ?1)
-                OR (state = 'dispatching' AND lease_expires_at_ts <= ?1)
-             ORDER BY next_attempt_at_ts ASC, created_at_ts ASC
-             LIMIT 1",
-            params![now_ts],
+            include_str!("channel_terminal_delivery_claim.sql"),
+            params![now_ts, matches!(lane, TerminalDeliveryLane::Artifacts)],
             |row| row.get::<_, String>(0),
         )
         .optional()?;

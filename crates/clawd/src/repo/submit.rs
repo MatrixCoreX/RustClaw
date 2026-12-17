@@ -39,8 +39,6 @@ pub(crate) enum SubmitTaskAccessError {
 pub(crate) enum SubmitTaskLimitError {
     RateLimiterPoisoned,
     RateLimited(String),
-    QueueCount(anyhow::Error),
-    QueueFull,
 }
 
 pub(crate) fn hydrate_submit_task_from_ingress(
@@ -126,17 +124,25 @@ pub(crate) fn find_task_by_idempotency_key(
     user_id: i64,
     channel: ChannelKind,
 ) -> anyhow::Result<Option<Uuid>> {
+    if idempotency_key.is_none_or(|key| key.trim().is_empty()) {
+        return Ok(None);
+    }
+    let db = state.core.db.get()?;
+    find_task_idempotency_on_connection(&db, idempotency_key, user_id, channel)
+}
+
+fn find_task_idempotency_on_connection(
+    db: &rusqlite::Connection,
+    idempotency_key: Option<&str>,
+    user_id: i64,
+    channel: ChannelKind,
+) -> anyhow::Result<Option<Uuid>> {
     let Some(idempotency_key) = idempotency_key
         .map(str::trim)
         .filter(|value| !value.is_empty())
     else {
         return Ok(None);
     };
-    let db = state
-        .core
-        .db
-        .get()
-        .map_err(|error| anyhow::anyhow!("db pool: {error}"))?;
     let task_id = db
         .query_row(
             "SELECT task_id FROM tasks
@@ -280,7 +286,9 @@ pub(crate) fn resolve_submit_task_context(
         build_conversation_chat_id(
             channel_kind_name(channel),
             normalized_external_user_id.as_deref(),
-            verified_topic.as_deref().or(normalized_external_chat_id.as_deref()),
+            verified_topic
+                .as_deref()
+                .or(normalized_external_chat_id.as_deref()),
             &identity.principal_id,
         )
     } else if channel_allows_public_access(channel)
@@ -424,11 +432,6 @@ pub(crate) fn check_submit_task_limits(
         return Err(SubmitTaskLimitError::RateLimited(kind.to_string()));
     }
 
-    let queued_count = task_count_by_status(state, crate::TASK_STATUS_QUEUED)
-        .map_err(SubmitTaskLimitError::QueueCount)?;
-    if queued_count >= state.worker.queue_limit {
-        return Err(SubmitTaskLimitError::QueueFull);
-    }
     Ok(())
 }
 
@@ -606,17 +609,24 @@ pub(crate) fn insert_submitted_task(
     payload_text: &str,
 ) -> anyhow::Result<(Uuid, bool)> {
     let now = now_ts();
-    let db = state
+    let mut db = state
         .core
         .db
         .get()
         .map_err(|e| anyhow::anyhow!("db pool: {e}"))?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if let Some(existing) =
+        find_task_idempotency_on_connection(&tx, idempotency_key, user_id, channel)?
+    {
+        return Ok((existing, false));
+    }
+    super::task_admission::require_queue_slots(&tx, state.worker.queue_limit, 1)?;
     let principal_id = match user_key {
-        Some(user_key) => crate::repo::auth::principal_id_for_user_key(&db, user_key)?,
+        Some(user_key) => crate::repo::auth::principal_id_for_user_key(&tx, user_key)?,
         None => None,
     };
 
-    let inserted = db.execute(
+    let inserted = tx.execute(
         "INSERT INTO tasks (task_id, user_id, chat_id, user_key, principal_id, channel, external_user_id, external_chat_id, message_id, idempotency_key, kind, payload_json, status, result_json, error_text, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'queued', NULL, NULL, ?13, ?13)
          ON CONFLICT(idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING",
@@ -637,24 +647,8 @@ pub(crate) fn insert_submitted_task(
         ],
     )?;
     if inserted == 1 {
+        tx.commit()?;
         return Ok((*task_id, true));
-    }
-    if let Some(idempotency_key) = idempotency_key
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        let existing = db
-            .query_row(
-                "SELECT task_id FROM tasks
-                 WHERE idempotency_key = ?1 AND user_id = ?2 AND channel = ?3
-                 LIMIT 1",
-                params![idempotency_key, user_id, channel_kind_name(channel)],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?;
-        if let Some(existing) = existing {
-            return Ok((Uuid::parse_str(&existing)?, false));
-        }
     }
     anyhow::bail!("task_insert_conflict")
 }

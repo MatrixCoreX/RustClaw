@@ -17,7 +17,8 @@ BEGIN
 END;
 
 -- Legacy scheduled jobs may lack the ingress envelope required by the generic trigger.
-CREATE TRIGGER IF NOT EXISTS scheduled_delivery_on_terminal_task
+DROP TRIGGER IF EXISTS scheduled_delivery_on_terminal_task;
+CREATE TRIGGER scheduled_delivery_on_terminal_task
 AFTER UPDATE OF status,result_json ON tasks
 WHEN NEW.status IN ('succeeded','failed','timeout')
  AND (OLD.status NOT IN ('succeeded','failed','canceled','timeout')
@@ -25,16 +26,36 @@ WHEN NEW.status IN ('succeeded','failed','timeout')
  AND NEW.channel != 'ui'
  AND length(trim(NEW.user_key)) > 0
  AND EXISTS (
-    SELECT 1 FROM scheduled_job_runs
+    SELECT 1 FROM scheduled_job_runs WHERE task_id=NEW.task_id
+ )
+BEGIN
+    -- Recovery can commit a timeout without a live worker's finalizer.
+    UPDATE scheduled_job_runs
+    SET result_json=json_set(
+        CASE WHEN json_valid(result_json) THEN result_json ELSE '{}' END,
+        '$.task_success',json('false'),
+        '$.notification',json_object(
+            'accepted',json('false'),'delivered',json('false'),
+            'delivery_owner','terminal_outbox','runtime_channel',NEW.channel,
+            'delivery_status',CASE
+                WHEN json_type(NEW.payload_json,'$.schedule_notify_failure')='false'
+                THEN 'disabled' ELSE 'pending' END))
+    WHERE task_id=NEW.task_id AND NEW.status='timeout'
+      AND CASE WHEN json_valid(NEW.payload_json) THEN
+            json_type(NEW.payload_json,'$.schedule_triggered')='true'
+            AND json_type(NEW.payload_json,'$.schedule_preview') IS NOT 'true'
+          ELSE 0 END
+      AND NOT EXISTS (SELECT 1 FROM channel_terminal_delivery_outbox WHERE task_id=NEW.task_id);
+
+    INSERT OR IGNORE INTO channel_terminal_delivery_outbox(
+        task_id,state,next_attempt_at_ts,created_at_ts,updated_at_ts
+    )
+    SELECT NEW.task_id,'pending',0,unixepoch(),unixepoch()
+    FROM scheduled_job_runs
     WHERE task_id=NEW.task_id
       AND json_extract(result_json,'$.notification.delivery_owner')='terminal_outbox'
       AND json_extract(result_json,'$.notification.delivery_status')='pending'
-      AND json_extract(result_json,'$.task_success')=(NEW.status='succeeded')
- )
-BEGIN
-    INSERT OR IGNORE INTO channel_terminal_delivery_outbox(
-        task_id,state,next_attempt_at_ts,created_at_ts,updated_at_ts
-    ) VALUES(NEW.task_id,'pending',0,unixepoch(),unixepoch());
+      AND json_extract(result_json,'$.task_success')=(NEW.status='succeeded');
 END;
 
 -- Receipt triggers own transport outcomes. Record local rejections and exhausted retries

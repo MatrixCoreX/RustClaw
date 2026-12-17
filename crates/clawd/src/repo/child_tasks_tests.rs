@@ -585,7 +585,8 @@ fn child_completion_wakes_parent_once_without_respawning_across_repeated_waits()
 fn scheduler_persists_and_serializes_overlapping_local_worktree_children() {
     let temp = TempDirGuard::new("writer_profile_capacity");
     let db_path = temp.path.join("tasks.sqlite");
-    let state = file_backed_state_with_schema(&db_path);
+    let mut state = file_backed_state_with_schema(&db_path);
+    state.worker.queue_limit = 2;
     let parent_task_id = "task-parent-writer-capacity";
     insert_task(
         &state,

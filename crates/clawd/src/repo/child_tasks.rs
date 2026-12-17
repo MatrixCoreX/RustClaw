@@ -137,6 +137,7 @@ pub(crate) fn enqueue_child_task_specs(
         max_parallel,
         available_session_slots,
     )?;
+    super::task_admission::require_queue_slots(&tx, state.worker.queue_limit, specs.len())?;
     let mut scheduler = graph_scheduler_projection(&graph, scheduler_boundary);
     if let Some(object) = scheduler.as_object_mut() {
         object.insert("session_ref".to_string(), json!(graph.session_ref));

@@ -267,14 +267,15 @@ fn submit_step(
             return Ok(());
         }
     };
-    let queued: u32 = tx.query_row(
-        "SELECT count(*) FROM tasks WHERE status='queued'",
-        [],
-        |row| row.get(0),
+    crate::repo::task_admission::require_queue_slots(tx, state.worker.queue_limit, 1).map_err(
+        |error| {
+            if error.is::<crate::repo::task_admission::TaskQueueFull>() {
+                anyhow!("workflow_queue_full")
+            } else {
+                error
+            }
+        },
     )?;
-    if queued as usize >= state.worker.queue_limit {
-        return Err(anyhow!("workflow_queue_full"));
-    }
     queue_resolved_step(tx, run, index, actor, retry_request, resolved)?;
     Ok(())
 }

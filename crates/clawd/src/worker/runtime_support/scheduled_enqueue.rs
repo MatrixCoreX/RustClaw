@@ -34,7 +34,9 @@ fn enqueue_scheduled_run(
     job: &ScheduledJobDue,
     run_id: &str,
     preview: bool,
+    queue_limit: usize,
 ) -> anyhow::Result<String> {
+    repo::task_admission::require_queue_slots(tx, queue_limit, 1)?;
     let mut payload =
         serde_json::from_str::<Value>(&job.task_payload_json).unwrap_or_else(|_| json!({}));
     // Jobs created before execution-policy inheritance was introduced have
@@ -54,18 +56,33 @@ fn enqueue_scheduled_run(
             map.insert(key, value);
         }
         map.remove("schedule_preview");
-        map.insert("schedule_notify_success".into(), Value::Bool(job.notify_on_success));
-        map.insert("schedule_notify_failure".into(), Value::Bool(job.notify_on_failure));
+        map.insert(
+            "schedule_notify_success".into(),
+            Value::Bool(job.notify_on_success),
+        );
+        map.insert(
+            "schedule_notify_failure".into(),
+            Value::Bool(job.notify_on_failure),
+        );
         if preview {
             for key in [
-                "channel_ingress", "external_user_id", "external_chat_id", "adapter",
-                "context_token", "thread_resume_source", "thread_resume_task_id", "source_task_id",
+                "channel_ingress",
+                "external_user_id",
+                "external_chat_id",
+                "adapter",
+                "context_token",
+                "thread_resume_source",
+                "thread_resume_task_id",
+                "source_task_id",
             ] {
                 map.remove(key);
             }
             map.insert("schedule_preview".into(), Value::Bool(true));
             map.insert("thread_ref".into(), Value::String(thread_ref.clone()));
-            map.insert("automation_thread_ref".into(), Value::String(thread_ref.clone()));
+            map.insert(
+                "automation_thread_ref".into(),
+                Value::String(thread_ref.clone()),
+            );
         }
         map.insert("channel".to_string(), Value::String(channel.to_string()));
         if let Some(v) = external_user_id {
@@ -192,7 +209,7 @@ pub(crate) fn trigger_scheduled_run(
     if preview && job.principal_id.is_none() {
         job.principal_id = Some(identity.principal_id.clone());
     }
-    let task_id = enqueue_scheduled_run(&tx, &job, &run_id, preview)?;
+    let task_id = enqueue_scheduled_run(&tx, &job, &run_id, preview, state.worker.queue_limit)?;
     tx.commit()?;
     Ok(ManualScheduledRun::Queued {
         task_id,

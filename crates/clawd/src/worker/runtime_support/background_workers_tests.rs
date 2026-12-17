@@ -725,7 +725,9 @@ fn manual_scheduled_run_reuses_request_and_keeps_timer_and_recipient() {
 fn due_schedule_coalesces_with_a_manual_run_that_has_not_finished() {
     let state = test_state();
     state.seed_test_auth_identity("test-key", "user");
-    let owner = crate::resolve_auth_identity_by_key(&state, "test-key").unwrap().unwrap();
+    let owner = crate::resolve_auth_identity_by_key(&state, "test-key")
+        .unwrap()
+        .unwrap();
     let job = "manual_then_due";
     let now = crate::now_ts_u64() as i64;
     insert_due_job(&state, job, "previous_thread", now - 1);
@@ -736,14 +738,53 @@ fn due_schedule_coalesces_with_a_manual_run_that_has_not_finished() {
     };
     schedule_once(&state).unwrap();
     let db = state.core.db.get().unwrap();
-    let (count, active, next): (i64, String, i64) = db.query_row(
-        "SELECT count(*),j.last_thread_task_id,j.next_run_at FROM scheduled_jobs j
+    let (count, active, next): (i64, String, i64) = db
+        .query_row(
+            "SELECT count(*),j.last_thread_task_id,j.next_run_at FROM scheduled_jobs j
          JOIN scheduled_job_runs r ON r.job_id=j.job_id WHERE j.job_id=?1 GROUP BY j.job_id",
-        [job], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    ).unwrap();
+            [job],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
     assert_eq!(count, 1);
     assert_eq!(active, task_id);
     assert!(next > now);
+}
+
+#[test]
+fn due_schedule_waits_for_queue_capacity_without_advancing_its_timer() {
+    let mut state = test_state();
+    state.worker.queue_limit = 0;
+    state.seed_test_auth_identity("test-key", "user");
+    let due = crate::now_ts_u64() as i64 - 1;
+    insert_due_job(&state, "scheduled-capacity", "previous-thread", due);
+    schedule_once(&state).unwrap();
+    {
+        let db = state.core.db.get().unwrap();
+        let next: i64 = db
+            .query_row(
+                "SELECT next_run_at FROM scheduled_jobs WHERE job_id='scheduled-capacity'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(next, due);
+        let count: i64 = db
+            .query_row("SELECT count(*) FROM scheduled_job_runs", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+    state.worker.queue_limit = 1;
+    schedule_once(&state).unwrap();
+    let db = state.core.db.get().unwrap();
+    let count: i64 = db
+        .query_row("SELECT count(*) FROM scheduled_job_runs", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(count, 1);
 }
 
 #[test]
@@ -766,8 +807,11 @@ fn schedule_preview_uses_console_delivery_and_leaves_the_real_clock_intact() {
         .unwrap();
     }
     let request_id = Uuid::new_v4();
-    let ManualScheduledRun::Queued { task_id, run_id, replayed: false } =
-        trigger_scheduled_run(&state, &owner, job, request_id, true).unwrap()
+    let ManualScheduledRun::Queued {
+        task_id,
+        run_id,
+        replayed: false,
+    } = trigger_scheduled_run(&state, &owner, job, request_id, true).unwrap()
     else {
         panic!("preview must queue");
     };
@@ -794,6 +838,12 @@ fn schedule_preview_uses_console_delivery_and_leaves_the_real_clock_intact() {
     drop(db);
     schedule_once(&state).unwrap();
     let db = state.core.db.get().unwrap();
-    let next: i64 = db.query_row("SELECT next_run_at FROM scheduled_jobs WHERE job_id=?1", [job], |row| row.get(0)).unwrap();
+    let next: i64 = db
+        .query_row(
+            "SELECT next_run_at FROM scheduled_jobs WHERE job_id=?1",
+            [job],
+            |row| row.get(0),
+        )
+        .unwrap();
     assert_eq!(next, due);
 }

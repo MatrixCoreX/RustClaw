@@ -197,16 +197,24 @@ fn spawn_workflow_worker(state: AppState) {
 }
 
 pub(crate) fn spawn_channel_terminal_delivery_worker(state: AppState) {
-    let worker_state = state.clone();
-    super::worker_supervision::spawn_background_loop(
-        &state,
-        "terminal_delivery".into(),
-        Duration::from_millis(500),
-        move || {
-            let state = worker_state.clone();
-            async move { channel_terminal_delivery_once(&state).await }
-        },
-    );
+    for (name, lane) in [
+        ("terminal_delivery", repo::TerminalDeliveryLane::Text),
+        (
+            "terminal_artifact_delivery",
+            repo::TerminalDeliveryLane::Artifacts,
+        ),
+    ] {
+        let worker_state = state.clone();
+        super::worker_supervision::spawn_background_loop(
+            &state,
+            name.into(),
+            Duration::from_millis(500),
+            move || {
+                let state = worker_state.clone();
+                async move { channel_terminal_delivery_once(&state, lane).await }
+            },
+        );
+    }
 }
 
 async fn cleanup_tick(state: AppState) -> anyhow::Result<()> {
@@ -373,12 +381,20 @@ async fn conversation_reply_delivery_once(state: &AppState) -> anyhow::Result<bo
     Ok(true)
 }
 
-async fn channel_terminal_delivery_once(state: &AppState) -> anyhow::Result<bool> {
-    let Some(claim) = repo::claim_due_channel_terminal_delivery(
-        &state.core.db,
-        now_ts_u64(),
-        CHANNEL_TERMINAL_DELIVERY_LEASE_SECONDS,
-    )?
+async fn channel_terminal_delivery_once(
+    state: &AppState,
+    lane: repo::TerminalDeliveryLane,
+) -> anyhow::Result<bool> {
+    let pool = state.core.db.clone();
+    let Some(claim) = run_blocking_tick("terminal_delivery_claim", move || {
+        repo::claim_due_channel_terminal_delivery(
+            &pool,
+            now_ts_u64(),
+            CHANNEL_TERMINAL_DELIVERY_LEASE_SECONDS,
+            lane,
+        )
+    })
+    .await?
     else {
         return Ok(false);
     };
@@ -599,7 +615,13 @@ fn schedule_once(state: &AppState) -> anyhow::Result<()> {
             // Leave the real due time intact while its console preview is active.
             Some((_, true)) => continue,
             Some((active_id, false)) => active_id,
-            None => enqueue_scheduled_run(&tx, &job, &run_id, false)?,
+            None => {
+                match enqueue_scheduled_run(&tx, &job, &run_id, false, state.worker.queue_limit) {
+                    Ok(task_id) => task_id,
+                    Err(error) if error.is::<repo::task_admission::TaskQueueFull>() => continue,
+                    Err(error) => return Err(error),
+                }
+            }
         };
         if !advance_scheduled_job(&tx, &job, next_run, now, &task_id)? {
             continue;

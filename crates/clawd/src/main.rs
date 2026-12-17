@@ -21,12 +21,12 @@ use uuid::Uuid;
 mod agent_engine;
 mod agent_hooks;
 mod agent_runtime_contract;
+mod answer_verification_failure_presentation;
 mod answer_verifier;
 mod app_helpers;
 mod approval_grant;
 mod ask_flow;
 mod assistant_delivery_policy;
-mod answer_verification_failure_presentation;
 mod assistant_presentation;
 mod assistant_presentation_stream;
 mod async_job_contract;
@@ -92,6 +92,7 @@ mod prompt_utils;
 mod providers;
 mod public_http_client;
 mod read_range_utils;
+mod remote_access;
 mod remote_executor_admission;
 mod remote_executor_contract;
 mod repair_boundary_inventory;
@@ -101,7 +102,6 @@ mod resource_scheduler;
 mod resource_wait;
 mod retention_policy;
 mod routing_context;
-mod remote_access;
 mod runtime;
 mod runtime_memory;
 mod runtime_process_memory;
@@ -1489,9 +1489,16 @@ async fn run(allocator_tuning: runtime_memory::AllocatorTuning) -> anyhow::Resul
         )
         .route("/tasks/active", post(list_active_tasks))
         .route("/tasks/history", post(list_task_history))
-        .route("/tasks/automation-plans", get(task_admin_routes::list_automation_plans).post(task_admin_routes::create_skill_automation_plan))
+        .route(
+            "/tasks/automation-plans",
+            get(task_admin_routes::list_automation_plans)
+                .post(task_admin_routes::create_skill_automation_plan),
+        )
         .route("/tasks/automation-runs", post(list_automation_runs))
-        .route("/tasks/automation-runs/trigger", post(task_admin_routes::trigger_automation_run))
+        .route(
+            "/tasks/automation-runs/trigger",
+            post(task_admin_routes::trigger_automation_run),
+        )
         .route("/tasks/cancel", post(cancel_tasks))
         .route("/tasks/cancel-one", post(cancel_one_task))
         .route("/tasks/cancel-by-task-id", post(cancel_task_by_id_handler))
@@ -1632,7 +1639,10 @@ async fn submit_task(
     Json(mut req): Json<SubmitTaskRequest>,
 ) -> (StatusCode, Json<ApiResponse<SubmitTaskResponse>>) {
     if req.payload.get("schedule_triggered") == Some(&serde_json::Value::Bool(true)) {
-        return api_err(StatusCode::BAD_REQUEST, "scheduled_run_requires_scheduler_endpoint");
+        return api_err(
+            StatusCode::BAD_REQUEST,
+            "scheduled_run_requires_scheduler_endpoint",
+        );
     }
     if worker::conversation_compaction::is_conversation_compaction_payload(&req.payload) {
         if !matches!(req.kind, claw_core::types::TaskKind::Ask) {
@@ -1762,45 +1772,6 @@ async fn submit_task(
         }
     }
 
-    match check_submit_task_limits(&state, effective_user_id) {
-        Ok(()) => {}
-        Err(SubmitTaskLimitError::RateLimiterPoisoned) => {
-            return api_err::<SubmitTaskResponse>(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Rate limiter lock poisoned",
-            );
-        }
-        Err(SubmitTaskLimitError::RateLimited(kind)) => {
-            let limit_exceeded = "Rate limit exceeded".to_string();
-            let _ = insert_audit_log(
-                &state,
-                Some(effective_user_id),
-                "limit_hit",
-                Some(&json!({ "limit": kind, "chat_id": effective_chat_id }).to_string()),
-                Some(&limit_exceeded),
-            );
-            return api_err::<SubmitTaskResponse>(StatusCode::TOO_MANY_REQUESTS, limit_exceeded);
-        }
-        Err(SubmitTaskLimitError::QueueCount(err)) => {
-            error!("Count queued tasks failed: {}", err);
-            return api_err::<SubmitTaskResponse>(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Database error",
-            );
-        }
-        Err(SubmitTaskLimitError::QueueFull) => {
-            let queue_full = "Task queue is full".to_string();
-            let _ = insert_audit_log(
-                &state,
-                Some(effective_user_id),
-                "limit_hit",
-                Some(&json!({ "limit": "queue_limit", "chat_id": effective_chat_id }).to_string()),
-                Some(&queue_full),
-            );
-            return api_err::<SubmitTaskResponse>(StatusCode::TOO_MANY_REQUESTS, queue_full);
-        }
-    }
-
     match find_task_by_idempotency_key(
         &state,
         req.idempotency_key.as_deref(),
@@ -1823,6 +1794,27 @@ async fn submit_task(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "task_idempotency_lookup_failed",
             );
+        }
+    }
+
+    match check_submit_task_limits(&state, effective_user_id) {
+        Ok(()) => {}
+        Err(SubmitTaskLimitError::RateLimiterPoisoned) => {
+            return api_err::<SubmitTaskResponse>(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Rate limiter lock poisoned",
+            );
+        }
+        Err(SubmitTaskLimitError::RateLimited(kind)) => {
+            let limit_exceeded = "Rate limit exceeded".to_string();
+            let _ = insert_audit_log(
+                &state,
+                Some(effective_user_id),
+                "limit_hit",
+                Some(&json!({ "limit": kind, "chat_id": effective_chat_id }).to_string()),
+                Some(&limit_exceeded),
+            );
+            return api_err::<SubmitTaskResponse>(StatusCode::TOO_MANY_REQUESTS, limit_exceeded);
         }
     }
 
@@ -1926,6 +1918,17 @@ async fn submit_task(
 
     let (persisted_task_id, inserted) = match write_result {
         Ok(result) => result,
+        Err(err) if err.is::<repo::task_admission::TaskQueueFull>() => {
+            let queue_full = "Task queue is full".to_string();
+            let _ = insert_audit_log(
+                &state,
+                Some(effective_user_id),
+                "limit_hit",
+                Some(&json!({ "limit": "queue_limit", "chat_id": effective_chat_id }).to_string()),
+                Some(&queue_full),
+            );
+            return api_err::<SubmitTaskResponse>(StatusCode::TOO_MANY_REQUESTS, queue_full);
+        }
         Err(err) => {
             error!("Insert task failed: {}", err);
             return api_err::<SubmitTaskResponse>(
