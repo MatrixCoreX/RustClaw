@@ -670,7 +670,7 @@ async fn raw_transcript_uses_one_published_reference_and_never_rewrites_original
     .await;
     assert!(matches!(
         checked,
-        crate::answer_verification::AnswerVerificationOutcome::Passed(None)
+        crate::answer_verifier::AnswerVerificationOutcome::Passed(None)
     ));
     std::fs::remove_dir_all(root).unwrap();
 }
