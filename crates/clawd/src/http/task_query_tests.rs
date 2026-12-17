@@ -92,7 +92,7 @@ async fn status_view_authorizes_and_projects_lifecycle_without_loading_diagnosti
         assert_eq!(response.status(), expected);
         if expected == StatusCode::OK {
             let raw = to_bytes(response.into_body(), 4096).await.unwrap();
-            let body: Value = serde_json::from_slice(&raw).unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&raw).unwrap();
             assert_eq!(body["data"]["status"], "canceled");
             assert_eq!(body["data"]["lifecycle"]["state"], "cancel_requested");
             assert!(body["data"]["result_json"].is_null());

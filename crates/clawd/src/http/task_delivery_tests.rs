@@ -1,6 +1,128 @@
 use super::*;
 use claw_core::channel_delivery::ChannelDeliverySource;
 
+#[tokio::test]
+async fn scheduled_wechat_delivery_follows_task_commit_and_reuses_receipt() {
+    use axum::{routing::post, Router};
+    use rusqlite::params;
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+
+    let mut state = AppState::test_default_with_fixture_provider().with_seeded_db_schema();
+    state.seed_test_auth_identity("schedule-fixture-owner", "user");
+    let identity = crate::resolve_auth_identity_by_key(&state, "schedule-fixture-owner")
+        .unwrap()
+        .unwrap();
+    let mut record = record("running", None);
+    record.task.task_id = Uuid::new_v4().to_string();
+    record.task.user_key = Some(identity.user_key);
+    record.task.channel = "wechat".into();
+    record.owner_principal_id = Some(identity.principal_id);
+    let payload = json!({
+        "channel": "wechat", "context_token": "fixture-context", "external_user_id": "peer",
+        "schedule_triggered": true, "schedule_job_id": "mock-job", "automation_run_id": "mock-run"
+    });
+    record.task.payload_json = payload.to_string();
+    {
+        let db = state.core.db.get().unwrap();
+        crate::repo::channel_delivery_outbox::ensure_channel_delivery_outbox_schema(&db).unwrap();
+        crate::repo::ensure_channel_delivery_receipt_schema(&db).unwrap();
+        crate::scheduled_run_contract::ensure_scheduled_run_terminal_sync(&db).unwrap();
+        db.execute_batch(include_str!("../scheduled_run_receipt_sync.sql"))
+            .unwrap();
+        db.execute(
+            "INSERT INTO tasks(task_id,user_id,chat_id,user_key,principal_id,channel,kind,
+                payload_json,status,created_at,updated_at,lease_owner,claim_attempt,external_chat_id)
+             VALUES (?1,1,2,?2,?3,'wechat','ask',?4,'running','1','1',?5,1,'peer')",
+            params![
+                record.task.task_id, record.task.user_key, record.owner_principal_id,
+                record.task.payload_json, state.worker.worker_id,
+            ],
+        ).unwrap();
+        db.execute(
+            "INSERT INTO scheduled_job_runs(run_id,job_id,task_id,thread_ref,task_status,
+                started_at,created_at,updated_at)
+             VALUES ('mock-run','mock-job',?1,'mock-thread','running','1','1','1')",
+            [&record.task.task_id],
+        )
+        .unwrap();
+    }
+    let messages = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let captured = messages.clone();
+    let router = Router::new().route(
+        "/ilink/bot/sendmessage",
+        post(move |Json(body): Json<Value>| {
+            let captured = captured.clone();
+            async move {
+                captured.lock().unwrap().push(body);
+                Json(json!({"ret": 0}))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    state.channels.wechat_send_config = Some(crate::channel_send::WechatSendConfig {
+        api_base_url: url.clone(),
+        cdn_base_url: url,
+        bot_token: "fixture-token".into(),
+        wechat_uin_base64: None,
+        sk_route_tag: None,
+        text_chunk_chars: 1600,
+    });
+    crate::worker::stage_schedule_delivery(&state, &record.task, &payload, true).unwrap();
+    assert!(
+        crate::repo::claim_due_channel_terminal_delivery(&state.core.db, 1, 30)
+            .unwrap()
+            .is_none()
+    );
+    crate::repo::update_task_success(
+        &state,
+        &record.task.task_id,
+        record.task.claim_attempt,
+        r#"{"text":"scheduled fixture result"}"#,
+    )
+    .unwrap();
+    let claim = crate::repo::claim_due_channel_terminal_delivery(&state.core.db, 2, 30)
+        .unwrap()
+        .unwrap();
+    let record = crate::repo::get_task_delivery_record(&state, &claim.task_id)
+        .unwrap()
+        .unwrap();
+    let request = ChannelTaskDeliveryRequest::daemon(ChannelDeliverySource::BackgroundCompletion);
+    for _ in 0..2 {
+        let sent = deliver_loaded_terminal_task(&state, &record, &request)
+            .await
+            .unwrap();
+        assert!(sent.accepted);
+        assert_eq!(
+            sent.receipt.unwrap().delivery_id,
+            format!("delivery:{}:schedule-terminal", claim.task_id)
+        );
+    }
+    let messages = messages.lock().unwrap();
+    assert_eq!(messages.len(), 1);
+    let text = messages[0]["msg"]["item_list"][0]["text_item"]["text"]
+        .as_str()
+        .unwrap();
+    assert!(text.contains("scheduled fixture result"));
+    assert!(text.contains("mock-job"));
+    let db = state.core.db.get().unwrap();
+    let status: (String, String) = db
+        .query_row(
+            "SELECT task_status,json_extract(result_json,'$.notification.delivery_status')
+         FROM scheduled_job_runs WHERE task_id=?1",
+            [&claim.task_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (status.0.as_str(), status.1.as_str()),
+        ("succeeded", "accepted")
+    );
+    server.abort();
+}
+
 fn record(status: &str, result_json: Option<Value>) -> TaskDeliveryRecord {
     let payload = serde_json::json!({
         "channel_ingress": {

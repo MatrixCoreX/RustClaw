@@ -196,6 +196,55 @@ fn inspection_is_bounded_private_and_does_not_grant_or_retry() {
 }
 
 #[test]
+fn scheduled_retry_reuses_the_registered_delivery_and_keeps_accepted_parts() {
+    let (state, id, identity) = fixture();
+    let mut db = state.core.db.get().unwrap();
+    db.execute(
+        "INSERT INTO scheduled_job_runs
+             (run_id,job_id,task_id,thread_ref,task_status,result_json,started_at,created_at,updated_at)
+         VALUES ('fixture-run','fixture-job',?1,'fixture-thread','succeeded',
+                 json_object('task_success',json('true'),'notification',json_object(
+                     'delivery_owner','terminal_outbox','delivery_status','query_required')), '1','1','1')",
+        [&id],
+    ).unwrap();
+    db.execute(
+        "UPDATE channel_delivery_dispatch_claims SET delivery_id=?1 WHERE idempotency_key='parent'",
+        [format!("delivery:{id}:schedule-terminal")],
+    )
+    .unwrap();
+    let mut parent = part(&db, "parent".into()).unwrap().receipt.unwrap();
+    parent.delivery_id = format!("delivery:{id}:schedule-terminal");
+    save_receipt(&db, &parent).unwrap();
+    let inspection = inspect(&db, &id, 10).unwrap();
+    assert_eq!(inspection["status"], "query_required");
+    let mut retry = decision(&db, &id, Operation::RetryUnknown);
+    retry.confirmed_duplicate_risk = false;
+    assert_eq!(
+        reconcile(&mut db, &id, &identity, &retry, 10)
+            .unwrap_err()
+            .to_string(),
+        "delivery_duplicate_risk_confirmation_required"
+    );
+    retry.confirmed_duplicate_risk = true;
+    assert_eq!(
+        reconcile(&mut db, &id, &identity, &retry, 10).unwrap()["status"],
+        "queued"
+    );
+    let (status, notification, queue): (String, String, String) = db.query_row(
+        "SELECT tasks.status,json_extract(r.result_json,'$.notification.delivery_status'),o.state
+         FROM tasks JOIN scheduled_job_runs r USING(task_id)
+         JOIN channel_terminal_delivery_outbox o USING(task_id) WHERE task_id=?1",
+        [&id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ).unwrap();
+    assert_eq!(
+        (status.as_str(), notification.as_str(), queue.as_str()),
+        ("succeeded", "pending", "pending")
+    );
+    assert!(accepted(&part(&db, "part-0".into()).unwrap()));
+}
+
+#[test]
 fn missing_delivery_evidence_is_not_an_infinite_pending_queue() {
     let (state, id, _) = fixture();
     let db = state.core.db.get().unwrap();
