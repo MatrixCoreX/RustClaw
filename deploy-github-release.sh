@@ -236,6 +236,7 @@ mkdir -p "$ROOT_DIR"
 ROOT_PARENT="$(dirname "$ROOT_DIR")"
 ROOT_NAME="$(basename "$ROOT_DIR")"
 if [[ "$PACKAGE_MODE" -eq 1 && ! -e "$ROOT_DIR/.git" ]]; then
+  [[ -z "$EXPECTED_COMMIT" ]] || die "expected_release_commit_requires_standard_update"
   printf 'release_package_status=already_enabled\n'
   exit 0
 fi
@@ -915,7 +916,7 @@ printf 'release_checksum=verified\n'
 if [[ "$INSTALLED_TAG" == "$TAG" && "$FORCE" -eq 0 &&
       -f "$ROOT_DIR/.release-manifest-digest" &&
       "$(head -n 1 "$ROOT_DIR/.release-manifest-digest")" == "$MANIFEST_DIGEST" ]]; then
-  printf 'release_result=already_current\n'
+  printf 'release_update_status=already_current\n'
   exit 0
 fi
 

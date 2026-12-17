@@ -80,4 +80,53 @@ if python3 "$ROOT_DIR/scripts/security/release_manifest.py" verify \
   exit 1
 fi
 
+# Verify the actual installer rejects a same-tag package from a different commit.
+(
+  export APP_PRODUCT_IDENTITY_CONFIG="$ROOT_DIR/scripts/fixtures/product_identity/brand-alternate.toml"
+  source "$ROOT_DIR/scripts/product_identity.sh"
+  install_root="$TMP_ROOT/installation"
+  bundles="$TMP_ROOT/bundles"
+  mkdir "$install_root" "$bundles"
+  tag="ubuntu-x86_64-v0.1.8"
+  archive="$bundles/$APP_RELEASE_ARTIFACT_ID-$tag.tar.gz"
+  matched_commit=0123456789abcdef0123456789abcdef01234567
+  cp "$ARTIFACT" "$archive"
+  cp "$SBOM" "$archive.spdx.json"
+  python3 "$ROOT_DIR/scripts/security/release_manifest.py" create \
+    --artifact "$archive" --sbom "$archive.spdx.json" --output "$archive.manifest.json" \
+    --version 0.1.8 --commit "$matched_commit" --target x86_64-unknown-linux-gnu \
+    --package-root "$APP_RELEASE_ARTIFACT_ID"
+  python3 - "$archive" "$install_root" "$tag" <<'PYTEST'
+import hashlib
+from pathlib import Path
+import sys
+
+archive, root = map(Path, sys.argv[1:3])
+manifest = Path(f"{archive}.manifest.json")
+Path(f"{archive}.sha256").write_text(hashlib.sha256(archive.read_bytes()).hexdigest() + "\n")
+(root / ".release-tag").write_text(sys.argv[3] + "\n")
+(root / ".release-manifest-digest").write_text(hashlib.sha256(manifest.read_bytes()).hexdigest() + "\n")
+PYTEST
+  ssh-keygen -q -t ed25519 -N '' -f "$TMP_ROOT/test-key"
+  printf 'release %s\n' "$(cat "$TMP_ROOT/test-key.pub")" >"$TMP_ROOT/test-allowed-signers"
+  ssh-keygen -q -Y sign -f "$TMP_ROOT/test-key" -n agent-runtime-release "$archive.manifest.json"
+  export APP_RELEASE_ALLOWED_SIGNERS_FILE="$TMP_ROOT/test-allowed-signers"
+  export APP_RELEASE_MANIFEST_TOOL="$ROOT_DIR/scripts/security/release_manifest.py"
+  verify_installation=(
+    bash "$ROOT_DIR/deploy-github-release.sh"
+    --root "$install_root" --platform ubuntu-x86_64 --tag "$tag"
+    --local-release-dir "$bundles" --no-restart
+  )
+  if "${verify_installation[@]}" --expected-commit ffffffffffffffffffffffffffffffffffffffff \
+    >"$TMP_ROOT/installer-mismatch" 2>&1; then
+    echo "installer accepted the wrong commit for an installed tag" >&2
+    exit 1
+  fi
+  grep -qx 'release_manifest_commit_mismatch' "$TMP_ROOT/installer-mismatch"
+  "${verify_installation[@]}" --expected-commit "$matched_commit" >"$TMP_ROOT/installer-match"
+  grep -qx 'release_signature=verified' "$TMP_ROOT/installer-match"
+  grep -qx 'release_update_status=already_current' "$TMP_ROOT/installer-match"
+  [[ ! -e "$install_root/.release-deploy.lock" ]]
+)
+
 echo "RELEASE_SUPPLY_CHAIN_TESTS ok"

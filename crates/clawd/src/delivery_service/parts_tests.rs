@@ -534,4 +534,46 @@ async fn typed_wechat_delivery_keeps_text_and_manifest_bytes_separate() {
     assert!(!check_file_digest(path, Some(&digest(&modified)), expected)
         .await
         .unwrap());
+
+    let requests = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let captured = requests.clone();
+    let router = Router::new().route(
+        "/ilink/bot/sendmessage",
+        post(move |Json(body): Json<Value>| {
+            let captured = captured.clone();
+            async move {
+                captured.lock().unwrap().push(body);
+                Json(json!({"ret": 0}))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    state.channels.wechat_send_config = Some(crate::channel_send::WechatSendConfig {
+        api_base_url: base.clone(),
+        cdn_base_url: base,
+        bot_token: "test-token".into(),
+        wechat_uin_base64: None,
+        sk_route_tag: None,
+        text_chunk_chars: 1600,
+    });
+    let payload = json!({"channel":"wechat", "context_token":"fixture-context"});
+    envelope.adapter = "wechat_ilink".into();
+    for _ in 0..2 {
+        let delivery = deliver(&state, &task, &payload, &envelope, Some(&artifacts))
+            .await
+            .unwrap();
+        let receipt = delivery.receipt.unwrap();
+        assert_eq!(receipt.status, ChannelDeliveryStatus::Partial);
+        assert_eq!(receipt.parts[0].status, ChannelDeliveryStatus::Accepted);
+        assert_eq!(receipt.parts[1].status, ChannelDeliveryStatus::Failed);
+    }
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0]["msg"]["item_list"][0]["text_item"]["text"],
+        caption
+    );
+    server.abort();
 }
