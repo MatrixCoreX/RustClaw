@@ -1,0 +1,55 @@
+name: Prepare locked local transcription wheels
+
+on:
+  push:
+    branches: [ci/wechat-transcript-workstation-20261217]
+    paths: [.github/workflows/wechat-transcript-local-asr.yml]
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+jobs:
+  local-asr-wheels:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 17
+    env:
+      CANDIDATE: fbbf67638f1c25a3045b56a70030643b39c490db
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: fbbf67638f1c25a3045b56a70030643b39c490db
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - name: Prepare only the existing local ASR package dependencies
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          stage="$RUNNER_TEMP/local-asr-stage"
+          output="$RUNNER_TEMP/local-asr-artifact"
+          mkdir -p "$stage" "$output"
+          git archive HEAD optional_skills/local_asr | tar -x -C "$stage"
+          PYTHONPATH=scripts python3 - "$stage" <<'PY'
+          from pathlib import Path
+          import sys
+          from prepare_release_python_wheels import add_wheel_hashes, prepare_wheels
+
+          skill = Path(sys.argv[1]) / "optional_skills/local_asr"
+          lock = skill / "requirements.lock"
+          prepare_wheels(lock, "x86_64-unknown-linux-gnu")
+          add_wheel_hashes(lock, skill / "release-wheels")
+          PY
+          printf '%s\n' "$CANDIDATE" > "$stage/source-commit"
+          tar -czf "$output/local-asr-wheels-$CANDIDATE.tar.gz" -C "$stage" .
+          (cd "$output" && sha256sum *.tar.gz > SHA256SUMS)
+      - uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661
+        with:
+          subject-path: ${{ runner.temp }}/local-asr-artifact/*.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: local-asr-wheels-${{ env.CANDIDATE }}
+          path: ${{ runner.temp }}/local-asr-artifact/
+          if-no-files-found: error
+          retention-days: 2
