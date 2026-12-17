@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  CANDIDATE: 483a7885f9ca5a813d889c76ce07c13c2cadf6a2
+  CANDIDATE: 85e979ca0dc4326b0e2e3392c0a7a4eac9818ae8
 jobs:
   runtime:
     runs-on: ubuntu-22.04
@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 483a7885f9ca5a813d889c76ce07c13c2cadf6a2
+          ref: 85e979ca0dc4326b0e2e3392c0a7a4eac9818ae8
           persist-credentials: false
       - name: Verify exact source and install runtime test dependencies
         run: |
@@ -32,7 +32,7 @@ jobs:
             target/debug
             target/release
           cache-bin: "false"
-          cache-on-failure: "false"
+          cache-on-failure: "true"
       - name: Test workflow, lifecycle and durable delivery
         run: |
           set -eo pipefail
@@ -46,6 +46,7 @@ jobs:
           run_tests clawd automation_workflow --bin clawd
           run_tests clawd scheduled_run_contract --bin clawd
           run_tests clawd channel_delivery_outbox --bin clawd
+          run_tests clawd channel_delivery_reconciliation --bin clawd
           run_tests clawd http::task_query --bin clawd
           run_tests clawd capability_discovery --bin clawd
           run_tests clawd capability_map_loader_contract --bin clawd
@@ -63,7 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 483a7885f9ca5a813d889c76ce07c13c2cadf6a2
+          ref: 85e979ca0dc4326b0e2e3392c0a7a4eac9818ae8
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
