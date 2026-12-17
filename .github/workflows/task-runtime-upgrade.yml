@@ -1,0 +1,92 @@
+name: Verify task runtime upgrade
+on:
+  push:
+    branches: [ci/task-runtime-upgrade-20261217]
+    paths: [.github/workflows/task-runtime-upgrade.yml]
+permissions:
+  contents: read
+env:
+  CANDIDATE: 483a7885f9ca5a813d889c76ce07c13c2cadf6a2
+jobs:
+  runtime:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 27
+    env:
+      CARGO_BUILD_JOBS: "3"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 483a7885f9ca5a813d889c76ce07c13c2cadf6a2
+          persist-credentials: false
+      - name: Verify exact source and install runtime test dependencies
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config make perl clang libclang-dev protobuf-compiler bubblewrap ripgrep
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: linux-runtime-read
+          prefix-key: v1-rust-cargo-profiles
+          cache-targets: "false"
+          cache-directories: |
+            target/debug
+            target/release
+          cache-bin: "false"
+          cache-on-failure: "false"
+      - name: Test workflow, lifecycle and durable delivery
+        run: |
+          set -eo pipefail
+          run_tests() {
+            local log="$RUNNER_TEMP/test-${2}.log"
+            local package="$1" filter="$2"
+            shift 2
+            cargo test --locked -p "$package" "$@" "$filter" -- --test-threads=3 | tee "$log"
+            grep -Eq 'test result: ok[.] [1-9][0-9]* passed' "$log"
+          }
+          run_tests clawd automation_workflow --bin clawd
+          run_tests clawd scheduled_run_contract --bin clawd
+          run_tests clawd channel_delivery_outbox --bin clawd
+          run_tests clawd http::task_query --bin clawd
+          run_tests clawd capability_discovery --bin clawd
+          run_tests clawd capability_map_loader_contract --bin clawd
+          run_tests clawd task_lifecycle::tests --bin clawd
+          run_tests clawd delivery_service --bin clawd
+          run_tests clawd http::task_delivery --bin clawd
+          run_tests clawd channel_send::tests --bin clawd
+          run_tests clawd task_cancel_resume --bin clawd
+          run_tests clawd capability_result_synthesis::tests --bin clawd
+          run_tests claw-core task_delivery_artifacts --lib
+          run_tests claw-core wechat_reply_media --lib
+  ui-and-release:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 483a7885f9ca5a813d889c76ce07c13c2cadf6a2
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: UI/package-lock.json
+      - name: Test release and runtime boundaries
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          bash -n deploy-github-release.sh
+          bash scripts/security/release_supply_chain_tests.sh
+          python3 -m unittest discover -s scripts/tests -p test_release_installation.py
+          python3 scripts/check_product_identity_coupling.py --self-test
+          python3 scripts/check_product_identity_coupling.py
+          python3 scripts/check_skill_storage_ownership.py --self-test
+          python3 scripts/check_skill_storage_ownership.py
+          python3 scripts/check_long_files.py
+      - name: Test UI and build both product identity fixtures
+        run: |
+          npm ci --ignore-scripts --prefix UI
+          npm test --prefix UI
+          npm run lint --prefix UI
+          bash scripts/product_identity_tests.sh --with-ui
