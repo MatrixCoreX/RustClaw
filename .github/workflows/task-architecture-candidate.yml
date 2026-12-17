@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  CANDIDATE: 41bc5870fa81a1ada736da98572e9886049bcd49
+  CANDIDATE: 9764796e0ce9f7648c82e8585bc200be210cbd57
 jobs:
   runtime:
     runs-on: ubuntu-22.04
@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 41bc5870fa81a1ada736da98572e9886049bcd49
+          ref: 9764796e0ce9f7648c82e8585bc200be210cbd57
           persist-credentials: false
       - name: Verify exact source and install runtime test dependencies
         run: |
@@ -58,7 +58,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 41bc5870fa81a1ada736da98572e9886049bcd49
+          ref: 9764796e0ce9f7648c82e8585bc200be210cbd57
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
