@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  CANDIDATE: 85e979ca0dc4326b0e2e3392c0a7a4eac9818ae8
+  CANDIDATE: 3d33a7261ddb7d37b18e9d8f18a9a8d6621fcdf6
 jobs:
   runtime:
     runs-on: ubuntu-22.04
@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 85e979ca0dc4326b0e2e3392c0a7a4eac9818ae8
+          ref: 3d33a7261ddb7d37b18e9d8f18a9a8d6621fcdf6
           persist-credentials: false
       - name: Verify exact source and install runtime test dependencies
         run: |
@@ -58,13 +58,15 @@ jobs:
           run_tests clawd capability_result_synthesis::tests --bin clawd
           run_tests claw-core task_delivery_artifacts --lib
           run_tests claw-core wechat_reply_media --lib
+          run_tests wechatd task_flow --bin wechatd
+          run_tests whatsappd tests --bin whatsappd
   ui-and-release:
     runs-on: ubuntu-22.04
     timeout-minutes: 16
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 85e979ca0dc4326b0e2e3392c0a7a4eac9818ae8
+          ref: 3d33a7261ddb7d37b18e9d8f18a9a8d6621fcdf6
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
