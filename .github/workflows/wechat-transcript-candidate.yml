@@ -1,0 +1,62 @@
+name: Verify exact transcript delivery candidate
+
+on:
+  push:
+    branches: [ci/wechat-transcript-verify-20261217]
+
+permissions:
+  contents: read
+
+jobs:
+  transcript-contracts:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 27
+    env:
+      CANDIDATE: ceafeaeaf0db57350eb93a767858398ccf646542
+      CARGO_BUILD_JOBS: "3"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ceafeaeaf0db57350eb93a767858398ccf646542
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - name: Verify candidate scope and portable skill contracts
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          python3 -m pip install -r scripts/nl_tests/requirements.txt
+          python3 scripts/check_skill_prompts.py
+          python3 scripts/sync_skill_manifests.py --check
+          python3 scripts/check_skill_registry_parity.py --mode all --strict
+          python3 scripts/check_registry_policy_contracts.py
+          python3 scripts/check_channel_i18n_completeness.py
+          python3 scripts/check_policy_decision_tokens.py
+          python3 scripts/check_answer_verifier_boundary.py
+          python3 scripts/check_planner_runtime_boundary.py
+          python3 scripts/check_no_nl_hardmatch.py
+          python3 -m unittest discover -s optional_skills/local_asr/tests
+          python3 -m unittest discover -s optional_skills/media_download/tests
+      - name: Install native test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config clang libclang-dev protobuf-compiler ripgrep
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: linux-runtime-read
+          prefix-key: v1-rust-cargo-profiles
+          cache-targets: "false"
+          cache-directories: |
+            target/debug
+            target/release
+          cache-bin: "false"
+          cache-on-failure: "false"
+          save-if: "false"
+      - name: Test transcript publication, verification, and current task artifact reads
+        run: |
+          cargo test --locked -p clawd --bin clawd capability_result_synthesis::tests -- --test-threads=3
+          cargo test --locked -p clawd --bin clawd artifact_range_binds_only_observed_current_task_delivery_references -- --nocapture
+          cargo test --locked -p clawd --bin clawd answer_verifier_runtime:: -- --test-threads=3
+          cargo test --locked -p clawd --bin clawd task_budget_model_admission -- --test-threads=3
+          cargo test --locked -p audio-transcribe-skill -- --test-threads=3
