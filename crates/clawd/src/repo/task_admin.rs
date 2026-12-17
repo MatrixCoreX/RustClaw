@@ -232,6 +232,7 @@ pub(crate) fn cancel_task_by_id(state: &AppState, task_id: &str) -> anyhow::Resu
     drop(db);
     publish_control_reply_items(state, reply_items);
     if affected > 0 {
+        state.worker.supervision.saved_workflow_wakeup.notify_one();
         let _ = super::child_tasks::refresh_stored_child_terminal_projection(state, task_id)?;
     }
     Ok(affected)

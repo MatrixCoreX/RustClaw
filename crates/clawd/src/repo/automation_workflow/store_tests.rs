@@ -216,7 +216,7 @@ fn active_step_uses_task_lifecycle_and_resumes_without_replaying_completed_steps
     assert_eq!(resumed["steps"][1]["lifecycle"]["state"], "queued");
     tick(&state).unwrap();
     assert_eq!(load()["steps"][1]["task_id"], next);
-    terminal(&state, next, "canceled", json!({}));
+    assert_eq!(crate::repo::cancel_task_by_id(&state, next).unwrap(), 1);
     tick(&state).unwrap();
     let stopped = load();
     assert_eq!(stopped["error_code"], "workflow_step_canceled");
