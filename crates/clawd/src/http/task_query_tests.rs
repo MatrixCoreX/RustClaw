@@ -99,3 +99,58 @@ async fn status_view_authorizes_and_projects_lifecycle_without_loading_diagnosti
         }
     }
 }
+
+#[tokio::test]
+async fn channel_progress_view_keeps_wait_notice_and_skill_event_without_result_json() {
+    let state = AppState::test_default_with_fixture_provider().with_seeded_db_schema();
+    state.seed_test_auth_identity("channel-progress-owner", "user");
+    let id = Uuid::new_v4().to_string();
+    let result = json!({"task_journal":{"summary":{"task_lifecycle":{
+        "state":"waiting","resume_reason":"resource_admission_wait","can_poll":true
+    }}, "trace":{"diagnostic":"x".repeat(1_500_000)}}});
+    state
+        .core
+        .db
+        .get()
+        .unwrap()
+        .execute(
+            "INSERT INTO tasks(task_id,user_id,chat_id,user_key,channel,kind,payload_json,status,
+         result_json,created_at,updated_at) VALUES(?1,1,1,'channel-progress-owner','wechat','ask',
+         '{}','running',?2,'1','1')",
+            rusqlite::params![id, result.to_string()],
+        )
+        .unwrap();
+    crate::task_event_transport::publish_event(&state, &id, "skill_progress", json!({
+        "schema_version":1,"source":"skill_progress","data_only":true,
+        "render_owner":"ui_cli_channel_projection","skill_name":"package_manager",
+        "frame":{"schema_version":1,"record_type":"skill_progress","request_id":id,
+                 "sequence":1,"kind":"progress","detail_key":"package_manager.operation.starting",
+                 "params":{}}
+    })).unwrap();
+    let response = Router::new()
+        .route("/tasks/:id", get(get_task))
+        .with_state(state)
+        .oneshot(
+            Request::builder()
+                .uri(format!("/tasks/{id}?view=progress"))
+                .header("x-agent-key", "channel-progress-owner")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let raw = to_bytes(response.into_body(), 4096).await.unwrap();
+    let task: TaskQueryResponse = serde_json::from_value(
+        serde_json::from_slice::<serde_json::Value>(&raw).unwrap()["data"].clone(),
+    )
+    .unwrap();
+    assert!(claw_core::channel_progress::task_is_waiting_for_resources(
+        &task
+    ));
+    assert_eq!(
+        task.skill_progress.unwrap()["payload"]["frame"]["detail_key"],
+        "package_manager.operation.starting"
+    );
+    assert!(task.result_json.is_none());
+}
