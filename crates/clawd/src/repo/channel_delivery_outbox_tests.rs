@@ -95,10 +95,14 @@ fn scheduled_delivery_is_committed_with_the_result_and_failure_updates_only_its_
          INSERT INTO tasks VALUES ('preview','key','ui','{}','running',NULL);
          INSERT INTO tasks VALUES ('legacy','key','wechat',
             '{"channel_ingress":{"schema_version":1}}','running',NULL);
+         INSERT INTO tasks VALUES ('staged-cancel','key','wechat',
+            '{"channel_ingress":{"schema_version":1}}','running',NULL);
          INSERT INTO scheduled_job_runs VALUES ('scheduled',
             '{"task_success":true,"notification":{"delivery_owner":"terminal_outbox","delivery_status":"pending"}}');
          INSERT INTO scheduled_job_runs VALUES ('preview',
             '{"task_success":true,"notification":{"delivery_owner":"terminal_outbox","delivery_status":"preview_only"}}');
+         INSERT INTO scheduled_job_runs VALUES ('staged-cancel',
+            '{"task_success":false,"notification":{"delivery_owner":"terminal_outbox","delivery_status":"pending"}}');
          INSERT INTO scheduled_job_runs VALUES ('legacy','{}');"#,
     )
     .unwrap();
@@ -124,8 +128,12 @@ fn scheduled_delivery_is_committed_with_the_result_and_failure_updates_only_its_
         tx.rollback().unwrap();
     }
     assert_eq!(count(&db), 0);
-    db.execute("UPDATE tasks SET status='succeeded',result_json='{}'", [])
-        .unwrap();
+    db.execute(
+        "UPDATE tasks SET status=CASE WHEN task_id='staged-cancel' THEN 'canceled'
+         ELSE 'succeeded' END,result_json='{}'",
+        [],
+    )
+    .unwrap();
     assert_eq!(count(&db), 1);
     drop(db);
 

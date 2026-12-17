@@ -7,6 +7,8 @@ WHEN EXISTS (
     WHERE task_id=NEW.task_id
       AND (json_extract(result_json,'$.notification.delivery_owner') IS NOT 'terminal_outbox'
            OR json_extract(result_json,'$.notification.delivery_status') IS NOT 'pending'
+           OR (SELECT status IN ('succeeded','failed','timeout')
+               FROM tasks WHERE task_id=NEW.task_id) IS NOT 1
            OR json_extract(result_json,'$.task_success') IS NOT
                   (SELECT status='succeeded' FROM tasks WHERE task_id=NEW.task_id))
 )
