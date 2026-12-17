@@ -27,6 +27,7 @@
 /.release-rollback
 /.deploy-staging/
 /.release-tag
+/.release-source-commit
 /VERSION
 /.agent-runtime/
 /plan/

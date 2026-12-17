@@ -14,6 +14,7 @@ REPOSITORY="$APP_RELEASE_REPOSITORY"
 PLATFORM="auto"
 REQUESTED_TAG=""
 EXPECTED_COMMIT=""
+EXPECTED_BASE_COMMIT=""
 RESTART_MODE="auto"
 CHECK_ONLY=0
 FORCE=0
@@ -58,6 +59,8 @@ Options:
       Deploy one exact compatible release instead of the newest one.
   --expected-commit SHA
       Require this full Git commit in the signed Release manifest before deployment.
+  --expected-base-commit SHA
+      Require this full Git commit from the previously verified installation.
   --no-restart
       Deploy files without restarting the runtime. Used by the UI update job.
   --restart
@@ -146,6 +149,16 @@ while [[ $# -gt 0 ]]; do
       [[ -n "$EXPECTED_COMMIT" ]] || die "expected_commit_requires_value"
       shift
       ;;
+    --expected-base-commit)
+      require_value "$1" "${2:-}"
+      EXPECTED_BASE_COMMIT="$2"
+      shift 2
+      ;;
+    --expected-base-commit=*)
+      EXPECTED_BASE_COMMIT="${1#*=}"
+      [[ -n "$EXPECTED_BASE_COMMIT" ]] || die "expected_base_commit_requires_value"
+      shift
+      ;;
     --no-restart)
       RESTART_MODE="none"
       shift
@@ -209,6 +222,8 @@ esac
   die "invalid_release_tag:$REQUESTED_TAG"
 [[ -z "$EXPECTED_COMMIT" || "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] ||
   die "invalid_expected_release_commit"
+[[ -z "$EXPECTED_BASE_COMMIT" || "$EXPECTED_BASE_COMMIT" =~ ^[0-9a-f]{40}$ ]] ||
+  die "invalid_expected_base_commit"
 if [[ -n "$EXPECTED_COMMIT" && "$CHECK_ONLY" -eq 1 ]]; then
   die "expected_release_commit_requires_verification"
 fi
@@ -237,6 +252,7 @@ ROOT_PARENT="$(dirname "$ROOT_DIR")"
 ROOT_NAME="$(basename "$ROOT_DIR")"
 if [[ "$PACKAGE_MODE" -eq 1 && ! -e "$ROOT_DIR/.git" ]]; then
   [[ -z "$EXPECTED_COMMIT" ]] || die "expected_release_commit_requires_standard_update"
+  [[ -z "$EXPECTED_BASE_COMMIT" ]] || die "expected_base_commit_requires_standard_update"
   printf 'release_package_status=already_enabled\n'
   exit 0
 fi
@@ -563,6 +579,16 @@ cleanup() {
   return "$status"
 }
 trap cleanup EXIT
+
+INSTALLED_COMMIT=""
+if [[ -f "$ROOT_DIR/.release-source-commit" && ! -L "$ROOT_DIR/.release-source-commit" ]]; then
+  INSTALLED_COMMIT="$(<"$ROOT_DIR/.release-source-commit")"
+  [[ "$INSTALLED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || INSTALLED_COMMIT=""
+fi
+printf 'installed_release_commit=%s\n' "${INSTALLED_COMMIT:-unknown}"
+if [[ -n "$EXPECTED_BASE_COMMIT" && "$INSTALLED_COMMIT" != "$EXPECTED_BASE_COMMIT" ]]; then
+  die "installed_release_commit_mismatch"
+fi
 
 printf 'release_repo=%s\n' "$REPOSITORY"
 printf 'release_platform=%s\n' "$PLATFORM"
@@ -1467,6 +1493,7 @@ PY
   printf '%s\n' "$TAG" > "$STAGED_ROOT/.release-tag"
   printf '%s\n' "$BACKUP_DIR" > "$STAGED_ROOT/.release-rollback"
   printf '%s\n' "$MANIFEST_DIGEST" > "$STAGED_ROOT/.release-manifest-digest"
+  printf '%s\n' "$MANIFEST_COMMIT" > "$STAGED_ROOT/.release-source-commit"
 
   printf 'release_package_step=activating\n'
   mv "$ROOT_DIR" "$BACKUP_DIR"
@@ -1634,6 +1661,7 @@ fi
 printf '%s\n' ".release-tag" >> "$MANAGED_PATHS_FILE"
 printf '%s\n' ".release-rollback" >> "$MANAGED_PATHS_FILE"
 printf '%s\n' ".release-manifest-digest" >> "$MANAGED_PATHS_FILE"
+printf '%s\n' ".release-source-commit" >> "$MANAGED_PATHS_FILE"
 
 preserve_deployment_files validate-document-targets "$ROOT_DIR" "$PACKAGE_DIR" \
   "$BACKUP_DIR/preserved-files" "$MANAGED_PATHS_FILE"
@@ -1697,7 +1725,7 @@ DEPLOY_STARTED=1
 while IFS= read -r relative; do
   [[ -n "$relative" ]] || continue
   case "$relative" in
-    .release-tag|.release-rollback|.release-manifest-digest) continue ;;
+    .release-tag|.release-rollback|.release-manifest-digest|.release-source-commit) continue ;;
   esac
   install_managed_path "$relative"
 done < "$MANAGED_PATHS_FILE"
@@ -1717,6 +1745,8 @@ converge_installed_bundled_skills "$ROOT_DIR"
 printf '%s\n' "$TAG" > "$ROOT_DIR/.release-tag"
 printf '%s\n' "$BACKUP_DIR" > "$ROOT_DIR/.release-rollback"
 printf '%s\n' "$MANIFEST_DIGEST" > "$ROOT_DIR/.release-manifest-digest"
+rm -f -- "$ROOT_DIR/.release-source-commit"
+printf '%s\n' "$MANIFEST_COMMIT" > "$ROOT_DIR/.release-source-commit"
 
 if [[ -x "$ROOT_DIR/build-ui-nginx.sh" && -f "$ROOT_DIR/UI/dist/index.html" ]]; then
   "$ROOT_DIR/build-ui-nginx.sh" --copy-if-configured

@@ -107,7 +107,12 @@ fn snapshot(db: &Connection, task_id: &str) -> anyhow::Result<Option<Snapshot>> 
     if !exists(db, "channel_delivery_dispatch_claims")? {
         return Ok(None);
     }
-    let delivery_id = format!("delivery:{task_id}:terminal");
+    let suffix = if scheduled_outbox_owned(db, task_id)? {
+        "schedule-terminal"
+    } else {
+        "terminal"
+    };
+    let delivery_id = format!("delivery:{task_id}:{suffix}");
     let key: Option<String> = db.query_row("SELECT idempotency_key FROM channel_delivery_dispatch_claims WHERE delivery_id=?1 LIMIT 1", [&delivery_id], |r| r.get(0)).optional()?;
     let Some(key) = key else {
         return Ok(None);
@@ -131,6 +136,18 @@ fn snapshot(db: &Connection, task_id: &str) -> anyhow::Result<Option<Snapshot>> 
         parts(db, &keys)?
     };
     Ok(Some(Snapshot { parent, parts }))
+}
+
+fn scheduled_outbox_owned(db: &Connection, task_id: &str) -> anyhow::Result<bool> {
+    if !exists(db, "scheduled_job_runs")? {
+        return Ok(false);
+    }
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM scheduled_job_runs WHERE task_id=?1
+            AND json_extract(result_json,'$.notification.delivery_owner')='terminal_outbox')",
+        [task_id],
+        |row| row.get(0),
+    )?)
 }
 
 fn accepted(part: &Part) -> bool {
@@ -425,7 +442,8 @@ pub(crate) fn reconcile(
         anyhow::bail!("delivery_no_eligible_parts");
     }
     // Re-enter the existing aggregate lease; accepted children are skipped there.
-    if !s.parts.iter().any(|p| p.key == s.parent.key) {
+    let multipart = !s.parts.iter().any(|p| p.key == s.parent.key);
+    if multipart {
         let mut parent = receipt_for(&s.parent, now)?;
         parent.retryable = true;
         parent.status = ChannelDeliveryStatus::Failed;
@@ -435,8 +453,27 @@ pub(crate) fn reconcile(
         save_receipt(&tx, &parent)?;
     }
     tx.execute("UPDATE channel_delivery_dispatch_claims SET state='receipt_recorded',lease_token=NULL,lease_expires_at_ts=0 WHERE idempotency_key=?1",[&s.parent.key])?;
-    tx.execute("INSERT INTO channel_terminal_delivery_outbox (task_id,state,next_attempt_at_ts,created_at_ts,updated_at_ts) VALUES (?1,'pending',0,?2,?2)
-        ON CONFLICT(task_id) DO UPDATE SET state='pending',lease_token=NULL,lease_expires_at_ts=0,next_attempt_at_ts=0,attempt_count=0,updated_at_ts=excluded.updated_at_ts",params![task_id,now])?;
+    let scheduled = scheduled_outbox_owned(&tx, task_id)?;
+    let confirmed = scheduled && !multipart && decision.operation == Operation::ConfirmReceived;
+    if confirmed {
+        tx.execute(
+            "UPDATE channel_terminal_delivery_outbox SET state='completed',lease_token=NULL,
+                lease_expires_at_ts=0,last_error_code=NULL,updated_at_ts=?2 WHERE task_id=?1",
+            params![task_id, now],
+        )?;
+    } else {
+        if scheduled {
+            tx.execute(
+                "UPDATE scheduled_job_runs SET result_json=json_patch(result_json,
+                    '{\"notification\":{\"delivery_status\":\"pending\",\"error_code\":null}}')
+                 WHERE task_id=?1
+                   AND json_extract(result_json,'$.notification.delivery_owner')='terminal_outbox'",
+                [task_id],
+            )?;
+        }
+        tx.execute("INSERT INTO channel_terminal_delivery_outbox (task_id,state,next_attempt_at_ts,created_at_ts,updated_at_ts) VALUES (?1,'pending',0,?2,?2)
+            ON CONFLICT(task_id) DO UPDATE SET state='pending',lease_token=NULL,lease_expires_at_ts=0,next_attempt_at_ts=0,attempt_count=0,last_error_code=NULL,updated_at_ts=excluded.updated_at_ts",params![task_id,now])?;
+    }
     tx.execute(
         "INSERT INTO channel_delivery_reconciliations VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
         params![
@@ -454,7 +491,7 @@ pub(crate) fn reconcile(
     )?;
     tx.commit()?;
     Ok(
-        json!({"schema_version":1,"status":"queued","changed_part_count":changed,"confirmation_source":"user","provider_delivery_proof":false}),
+        json!({"schema_version":1,"status":if confirmed { "confirmed" } else { "queued" },"changed_part_count":changed,"confirmation_source":"user","provider_delivery_proof":false}),
     )
 }
 

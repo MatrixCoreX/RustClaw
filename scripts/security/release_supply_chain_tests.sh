@@ -126,6 +126,23 @@ PYTEST
   "${verify_installation[@]}" --expected-commit "$matched_commit" >"$TMP_ROOT/installer-match"
   grep -qx 'release_signature=verified' "$TMP_ROOT/installer-match"
   grep -qx 'release_update_status=already_current' "$TMP_ROOT/installer-match"
+  if "${verify_installation[@]}" --expected-base-commit "$matched_commit" --expected-commit "$matched_commit" \
+    >"$TMP_ROOT/installer-base-missing" 2>&1; then
+    echo "installer accepted a missing installed commit record" >&2
+    exit 1
+  fi
+  grep -qx 'release_deploy_error=installed_release_commit_mismatch' "$TMP_ROOT/installer-base-missing"
+  printf '%s\n' "$matched_commit" > "$install_root/.release-source-commit"
+  if "${verify_installation[@]}" --expected-base-commit ffffffffffffffffffffffffffffffffffffffff \
+    >"$TMP_ROOT/installer-base-mismatch" 2>&1; then
+    echo "installer accepted the wrong installed commit" >&2
+    exit 1
+  fi
+  grep -qx 'release_deploy_error=installed_release_commit_mismatch' "$TMP_ROOT/installer-base-mismatch"
+  "${verify_installation[@]}" --expected-base-commit "$matched_commit" --expected-commit "$matched_commit" \
+    >"$TMP_ROOT/installer-base-match"
+  grep -qx "installed_release_commit=$matched_commit" "$TMP_ROOT/installer-base-match"
+  grep -qx 'release_signature=verified' "$TMP_ROOT/installer-base-match"
   [[ ! -e "$install_root/.release-deploy.lock" ]]
 )
 

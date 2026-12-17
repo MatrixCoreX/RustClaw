@@ -1,8 +1,9 @@
 -- Only a registered run's own delivery can settle its notification. Accepted and
 -- delivered are distinct. Partial or retryable failures still need reconciliation.
-DROP VIEW IF EXISTS scheduled_run_final_receipt;
 DROP TRIGGER IF EXISTS scheduled_notification_on_receipt_insert;
 DROP TRIGGER IF EXISTS scheduled_notification_on_receipt_update;
+DROP TRIGGER IF EXISTS scheduled_notification_on_result;
+DROP VIEW IF EXISTS scheduled_run_final_receipt;
 CREATE VIEW scheduled_run_final_receipt AS
 SELECT r.task_id, json_patch(r.result_json, json_object('notification', json_object(
     'accepted', json(CASE WHEN c.status = 'failed' THEN 'false' ELSE 'true' END),
