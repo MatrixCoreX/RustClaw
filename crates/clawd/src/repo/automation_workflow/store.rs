@@ -340,7 +340,12 @@ pub(crate) fn tick(state: &AppState) -> Result<Duration> {
     let ready = {
         let mut stmt = db.prepare(
             "SELECT r.id,r.owner FROM saved_workflow_runs r LEFT JOIN tasks t ON t.task_id=r.active_task_id
-             WHERE r.status='running' AND (t.task_id IS NULL OR t.status IN ('succeeded','failed','canceled','timeout'))
+             WHERE r.status='running' AND (
+                t.task_id IS NULL OR t.status IN ('succeeded','failed','timeout')
+                OR (t.status='canceled' AND CASE WHEN json_valid(t.result_json)
+                    THEN json_extract(t.result_json, '$.task_lifecycle.state') IS NOT 'cancel_requested'
+                    ELSE 1 END)
+             )
              ORDER BY r.updated_at LIMIT ?1"
         )?;
         let rows = stmt.query_map([ADVANCE_BATCH], |row| {
@@ -382,19 +387,34 @@ fn advance(state: &AppState, tx: &Transaction<'_>, id: &str, owner: &str) -> Res
     let task = run.actor_task.unwrap_or_default();
     let record = tx
         .query_row(
-            "SELECT status,user_key FROM tasks WHERE principal_id=?1 AND task_id=?2",
+            "SELECT status,user_key,CASE WHEN status='canceled' THEN result_json END
+             FROM tasks WHERE principal_id=?1 AND task_id=?2",
             params![owner, task],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
         )
         .optional()?;
-    let Some((status, key)) = record else {
+    let Some((status, key, raw)) = record else {
         return set_failed(tx, id, run.index, "workflow_task_unavailable", false);
     };
     match status.as_str() {
         "failed" | "timeout" => {
             return set_failed(tx, id, run.index, "workflow_step_failed", run.retry_safe)
         }
-        "canceled" => return set_failed(tx, id, run.index, "workflow_step_canceled", false),
+        "canceled" => {
+            let result = raw
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok());
+            if crate::task_lifecycle::cancellation_settlement_pending(&status, result.as_ref()) {
+                return Ok(());
+            }
+            return set_failed(tx, id, run.index, "workflow_step_canceled", false);
+        }
         "succeeded" => {}
         _ => return Ok(()),
     }
@@ -519,7 +539,7 @@ fn run_projection(db: &Connection, owner: &str, id: &str) -> Result<Value> {
     )?;
     let mut stmt = db.prepare(
         "SELECT a.task_id,t.status,
-                CASE WHEN t.task_id=?4 AND t.status IN ('queued','running') THEN t.result_json END
+                CASE WHEN t.task_id=?4 AND t.status IN ('queued','running','canceled') THEN t.result_json END
          FROM saved_workflow_attempts a LEFT JOIN tasks t ON t.task_id=a.task_id
          WHERE a.run_id=?1 AND a.step_index=?2 AND (t.principal_id=?3 OR t.task_id IS NULL)
          ORDER BY a.rowid DESC LIMIT 1",
@@ -558,13 +578,16 @@ fn run_projection(db: &Connection, owner: &str, id: &str) -> Result<Value> {
                     run.status == "running" && run.actor_task.as_ref() == Some(task)
                 })
                 .and_then(|(_, db_status, raw)| {
-                    let db_status = db_status
-                        .as_deref()
-                        .filter(|status| matches!(*status, "queued" | "running"))?;
+                    let db_status = db_status.as_deref()?;
                     let result = raw
                         .as_deref()
                         .and_then(|raw| serde_json::from_str(raw).ok());
-                    Some(workflow_step_lifecycle(db_status, result.as_ref()))
+                    (matches!(db_status, "queued" | "running")
+                        || crate::task_lifecycle::cancellation_settlement_pending(
+                            db_status,
+                            result.as_ref(),
+                        ))
+                    .then(|| workflow_step_lifecycle(db_status, result.as_ref()))
                 });
             Ok(
                 json!({"id":step.id,"name":step.name,"status":status,"task_id":task_id,

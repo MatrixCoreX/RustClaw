@@ -216,7 +216,28 @@ fn active_step_uses_task_lifecycle_and_resumes_without_replaying_completed_steps
     assert_eq!(resumed["steps"][1]["lifecycle"]["state"], "queued");
     tick(&state).unwrap();
     assert_eq!(load()["steps"][1]["task_id"], next);
-    assert_eq!(crate::repo::cancel_task_by_id(&state, next).unwrap(), 1);
+    // A cancellation request can persist while its execution is still stopping.
+    terminal(
+        &state,
+        next,
+        "canceled",
+        json!({"task_lifecycle":{"state":"cancel_requested"}}),
+    );
+    tick(&state).unwrap();
+    let stopping = load();
+    assert_eq!(stopping["status"], "running");
+    assert_eq!(
+        stopping["steps"][1]["lifecycle"]["state"],
+        "cancel_requested"
+    );
+    assert!(start(&state, &owner, workflow, Uuid::new_v4()).is_err());
+
+    terminal(
+        &state,
+        next,
+        "canceled",
+        json!({"task_lifecycle":{"state":"cancelled"}}),
+    );
     tick(&state).unwrap();
     let stopped = load();
     assert_eq!(stopped["error_code"], "workflow_step_canceled");
