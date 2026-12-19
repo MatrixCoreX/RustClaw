@@ -153,14 +153,17 @@ fn step_permission_decision_json(
 
 pub(super) fn preview_command_permission_decision_json(
     state: &AppState,
+    task: Option<&crate::ClaimedTask>,
     command: &str,
     cwd: Option<&str>,
     sudo_allowed: bool,
 ) -> Value {
-    let mut args = serde_json::Map::from_iter([(
-        "command".to_string(),
-        Value::String(command.trim().to_string()),
-    )]);
+    // Preview the registered command action, not the fail-closed fallback
+    // for actionless direct dispatch. Preview never grants execution.
+    let mut args = serde_json::Map::from_iter([
+        ("action".to_string(), json!("exec")),
+        ("command".to_string(), json!(command.trim())),
+    ]);
     if let Some(cwd) = cwd.map(str::trim).filter(|value| !value.is_empty()) {
         args.insert("cwd".to_string(), Value::String(cwd.to_string()));
     }
@@ -172,18 +175,17 @@ pub(super) fn preview_command_permission_decision_json(
         depends_on: Vec::new(),
         why: String::new(),
     };
-    let raw = step_permission_decision_json(
-        state,
-        crate::task_execution_policy::configured_policy(state),
-        &step,
-        false,
-    );
+    let execution_policy = task
+        .map(|task| crate::task_execution_policy::effective_policy_for_task(state, task))
+        .unwrap_or_else(|| crate::task_execution_policy::configured_policy(state));
+    let raw = step_permission_decision_json(state, execution_policy, &step, false);
     let raw_decision = raw
         .get("decision")
         .and_then(Value::as_str)
         .and_then(crate::policy_decision::PolicyDecision::parse_token)
         .unwrap_or(crate::policy_decision::PolicyDecision::Deny);
     let mut decision = raw_decision;
+    let mut risk_level = raw.get("risk_level").cloned().unwrap_or(json!("unknown"));
     let mut reason_codes = Vec::new();
 
     if command.trim().is_empty() {
@@ -195,6 +197,7 @@ pub(super) fn preview_command_permission_decision_json(
     }
     if !sudo_allowed && crate::skills::command_requests_sudo(command) {
         decision = crate::policy_decision::PolicyDecision::Deny;
+        risk_level = json!("high");
         reason_codes.push("sudo_not_allowed");
     }
     if let Some(reason) = raw.get("sandbox_denial_reason").and_then(Value::as_str) {
@@ -221,7 +224,7 @@ pub(super) fn preview_command_permission_decision_json(
         "target_skill": "run_cmd",
         "target_action": "run_command",
         "decision": decision.as_token(),
-        "risk_level": raw.get("risk_level").cloned().unwrap_or(Value::String("unknown".to_string())),
+        "risk_level": risk_level,
         "confirmation_required": decision.requires_confirmation(),
         "approval_policy": raw.get("approval_policy").cloned().unwrap_or(Value::Null),
         "sandbox_mode": raw.get("global_sandbox_mode").cloned().unwrap_or(Value::Null),

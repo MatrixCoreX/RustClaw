@@ -1208,6 +1208,23 @@ pub(super) async fn execute_prepared_skill_action(
             action_trace_kind,
         );
     }
+    // An approval cannot override the host's sandbox denial. Record the
+    // rejected dispatch with its actual step ID before considering approval.
+    if let Some(error) =
+        crate::skills::skill_sandbox_rejection(state, task, normalized_skill, &exec_args)
+    {
+        return handle_preflight_argument_failure(
+            state,
+            task,
+            loop_state,
+            global_step,
+            step_in_round,
+            normalized_skill,
+            classification_args,
+            &error,
+            action_trace_kind,
+        );
+    }
     let pre_tool_use_evaluation = crate::agent_hooks::pre_tool_use_outcome_for_state(
         state,
         &task.task_id,

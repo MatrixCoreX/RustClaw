@@ -4,7 +4,10 @@ use std::time::Instant;
 use anyhow::Result;
 use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection, OptionalExtension};
 
-use super::database::{count_rows, ensure_schema, has_fts, open};
+use super::database::{
+    count_rows, ensure_schema, has_fts, open, open_read_only, storage_schema_is_current,
+    table_exists,
+};
 use super::namespace_index::{load_documents_by_paths, load_namespace_header};
 use super::vector_index::ann_projection_available;
 use super::{nonnegative_usize, Chunk, KbRuntime, SearchCandidateSet, SearchFilters};
@@ -31,11 +34,52 @@ pub(crate) fn load_search_candidates(
     filters: SearchFilters<'_>,
     limit: usize,
 ) -> Result<SearchCandidateSet> {
-    let mut db = open(runtime)?;
-    ensure_schema(&mut db)?;
-    let mut index = load_namespace_header(&db, &runtime.scope_user_key, namespace)?;
+    let mut reader = open_read_only(runtime)?;
+    let snapshot = reader.transaction()?;
+    if table_exists(&snapshot, "skill_storage_metadata")? && storage_schema_is_current(&snapshot)? {
+        return search_in_snapshot(
+            &snapshot,
+            runtime,
+            namespace,
+            terms,
+            query_vector,
+            filters,
+            limit,
+        );
+    }
+    drop(snapshot);
+    drop(reader);
+
+    // Preserve legacy upgrade-on-first-use. Release the reader before opening
+    // a writer and perform the actual retrieval in a newly pinned snapshot.
+    let mut migration_db = open(runtime)?;
+    ensure_schema(&mut migration_db)?;
+    drop(migration_db);
+    let mut reader = open_read_only(runtime)?;
+    let snapshot = reader.transaction()?;
+    search_in_snapshot(
+        &snapshot,
+        runtime,
+        namespace,
+        terms,
+        query_vector,
+        filters,
+        limit,
+    )
+}
+
+pub(super) fn search_in_snapshot(
+    db: &Connection,
+    runtime: &KbRuntime,
+    namespace: &str,
+    terms: &[String],
+    query_vector: &[f32],
+    filters: SearchFilters<'_>,
+    limit: usize,
+) -> Result<SearchCandidateSet> {
+    let mut index = load_namespace_header(db, &runtime.scope_user_key, namespace)?;
     let total_chunks = count_rows(
-        &db,
+        db,
         "kb_chunks",
         "owner_user_key = ?1 AND namespace = ?2",
         &runtime.scope_user_key,
@@ -45,9 +89,9 @@ pub(crate) fn load_search_candidates(
     let lexical_started = Instant::now();
     let (lexical_chunk_ids, lexical_degradation) = if terms.is_empty() {
         (Vec::new(), None)
-    } else if has_fts(&db)? {
+    } else if has_fts(db)? {
         match fts_candidate_chunk_ids(
-            &db,
+            db,
             &runtime.scope_user_key,
             namespace,
             &source_prefix,
@@ -64,7 +108,7 @@ pub(crate) fn load_search_candidates(
     let lexical_latency_ms = elapsed_ms(lexical_started);
     let semantic_started = Instant::now();
     let semantic_candidates = semantic_candidate_scores(
-        &db,
+        db,
         &runtime.scope_user_key,
         namespace,
         query_vector,
@@ -103,7 +147,7 @@ pub(crate) fn load_search_candidates(
         (true, true) => "no_match",
     };
     let materialization_started = Instant::now();
-    index.chunks = load_chunks_by_ids(&db, &runtime.scope_user_key, namespace, &chunk_ids)?;
+    index.chunks = load_chunks_by_ids(db, &runtime.scope_user_key, namespace, &chunk_ids)?;
     let document_paths = index
         .chunks
         .iter()
@@ -111,7 +155,7 @@ pub(crate) fn load_search_candidates(
         .collect::<HashSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    index.docs = load_documents_by_paths(&db, &runtime.scope_user_key, namespace, &document_paths)?;
+    index.docs = load_documents_by_paths(db, &runtime.scope_user_key, namespace, &document_paths)?;
     let materialization_latency_ms = elapsed_ms(materialization_started);
     Ok(SearchCandidateSet {
         index,

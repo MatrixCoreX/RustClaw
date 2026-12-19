@@ -13,8 +13,9 @@ use super::{
     eligible_for_capability_result_synthesis, has_companion_user_delivery_artifacts,
     normalize_transcript_script_for_language, normalized_transcript_language,
     pending_transcript_review, safe_transcript_filename, scheduled_terminal_step_is_synthesizable,
-    selected_evidence_ids_are_valid, split_transcript_chunks, synthesis_evidence_catalog,
-    transcript_review_contract, FALLBACK_TRANSCRIPT_REVISION_CHUNK_CHARS, MAX_RESULT_JSON_CHARS,
+    selected_evidence_ids_are_valid, selected_retrieval_evidence_is_current,
+    split_transcript_chunks, synthesis_evidence_catalog, transcript_review_contract,
+    FALLBACK_TRANSCRIPT_REVISION_CHUNK_CHARS, MAX_RESULT_JSON_CHARS,
 };
 use crate::agent_engine::{AgentRunContext, LoopState};
 
@@ -1744,6 +1745,12 @@ fn retrieval_evidence_catalog_rejects_forged_ids_and_appends_runtime_citations()
         &catalog,
         &[result.canonical_evidence_identity().evidence_id]
     ));
+    assert!(selected_retrieval_evidence_is_current(
+        &state,
+        &task,
+        &catalog,
+        std::slice::from_ref(&evidence_id),
+    ));
     let cited = append_selected_retrieval_citations(
         "Grounded answer.".to_string(),
         &catalog,
@@ -1766,6 +1773,13 @@ fn retrieval_evidence_catalog_rejects_forged_ids_and_appends_runtime_citations()
         )
         .unwrap();
     }
+    // A model can return an ID that was valid when its request was sent.
+    assert!(!selected_retrieval_evidence_is_current(
+        &state,
+        &task,
+        &catalog,
+        std::slice::from_ref(&evidence_id),
+    ));
     let stale_catalog =
         synthesis_evidence_catalog(&state, &task, std::slice::from_ref(&result)).unwrap();
     assert_eq!(
