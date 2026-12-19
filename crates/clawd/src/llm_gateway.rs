@@ -224,12 +224,9 @@ pub(crate) fn classify_prompt_source(prompt_source: &str) -> &'static str {
     // 顺序很重要：更具体的匹配放前面，避免被宽泛规则吃掉。
     if s.contains("context_compaction") {
         "context_compaction"
-    } else if s.contains("plan_repair") {
+    } else if s.contains("plan_repair") || s.contains("native_plan_contract_repair") {
         "plan_repair"
-    } else if s.contains("native_action_protocol")
-        || s.contains("native_turn_context")
-        || s.contains("native_plan_contract_repair")
-    {
+    } else if s.contains("native_action_protocol") || s.contains("native_turn_context") {
         "plan"
     } else if s.contains("single_step_planner")
         || s.contains("single_plan_execution")

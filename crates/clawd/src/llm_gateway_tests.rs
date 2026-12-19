@@ -101,8 +101,10 @@ fn classify_prompt_source_uses_specific_classifier_labels() {
         "plan"
     );
     assert_eq!(
-        classify_prompt_source("inline:native_plan_contract_repair"),
-        "plan"
+        classify_prompt_source(
+            "layered:prompts/native_action_protocol.md+inline:native_plan_contract_repair"
+        ),
+        "plan_repair"
     );
 }
 

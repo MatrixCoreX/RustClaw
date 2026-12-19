@@ -412,6 +412,22 @@ fn native_respond_maps_free_text_contract_to_terminal_action() {
 }
 
 #[test]
+fn native_respond_without_line_count_preserves_multiline_code() {
+    let content = "```text\ncode\n\nmore code\n```";
+    let mut call = respond_call(json!({
+        "shape": "free_text",
+        "content": content,
+    }));
+    call.arguments
+        .as_object_mut()
+        .unwrap()
+        .remove("exact_visible_line_count");
+    let actions = actions_from_native_turn(&turn(vec![call], ""), &callable_capabilities())
+        .expect("an unconstrained response need not count its lines");
+    assert!(matches!(&actions[0], AgentAction::Respond {content: answer} if answer == content));
+}
+
+#[test]
 fn native_respond_enforces_model_selected_exact_visible_line_count() {
     let actions = actions_from_native_turn(
         &turn(
