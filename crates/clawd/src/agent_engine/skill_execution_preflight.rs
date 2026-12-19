@@ -1039,6 +1039,13 @@ pub(super) fn preflight_failure_metadata(err: &str) -> PreflightFailureMetadata 
             retry_instruction,
         };
     }
+    if error_code == "skill_policy_denied" {
+        return PreflightFailureMetadata {
+            reason: "skill_policy_denied",
+            error_code,
+            retry_instruction: "tools_policy=hard_deny;retry_same_policy=false;approval_eligible=false;retain_prior_evidence=true".to_string(),
+        };
+    }
     if error_code == "sandbox_policy_denied" {
         return PreflightFailureMetadata {
             reason: "sandbox_policy_denied",

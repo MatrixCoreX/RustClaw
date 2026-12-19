@@ -879,18 +879,7 @@ pub(crate) fn canonical_skill_name(name: &str) -> &str {
 }
 
 fn task_tools_allowed(state: &AppState, task: Option<&ClaimedTask>, tokens: &[&str]) -> bool {
-    let identity = match task.and_then(|task| task.user_key.as_deref()) {
-        Some(key) => match crate::resolve_auth_identity_by_key(state, key) {
-            Ok(Some(identity)) => Some(identity),
-            _ => return false,
-        },
-        None => None,
-    };
-    state.skill_rt.tools_policy.allowed_for_identity(
-        tokens,
-        state.core.active_provider_type.as_deref(),
-        identity.as_ref(),
-    )
+    TaskToolAccess::resolve(state, task).allows_tokens(tokens)
 }
 
 fn current_task_auth_role(state: &AppState, task: &ClaimedTask) -> Option<String> {

@@ -41,9 +41,11 @@ fn task() -> crate::ClaimedTask {
 }
 
 fn state() -> crate::AppState {
-    crate::AppState::test_default_with_fixture_provider()
+    let state = crate::AppState::test_default_with_fixture_provider()
         .with_prompt_layers_installed()
-        .with_real_skill_registry()
+        .with_real_skill_registry();
+    state.seed_test_auth_identity(task().user_key.as_deref().unwrap(), "admin");
+    state
 }
 
 #[test]
@@ -78,6 +80,7 @@ fn task_list_defaults_do_not_promote_an_unrequested_detail_fetch() {
 fn state_with_all_bundled_skills_enabled() -> crate::AppState {
     let state =
         crate::AppState::test_default_with_fixture_provider().with_prompt_layers_installed();
+    state.seed_test_auth_identity(task().user_key.as_deref().unwrap(), "admin");
     let registry_path = state
         .skill_rt
         .workspace_root

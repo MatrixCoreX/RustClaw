@@ -273,6 +273,7 @@ pub(crate) fn planner_callable_capability_names_for_task_with_mcp(
     task: &ClaimedTask,
     loaded_mcp_capabilities: &BTreeSet<String>,
 ) -> Vec<String> {
+    let access = crate::skills::TaskToolAccess::resolve(state, Some(task));
     let mut names = BTreeSet::new();
     if let Some(registry) = state.get_skills_registry() {
         for skill in state.planner_available_skills_for_task(task) {
@@ -280,6 +281,7 @@ pub(crate) fn planner_callable_capability_names_for_task_with_mcp(
                 registry
                     .planner_exposed_capabilities(&skill)
                     .into_iter()
+                    .filter(|mapping| access.allows(&skill, Some(&mapping.name)))
                     .map(|mapping| mapping.name.clone()),
             );
         }
@@ -368,6 +370,7 @@ pub(crate) fn planner_loadable_capability_group_members_for_task(
     let Some(registry) = state.get_skills_registry() else {
         return BTreeMap::new();
     };
+    let access = crate::skills::TaskToolAccess::resolve(state, Some(task));
     let mut skills = state.planner_available_skills_for_task(task);
     skills.sort();
     let loadable_skills = skills
@@ -376,7 +379,10 @@ pub(crate) fn planner_loadable_capability_group_members_for_task(
             registry.get(skill).is_some_and(|entry| {
                 !entry.planner_eager_load
                     && !loaded_skills.contains(skill)
-                    && !entry.planner_capabilities.is_empty()
+                    && registry
+                        .planner_exposed_capabilities(skill)
+                        .into_iter()
+                        .any(|mapping| access.allows(skill, Some(&mapping.name)))
             })
         })
         .collect::<Vec<_>>();
@@ -431,6 +437,7 @@ fn planner_native_capability_groups_for_task_filtered(
     loaded_skills: Option<&BTreeSet<String>>,
 ) -> Vec<PlannerNativeCapabilityGroup> {
     let allowed = child_allowed_capabilities(state, task);
+    let access = crate::skills::TaskToolAccess::resolve(state, Some(task));
     let mut skills = state.planner_available_skills_for_task(task);
     skills.sort();
     let mut used_tool_names = BTreeSet::new();
@@ -457,6 +464,7 @@ fn planner_native_capability_groups_for_task_filtered(
             .filter(|mapping| {
                 let name = mapping.name.trim();
                 !name.is_empty()
+                    && access.allows(&skill, Some(name))
                     && allowed
                         .as_ref()
                         .is_none_or(|allowed| allowed.contains(name))
@@ -677,6 +685,7 @@ fn build_capability_map_for_task_with_scope(
         "task_execution_policy_v1={}",
         execution_policy.to_machine_json()
     );
+    let access = crate::skills::TaskToolAccess::resolve(state, Some(task));
     let all_visible = state.planner_visible_skills_for_task(task);
     let visible = state.planner_available_skills_for_task(task);
     let available_set = visible.iter().cloned().collect::<BTreeSet<_>>();
@@ -706,6 +715,7 @@ fn build_capability_map_for_task_with_scope(
                 registry
                     .planner_exposed_capabilities(skill)
                     .into_iter()
+                    .filter(|mapping| access.allows(skill, Some(&mapping.name)))
                     .map(|mapping| mapping.name.clone()),
             );
         }
@@ -735,10 +745,7 @@ fn build_capability_map_for_task_with_scope(
                 .planner_kind(skill)
                 .unwrap_or(PlannerCapabilityKind::Skill);
             for mapping in registry.planner_exposed_capabilities(skill) {
-                if allowed_child_capabilities
-                    .as_ref()
-                    .is_some_and(|allowed| !allowed.contains(&mapping.name))
-                {
+                if !callable_capabilities.contains(&mapping.name) {
                     continue;
                 }
                 grouped
@@ -799,12 +806,11 @@ fn build_capability_map_for_task_with_scope(
                 let Some(entry) = registry.get(skill) else {
                     continue;
                 };
-                if allowed_child_capabilities.as_ref().is_some_and(|allowed| {
-                    !registry
-                        .planner_exposed_capabilities(skill)
-                        .into_iter()
-                        .any(|mapping| allowed.contains(&mapping.name))
-                }) {
+                if !registry
+                    .planner_exposed_capabilities(skill)
+                    .into_iter()
+                    .any(|mapping| callable_capabilities.contains(&mapping.name))
+                {
                     continue;
                 }
                 let aliases = entry
@@ -842,11 +848,7 @@ fn build_capability_map_for_task_with_scope(
                 let planner_capability_tokens = registry
                     .planner_exposed_capabilities(skill)
                     .into_iter()
-                    .filter(|mapping| {
-                        allowed_child_capabilities
-                            .as_ref()
-                            .is_none_or(|allowed| allowed.contains(&mapping.name))
-                    })
+                    .filter(|mapping| callable_capabilities.contains(&mapping.name))
                     .map(planner_capability_hint)
                     .take(12)
                     .collect::<Vec<_>>();

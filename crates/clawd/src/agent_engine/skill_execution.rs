@@ -1208,6 +1208,35 @@ pub(super) async fn execute_prepared_skill_action(
             action_trace_kind,
         );
     }
+    // An unavailable action can be proposed by a stale plan or on resume.
+    // Preserve prior effects and let the planner close out using their receipts.
+    if crate::skills::ensure_task_skill_access(state, task, normalized_skill, &exec_args).is_err() {
+        let error = crate::skills::structured_skill_error_from_parts(
+            normalized_skill,
+            "skill_policy_denied",
+            "skill_policy_denied",
+            Some(std::env::consts::OS),
+            Some(serde_json::json!({
+                "reason_code": "skill_policy_denied",
+                "message_key": "clawd.execution.skill_policy_denied",
+                "failure_phase": "pre_dispatch",
+                "side_effect_applied": false,
+                "retryable": false,
+                "decision": crate::policy_decision::PolicyDecision::Deny.as_token(),
+            })),
+        );
+        return handle_preflight_argument_failure(
+            state,
+            task,
+            loop_state,
+            global_step,
+            step_in_round,
+            normalized_skill,
+            classification_args,
+            &error,
+            action_trace_kind,
+        );
+    }
     // An approval cannot override the host's sandbox denial. Record the
     // rejected dispatch with its actual step ID before considering approval.
     if let Some(error) =

@@ -1,17 +1,55 @@
+/// One resolution per catalog projection. Dispatch always resolves again, so a
+/// cached schema or a permission change cannot authorize an operation.
+pub(crate) struct TaskToolAccess<'a> {
+    state: &'a AppState,
+    actor: Result<Option<claw_core::types::AuthIdentity>, ()>,
+}
+
+impl<'a> TaskToolAccess<'a> {
+    pub(crate) fn resolve(state: &'a AppState, task: Option<&ClaimedTask>) -> Self {
+        let actor = task
+            .and_then(|t| t.user_key.as_deref())
+            .map(|key| {
+                crate::resolve_auth_identity_by_key(state, key)
+                    .ok()
+                    .flatten()
+                    .ok_or(())
+            })
+            .transpose();
+        Self { state, actor }
+    }
+
+    fn allows_tokens(&self, tokens: &[&str]) -> bool {
+        let Ok(actor) = &self.actor else {
+            return false;
+        };
+        self.state.skill_rt.tools_policy.allowed_for_identity(
+            tokens,
+            self.state.core.active_provider_type.as_deref(),
+            actor.as_ref(),
+        )
+    }
+
+    pub(crate) fn allows(&self, skill: &str, capability: Option<&str>) -> bool {
+        let skill_token = format!("skill:{skill}");
+        match capability {
+            Some(name) => self.allows_tokens(&[&skill_token, &format!("capability:{name}")]),
+            None => self.allows_tokens(&[&skill_token]),
+        }
+    }
+}
+
 pub(crate) fn ensure_task_skill_access(
     state: &AppState,
     task: &ClaimedTask,
     skill_name: &str,
     args: &Value,
 ) -> Result<(), String> {
-    let policy_token = format!("skill:{skill_name}");
-    let capability_policy_token = action_scoped_planner_mapping(state, skill_name, args)
-        .map(|mapping| format!("capability:{}", mapping.name));
-    let mut policy_tokens = vec![policy_token.as_str()];
-    if let Some(capability_policy_token) = capability_policy_token.as_deref() {
-        policy_tokens.push(capability_policy_token);
-    }
-    if !task_tools_allowed(state, Some(task), &policy_tokens) {
+    let mapping = action_scoped_planner_mapping(state, skill_name, args);
+    if !TaskToolAccess::resolve(state, Some(task))
+        .allows(skill_name, mapping.as_ref().map(|m| m.name.as_str()))
+    {
+        let policy_token = format!("skill:{skill_name}");
         let observed_facts = vec![
             format!("skill: {skill_name}"),
             format!("policy_token: {policy_token}"),

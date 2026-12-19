@@ -51,7 +51,8 @@ fn write_command_hook(
     format!("sha256:{:x}", Sha256::digest(body.as_bytes()))
 }
 
-fn claimed_task() -> crate::ClaimedTask {
+fn claimed_task(state: &crate::AppState) -> crate::ClaimedTask {
+    state.seed_test_auth_identity("test-key", "user");
     crate::ClaimedTask {
         claim_attempt: 0,
         task_id: "task-skill-exec".to_string(),
@@ -114,7 +115,7 @@ failure_policy = "deny"
     .expect("write agent guard");
     let mut state = super::tests::test_state();
     state.skill_rt.workspace_root = temp.path.clone();
-    let task = claimed_task();
+    let task = claimed_task(&state);
     let mut loop_state = super::LoopState::new();
     let exec_args = json!({"action": "read_text", "path": "README.md"});
     let action = crate::AgentAction::CallTool {
@@ -260,7 +261,7 @@ failure_policy = "deny"
     .expect("write agent guard");
     let mut state = super::tests::test_state();
     state.skill_rt.workspace_root = temp.path.clone();
-    let task = claimed_task();
+    let task = claimed_task(&state);
     let mut loop_state = super::LoopState::new();
     let exec_args = json!({"action": "read_text", "path": "README.md"});
     let action = crate::AgentAction::CallTool {
@@ -354,7 +355,7 @@ failure_policy = "deny"
     .expect("write agent guard");
     let mut state = super::tests::test_state();
     state.skill_rt.workspace_root = temp.path.clone();
-    let task = claimed_task();
+    let task = claimed_task(&state);
     let mut loop_state = super::LoopState::new();
 
     super::record_post_tool_use_hook_observations(
@@ -415,7 +416,7 @@ failure_policy = "deny"
     .expect("write agent guard");
     let mut state = super::tests::test_state();
     state.skill_rt.workspace_root = temp.path.clone();
-    let task = claimed_task();
+    let task = claimed_task(&state);
     let mut loop_state = super::LoopState::new();
 
     let evaluation = super::record_permission_request_hook(
@@ -478,7 +479,7 @@ failure_policy = "deny"
     .expect("write agent guard");
     let mut state = super::tests::test_state();
     state.skill_rt.workspace_root = temp.path.clone();
-    let task = claimed_task();
+    let task = claimed_task(&state);
 
     let (_text, resume_context) = crate::agent_engine::build_confirmation_required_resume_context(
         &state,

@@ -5,6 +5,20 @@ use claw_core::skill_registry::{
 };
 use std::path::Path;
 
+// Schema inventory tests need the entire registry, including administrator tools.
+fn full_catalog_state() -> crate::AppState {
+    let mut state = crate::AppState::test_default_with_fixture_provider()
+        .with_prompt_layers_installed()
+        .with_real_skill_registry();
+    let config = claw_core::config::ToolsConfig {
+        access_profile: "full".into(),
+        ..Default::default()
+    };
+    state.skill_rt.tools_policy =
+        std::sync::Arc::new(crate::ToolsPolicy::from_config(&config).unwrap());
+    state
+}
+
 fn task_with_payload(user_key: Option<&str>, payload: serde_json::Value) -> crate::ClaimedTask {
     crate::ClaimedTask {
         claim_attempt: 0,
@@ -334,9 +348,7 @@ fn real_config_native_schemas_preserve_nonempty_and_nested_read_contracts() {
 
 #[test]
 fn task_plan_native_schema_and_description_expose_stable_nested_ids() {
-    let state = crate::AppState::test_default_with_fixture_provider()
-        .with_prompt_layers_installed()
-        .with_real_skill_registry();
+    let state = full_catalog_state();
     let task = crate::ClaimedTask {
         claim_attempt: 0,
         task_id: "task-plan-native-schema-contract".to_string(),
@@ -376,9 +388,7 @@ fn task_plan_native_schema_and_description_expose_stable_nested_ids() {
 
 #[test]
 fn subagent_native_schemas_bind_roles_from_runtime_policy() {
-    let state = crate::AppState::test_default_with_fixture_provider()
-        .with_prompt_layers_installed()
-        .with_real_skill_registry();
+    let state = full_catalog_state();
     let task = crate::ClaimedTask {
         claim_attempt: 0,
         task_id: "subagent-native-role-schema".to_string(),
@@ -426,9 +436,7 @@ fn subagent_native_schemas_bind_roles_from_runtime_policy() {
 
 #[test]
 fn native_capability_groups_expose_distinct_registry_tools() {
-    let state = crate::AppState::test_default_with_fixture_provider()
-        .with_prompt_layers_installed()
-        .with_real_skill_registry();
+    let state = full_catalog_state();
     let task = crate::ClaimedTask {
         claim_attempt: 0,
         task_id: "native-capability-groups".to_string(),
@@ -499,9 +507,7 @@ fn native_capability_groups_expose_distinct_registry_tools() {
 
 #[test]
 fn disclosed_native_groups_keep_core_eager_and_domain_groups_loadable() {
-    let state = crate::AppState::test_default_with_fixture_provider()
-        .with_prompt_layers_installed()
-        .with_real_skill_registry();
+    let state = full_catalog_state();
     let task = crate::ClaimedTask {
         claim_attempt: 0,
         task_id: "native-capability-disclosure".to_string(),
@@ -656,9 +662,7 @@ fn deferred_knowledge_base_loading_preserves_all_authorized_contracts() {
 
 #[test]
 fn scoped_text_catalog_discloses_only_active_groups_and_loader_tokens() {
-    let state = crate::AppState::test_default_with_fixture_provider()
-        .with_prompt_layers_installed()
-        .with_real_skill_registry();
+    let state = full_catalog_state();
     let task = crate::ClaimedTask {
         claim_attempt: 0,
         task_id: "scoped-text-capability-catalog".to_string(),
@@ -802,9 +806,7 @@ fn authenticated_admin_yolo_capability_map_keeps_configured_network_boundary() {
 
 #[test]
 fn task_callable_catalog_exposes_capabilities_not_execution_skill_names() {
-    let state = crate::AppState::test_default_with_fixture_provider()
-        .with_prompt_layers_installed()
-        .with_real_skill_registry();
+    let state = full_catalog_state();
     let task = crate::ClaimedTask {
         claim_attempt: 0,
         task_id: "callable-capability-catalog".to_string(),
@@ -835,9 +837,7 @@ fn task_callable_catalog_exposes_capabilities_not_execution_skill_names() {
 
 #[test]
 fn child_task_catalog_exposes_only_contract_allowed_capabilities() {
-    let state = crate::AppState::test_default_with_fixture_provider()
-        .with_prompt_layers_installed()
-        .with_real_skill_registry();
+    let state = full_catalog_state();
     let task = crate::ClaimedTask {
         claim_attempt: 0,
         task_id: "child-capability-catalog".to_string(),
@@ -894,9 +894,7 @@ fn child_task_catalog_exposes_only_contract_allowed_capabilities() {
 
 #[test]
 fn scoped_single_leaf_uses_capability_identity_and_direct_argument_schema() {
-    let state = crate::AppState::test_default_with_fixture_provider()
-        .with_prompt_layers_installed()
-        .with_real_skill_registry();
+    let state = full_catalog_state();
     let task = crate::ClaimedTask {
         claim_attempt: 0,
         task_id: "scoped-leaf".into(),
@@ -926,4 +924,46 @@ fn scoped_single_leaf_uses_capability_identity_and_direct_argument_schema() {
         planner_callable_capability_names_for_task(&state, &task),
         vec!["filesystem.read_text_range"]
     );
+}
+
+#[test]
+fn planner_access_matches_execution_for_authenticated_profiles_and_invalid_keys() {
+    let state = crate::AppState::test_default_with_fixture_provider()
+        .with_prompt_layers_installed()
+        .with_real_skill_registry();
+    for (key, role, permitted) in [
+        ("fixture-standard", Some("user"), false),
+        ("fixture-admin", Some("admin"), true),
+        ("fixture-unknown", None, false),
+    ] {
+        if let Some(role) = role {
+            state.seed_test_auth_identity(key, role);
+        }
+        let task = task_with_payload(Some(key), serde_json::json!({}));
+        let names = planner_callable_capability_names_for_task(&state, &task);
+        let native = planner_native_capability_groups_for_task(&state, &task);
+        let compact = build_compact_capability_map_for_task(&state, &task);
+        assert_eq!(names.iter().any(|name| name == "task.plan_read"), permitted);
+        assert_eq!(
+            native.iter().any(|group| group.skill_name == "task_plan"),
+            permitted
+        );
+        assert_eq!(compact.contains("task.plan_read"), permitted);
+        assert_eq!(
+            crate::skills::ensure_task_skill_access(
+                &state,
+                &task,
+                "task_plan",
+                &serde_json::json!({"action":"read_plan"})
+            )
+            .is_ok(),
+            permitted
+        );
+        assert_eq!(
+            names
+                .iter()
+                .any(|name| name == "filesystem.read_text_range"),
+            role.is_some()
+        );
+    }
 }

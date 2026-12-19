@@ -47,16 +47,18 @@ fn planner_available_skills_for_task_scoped(
     skill_scope: Option<&BTreeSet<String>>,
 ) -> Vec<String> {
     let mut enabled = state.planner_available_skills_for_task(task);
-    if let Some(allowed) = crate::capability_map::child_allowed_capabilities(state, task) {
-        enabled.retain(|skill| {
-            state.skill_manifest(skill).is_some_and(|manifest| {
-                manifest
-                    .planner_capabilities
-                    .iter()
-                    .any(|capability| allowed.contains(&capability.name))
+    let allowed = crate::capability_map::child_allowed_capabilities(state, task);
+    let access = crate::skills::TaskToolAccess::resolve(state, Some(task));
+    enabled.retain(|skill| {
+        state.skill_manifest(skill).is_some_and(|manifest| {
+            manifest.planner_capabilities.iter().any(|capability| {
+                allowed
+                    .as_ref()
+                    .is_none_or(|names| names.contains(&capability.name))
+                    && access.allows(skill, Some(&capability.name))
             })
-        });
-    }
+        })
+    });
     if let Some(skill_scope) = skill_scope {
         enabled.retain(|skill| skill_scope.contains(skill));
     }
@@ -79,6 +81,8 @@ fn build_skill_playbooks_for_actions(
     actions: Option<&BTreeMap<String, BTreeSet<String>>>,
 ) -> SkillPlaybookBundle {
     let enabled = planner_available_skills_for_task_scoped(state, task, skill_scope);
+    let access = crate::skills::TaskToolAccess::resolve(state, Some(task));
+    let allowed = crate::capability_map::child_allowed_capabilities(state, task);
     let enabled_count = enabled.len();
     let agent_id = state.task_agent_id(task);
     info!(
@@ -126,6 +130,12 @@ fn build_skill_playbooks_for_actions(
         let metadata = state
             .skill_manifest(skill)
             .map(|mut manifest| {
+                manifest.planner_capabilities.retain(|capability| {
+                    allowed
+                        .as_ref()
+                        .is_none_or(|names| names.contains(&capability.name))
+                        && access.allows(skill, Some(&capability.name))
+                });
                 if narrowed {
                     manifest.planner_capabilities.retain(|capability| {
                         capability
