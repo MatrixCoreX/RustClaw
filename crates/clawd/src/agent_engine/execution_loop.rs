@@ -932,12 +932,15 @@ pub(super) async fn execute_actions_once(
     loop_state: &mut LoopState,
     policy: &AgentLoopGuardPolicy,
     agent_run_context: Option<&AgentRunContext>,
+    approved_continuation: Option<usize>,
 ) -> Result<RoundOutcome, String> {
     ensure_task_running(state, task)?;
     let enforced_actions = super::required_followups::enforce_required_followup(
         actions,
         &loop_state.capability_results,
     );
+    let approved_continuation = approved_continuation
+        .filter(|index| enforced_actions.is_none() && *index < policy.max_actions_per_turn.max(1));
     let owned_actions;
     let actions = if let Some((actions, observation)) = enforced_actions {
         info!(
@@ -972,22 +975,25 @@ pub(super) async fn execute_actions_once(
             no_progress: false,
         });
     }
-    if let Some(outcome) = try_execute_independent_read_batch(
-        state,
-        task,
-        goal,
-        user_text,
-        actions,
-        &round_steps,
-        loop_state,
-        policy,
-        agent_run_context,
-        &snapshot,
-        actionable_count,
-    )
-    .await?
-    {
-        return Ok(outcome);
+    // Replay must consume its pinned binding in sequence, never on a parallel clone.
+    if loop_state.checkpoint_action_replay.is_none() {
+        if let Some(outcome) = try_execute_independent_read_batch(
+            state,
+            task,
+            goal,
+            user_text,
+            actions,
+            &round_steps,
+            loop_state,
+            policy,
+            agent_run_context,
+            &snapshot,
+            actionable_count,
+        )
+        .await?
+        {
+            return Ok(outcome);
+        }
     }
     for (idx, action) in actions
         .iter()
@@ -1105,6 +1111,16 @@ pub(super) async fn execute_actions_once(
                     executed_limit,
                 )
             {
+                if approved_continuation == Some(idx + 1)
+                    && loop_state.checkpoint_action_replay.is_none()
+                    && loop_state.executed_step_results.last().is_some_and(|step| {
+                        step.step_id == format!("step_{global_step}") && step.is_ok()
+                    })
+                {
+                    // The next iteration still runs task control, budget, repeat,
+                    // sandbox and pre-tool policy checks for the approved action.
+                    continue;
+                }
                 info!(
                     "executor_action_batch_boundary task_id={} round={} step={} reason_code={} remaining={}",
                     task.task_id,

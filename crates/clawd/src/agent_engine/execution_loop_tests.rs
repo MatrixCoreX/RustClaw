@@ -48,6 +48,7 @@ fn sequential_execution_future_leaves_stack_space_for_cold_library_initializatio
         &mut loop_state,
         &policy,
         None,
+        None,
     );
     // Polling and nested cold library initialization also need space in a 4 MiB worker.
     assert!(

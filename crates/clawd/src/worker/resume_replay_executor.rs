@@ -152,19 +152,8 @@ async fn execute_scoped_seeded_agent_loop_dispatch_result(
             .map_err(|_| anyhow::anyhow!("checkpoint_action_output_contract_invalid"))?;
         let continuation_actions =
             parse_checkpoint_continuation_actions(stored_action.continuation_actions)?;
-        let request_envelope = json!({
-            "protocol": "agent.checkpoint_action.v1",
-            "task_id": claimed.task_id,
-            "checkpoint_id": claimed.checkpoint_id,
-            "action_ref": stored_action.action_ref,
-            "tool_or_skill": stored_action.tool_or_skill,
-            "args_keys": stored_action
-                .args
-                .as_object()
-                .map(|args| args.keys().cloned().collect::<Vec<_>>())
-                .unwrap_or_default(),
-        })
-        .to_string();
+        // The stored action seeds only the first round. All later planning,
+        // confirmation and answer validation must still see the user's request.
         let plan = crate::agent_engine::checkpoint_action_plan(
             &stored_action.tool_or_skill,
             &stored_action.action_ref,
@@ -176,7 +165,8 @@ async fn execute_scoped_seeded_agent_loop_dispatch_result(
         crate::agent_engine::run_agent_with_tools_seeded_direct_plan(
             state,
             &claimed.task,
-            &request_envelope,
+            &prepared_flow.prompt_with_memory_for_execution,
+            &prepared_flow.planner_user_request,
             agent_run_context,
             &replay_checkpoint,
             &initial_task_observations,

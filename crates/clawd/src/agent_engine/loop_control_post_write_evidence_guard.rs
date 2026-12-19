@@ -374,6 +374,7 @@ pub(super) async fn try_run_post_write_validation_reserve_recovery(
         loop_state,
         &recovery_policy,
         agent_run_context,
+        None,
     )
     .await;
     restore_terminal_publication_after_reserve(loop_state, deferred_publication);

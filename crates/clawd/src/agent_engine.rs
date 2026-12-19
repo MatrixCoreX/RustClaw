@@ -1407,7 +1407,8 @@ pub(crate) async fn run_agent_with_tools_direct_plan(
 pub(crate) async fn run_agent_with_tools_seeded_direct_plan(
     state: &AppState,
     task: &ClaimedTask,
-    request_envelope: &str,
+    goal: &str,
+    user_request: &str,
     agent_run_context: Option<AgentRunContext>,
     resume_checkpoint: &crate::task_lifecycle::TaskCheckpoint,
     initial_task_observations: &[Value],
@@ -1416,8 +1417,8 @@ pub(crate) async fn run_agent_with_tools_seeded_direct_plan(
     let result = run_agent_with_loop_seeded_direct_plan(
         state,
         task,
-        &initial_plan.goal,
-        request_envelope,
+        goal,
+        user_request,
         agent_run_context.as_ref(),
         resume_checkpoint,
         initial_plan,

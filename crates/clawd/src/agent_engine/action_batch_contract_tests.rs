@@ -219,3 +219,56 @@ fn unresolved_observation_reference_is_never_batchable() {
         Some("material_action_observed")
     );
 }
+
+#[test]
+fn approved_replay_requires_a_matching_concrete_step_after_independent_reads() {
+    let state = state_with_batch_registry();
+    let actions = vec![read("a.txt"), read("b.txt"), write("out.txt")];
+    let steps = actions
+        .iter()
+        .enumerate()
+        .map(|(i, action)| {
+            crate::plan_step_from_agent_action(
+                action,
+                format!("step_{}", i + 6),
+                vec![],
+                String::new(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let decision = serde_json::json!({"steps":[
+        {"step_id":"step_6","decision":"allow"},
+        {"step_id":"step_7","decision":"allow"},
+        {"step_id":"step_8","decision":"allow","approval_grant_consumed":true}
+    ]});
+    let approved = |actions: &[AgentAction], decision: &Value| {
+        approved_step_after_reads(&state, actions, &steps, decision)
+    };
+    assert_eq!(approved(&actions, &decision), Some(2));
+    assert_eq!(approved(&actions, &Value::Null), None);
+    assert_eq!(approved(&actions[..2], &decision), None);
+    for changed in [
+        serde_json::json!({"step_id":"step_7","decision":"allow","approval_grant_consumed":true}),
+        serde_json::json!({"step_id":"step_8","decision":"deny","approval_grant_consumed":true}),
+        serde_json::json!({"step_id":"step_8","decision":"allow","approval_grant_consumed":false}),
+    ] {
+        assert_eq!(
+            approved(&actions, &serde_json::json!({"steps":[changed]})),
+            None
+        );
+    }
+    assert_eq!(
+        approved(
+            &[read("a"), read("b"), write("{{step_6.output}}")],
+            &decision
+        ),
+        None
+    );
+    assert_eq!(
+        approved(&[read("a"), write("b"), write("out")], &decision),
+        None
+    );
+    let mut multiple = decision.clone();
+    multiple["steps"][0]["approval_grant_consumed"] = serde_json::json!(true);
+    assert_eq!(approved(&actions, &multiple), None);
+}

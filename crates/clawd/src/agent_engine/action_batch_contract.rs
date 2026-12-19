@@ -217,6 +217,49 @@ pub(super) fn planner_action_dependencies(
     dependencies
 }
 
+/// A consumed one-shot grant is tied to the verified plan. Returning to the
+/// planner after a leading read would discard that grant before its operation.
+/// Only bridge to the immediate, fully specified approved step. Never cross a
+/// mutation boundary or use a read result as a new argument under that grant.
+pub(super) fn approved_step_after_reads(
+    state: &AppState,
+    actions: &[AgentAction],
+    verified_steps: &[crate::PlanStep],
+    decision: &Value,
+) -> Option<usize> {
+    if actions.len() != verified_steps.len() {
+        return None;
+    }
+    let index = actions
+        .iter()
+        .take_while(|action| classify_action(state, action) == SameTurnActionClass::IndependentRead)
+        .count();
+    let next = actions.get(index)?;
+    if index == 0 || classify_action(state, next) != SameTurnActionClass::MaterialBoundary {
+        return None;
+    }
+    let step = verified_steps.get(index)?;
+    let AgentAction::CallCapability { args, .. } = next else {
+        return None;
+    };
+    if value_contains_runtime_reference(args) || value_contains_runtime_reference(&step.args) {
+        return None;
+    }
+    let permissions = decision.get("steps")?.as_array()?;
+    let mut approved = permissions.iter().filter(|entry| {
+        entry
+            .get("approval_grant_consumed")
+            .and_then(Value::as_bool)
+            == Some(true)
+    });
+    let entry = approved.next()?;
+    (approved.next().is_none()
+        && entry.get("step_id").and_then(Value::as_str) == Some(step.step_id.as_str())
+        && entry.get("decision").and_then(Value::as_str)
+            == Some(crate::policy_decision::PolicyDecision::Allow.as_token()))
+    .then_some(index)
+}
+
 pub(super) fn return_control_boundary_after_action(
     state: &AppState,
     actions: &[AgentAction],

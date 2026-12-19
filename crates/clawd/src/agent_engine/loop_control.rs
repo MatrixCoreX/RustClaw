@@ -1775,6 +1775,23 @@ async fn run_agent_round(
     loop_state.active_verified_actions = actions.clone();
     loop_state.active_action_conversation_relations =
         prepared_round.action_conversation_relations.clone();
+    let verified = &prepared_round.verify_result;
+    let approved_continuation = if initial_plan.is_some()
+        && loop_state.checkpoint_action_replay.is_some()
+        && verified.approved
+        && !verified.needs_confirmation
+        && verified.mode == crate::verifier::VerifyMode::Enforce
+        && verified.rewritten_steps.is_empty()
+    {
+        super::action_batch_contract::approved_step_after_reads(
+            state,
+            &actions,
+            &verified.approved_steps,
+            &verified.permission_decision,
+        )
+    } else {
+        None
+    };
     let execute_result = execute_actions_once(
         state,
         task,
@@ -1784,6 +1801,7 @@ async fn run_agent_round(
         loop_state,
         policy,
         agent_run_context,
+        approved_continuation,
     )
     .await;
     loop_state.verified_action_window_active = false;
