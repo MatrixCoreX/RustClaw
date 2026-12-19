@@ -1195,6 +1195,42 @@ fn ensure_config_mutation_allowed(
     ))
 }
 
+pub(crate) fn skill_sandbox_rejection(
+    state: &crate::AppState,
+    task: &crate::ClaimedTask,
+    skill_name: &str,
+    args: &Value,
+) -> Option<String> {
+    let reason_code =
+        crate::verifier::skill_sandbox_denial_reason(state, Some(task), skill_name, args)?;
+    let execution_policy = crate::task_execution_policy::effective_policy_for_task(state, task);
+    Some(structured_skill_error_from_parts(
+        skill_name,
+        "sandbox_policy_denied",
+        "sandbox_policy_denied",
+        Some(std::env::consts::OS),
+        Some(json!({
+            "reason_code": reason_code,
+            "message_key": "clawd.execution.sandbox_policy_denied",
+            "failure_phase": "pre_dispatch",
+            "side_effect_applied": false,
+            "retryable": false,
+            "decision": crate::policy_decision::PolicyDecision::Deny.as_token(),
+            "sandbox_mode": execution_policy.sandbox_mode.as_token(),
+            "sandbox_backend": state.skill_rt.tools_policy.sandbox_backend_token(),
+            "sandbox_backend_diagnostics": crate::process_sandbox::sandbox_backend_diagnostics(
+                state.skill_rt.tools_policy.sandbox_backend,
+                execution_policy.sandbox_mode,
+                crate::process_sandbox::ProcessNetworkPolicy::Deny,
+            ),
+            "approval_policy": execution_policy.approval_policy.as_token(),
+            "task_execution_policy": execution_policy.to_machine_json(),
+            "skill": skill_name,
+            "action": skill_action_token(args),
+        })),
+    ))
+}
+
 fn skill_action_token(args: &Value) -> Option<String> {
     args.as_object()
         .and_then(|obj| obj.get("action"))
@@ -1511,7 +1547,6 @@ pub(crate) async fn run_skill_with_runner_outcome_with_context(
         structured_skill_error_from_parts(skill_name, "workspace_scope_unavailable", "workspace_scope_unavailable",
             Some(std::env::consts::OS), Some(json!({"retryable":false,"failure_phase":"pre_dispatch","detail":error.to_string()}))))?;
     let state = scoped.as_ref().unwrap_or(state);
-    let execution_policy = crate::task_execution_policy::effective_policy_for_task(state, task);
     let mut skill_name = state.resolve_canonical_skill_name(skill_name);
     if skill_name.is_empty() {
         return Err("skill_name is empty".to_string());
@@ -1582,31 +1617,8 @@ pub(crate) async fn run_skill_with_runner_outcome_with_context(
             ],
         ));
     }
-    if let Some(reason_code) =
-        crate::verifier::skill_sandbox_denial_reason(state, Some(task), &skill_name, &args)
-    {
-        return Err(structured_skill_error_from_parts(
-            &skill_name,
-            "sandbox_policy_denied",
-            "sandbox_policy_denied",
-            Some(std::env::consts::OS),
-            Some(json!({
-                "reason_code": reason_code,
-                "message_key": "clawd.execution.sandbox_policy_denied",
-                "decision": crate::policy_decision::PolicyDecision::Deny.as_token(),
-                "sandbox_mode": execution_policy.sandbox_mode.as_token(),
-                "sandbox_backend": state.skill_rt.tools_policy.sandbox_backend_token(),
-                "sandbox_backend_diagnostics": crate::process_sandbox::sandbox_backend_diagnostics(
-                    state.skill_rt.tools_policy.sandbox_backend,
-                    execution_policy.sandbox_mode,
-                    crate::process_sandbox::ProcessNetworkPolicy::Deny,
-                ),
-                "approval_policy": execution_policy.approval_policy.as_token(),
-                "task_execution_policy": execution_policy.to_machine_json(),
-                "skill": skill_name,
-                "action": skill_action_token(&args),
-            })),
-        ));
+    if let Some(error) = skill_sandbox_rejection(state, task, &skill_name, &args) {
+        return Err(error);
     }
     ensure_config_mutation_allowed(state, task, &skill_name, &args)?;
 

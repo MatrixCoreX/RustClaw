@@ -360,6 +360,9 @@ async fn synthesize_model_capability_answer(
     ) {
         return Ok(None);
     }
+    if !selected_retrieval_evidence_is_current(state, task, &results, &parsed.used_evidence_ids) {
+        return Err(RETRIEVAL_EVIDENCE_STALE.into());
+    }
     answer = append_selected_retrieval_citations(answer, &results, &parsed.used_evidence_ids);
     Ok(Some(CapabilitySynthesis {
         answer,
@@ -1632,16 +1635,38 @@ fn append_selected_retrieval_citations(
     answer
 }
 
-fn retrieval_citation_map(catalog: &Value) -> BTreeMap<&str, String> {
-    let mut citations = BTreeMap::new();
-    for evidence in catalog
+pub(super) const RETRIEVAL_EVIDENCE_STALE: &str = "retrieval_evidence_stale";
+
+fn selected_retrieval_evidence_is_current(
+    state: &AppState,
+    task: &ClaimedTask,
+    catalog: &Value,
+    selected: &[String],
+) -> bool {
+    let selected = selected.iter().map(String::as_str).collect::<HashSet<_>>();
+    retrieval_citation_entries(catalog)
+        .filter(|evidence| {
+            evidence
+                .get("evidence_id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| selected.contains(id))
+        })
+        .all(|evidence| retrieval_evidence_is_current(state, task, evidence))
+}
+
+fn retrieval_citation_entries(catalog: &Value) -> impl Iterator<Item = &Value> {
+    catalog
         .get("entries")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|entry| entry.get("retrieval_evidence").and_then(Value::as_array))
         .flatten()
-    {
+}
+
+fn retrieval_citation_map(catalog: &Value) -> BTreeMap<&str, String> {
+    let mut citations = BTreeMap::new();
+    for evidence in retrieval_citation_entries(catalog) {
         if let (Some(evidence_id), Some(source_ref)) = (
             evidence.get("evidence_id").and_then(Value::as_str),
             evidence.get("source_ref").and_then(Value::as_str),
