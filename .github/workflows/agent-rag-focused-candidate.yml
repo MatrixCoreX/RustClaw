@@ -1,0 +1,70 @@
+name: Verify agent and knowledge retrieval candidate
+"on":
+  push:
+    branches: ["ci/agent-rag-focused-*"]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: "3"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e649ac1ba263352265e41003eab13c5dd755d24a
+      - name: Verify source identity
+        run: test "$(git rev-parse HEAD)" = e649ac1ba263352265e41003eab13c5dd755d24a
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - name: Run applicable static contracts
+        run: |
+          python3 scripts/check_no_policy_boundary_hard_reply.py
+          python3 scripts/check_answer_verifier_boundary.py
+          python3 scripts/check_rag_contracts.py
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config clang libclang-dev protobuf-compiler ripgrep bubblewrap
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: linux-runtime-read
+          prefix-key: v1-rust-cargo-profiles
+          env-vars: "CARGO CC CFLAGS CXX CMAKE RUST MACOSX_DEPLOYMENT_TARGET SDKROOT"
+          cache-targets: "false"
+          cache-directories: |
+            target/debug
+            target/release
+          cache-bin: "false"
+          cache-on-failure: "false"
+      - name: Exercise permission, delivery and response regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p clawd --bin clawd -- --list > "$RUNNER_TEMP/clawd-test-list.txt"
+          for test in command_permission_preview_uses_registered_exec_and_effective_task_policy sandbox_denial_records_failed_dispatch_before_confirmation native_respond_without_line_count_preserves_multiline_code native_respond_enforces_model_selected_exact_visible_line_count retrieval_evidence_catalog_rejects_forged_ids_and_appends_runtime_citations; do
+            rg -F "$test: test" "$RUNNER_TEMP/clawd-test-list.txt"
+            cargo test --locked -p clawd --bin clawd "$test" -- --test-threads=1
+          done
+          cargo test --locked -p clawd --bin clawd verifier::permission_tests -- --test-threads=2
+          cargo test --locked -p clawd --bin clawd llm_gateway::tests -- --test-threads=2
+          cargo test --locked -p clawd --bin clawd skill_execution::hook_policy_tests -- --test-threads=2
+      - name: Exercise the knowledge-base skill and scale fixture
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p kb-skill
+          cargo build --locked -p kb-skill
+          python3 scripts/retrieval_validation/run_rag_benchmark.py --skip-build --output "$RUNNER_TEMP/rag-smoke.json"
+          python3 scripts/retrieval_validation/run_rag_benchmark.py --skip-build --synthetic-chunks 10000 --output "$RUNNER_TEMP/rag-scale.json"
+      - name: Retain knowledge-base benchmark evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: agent-rag-focused-evidence
+          path: ${{ runner.temp }}/rag-*.json
+          retention-days: 5
