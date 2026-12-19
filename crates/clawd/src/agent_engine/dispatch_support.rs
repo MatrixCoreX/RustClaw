@@ -1108,7 +1108,10 @@ pub(super) async fn handle_synthesize_answer_action(
             if let Some(answer) = capability_synthesis_answer {
                 return Ok(answer);
             }
-            if transcript_review_required {
+            if transcript_review_required
+                || capability_synthesis_error.as_deref()
+                    == Some(super::capability_result_synthesis::RETRIEVAL_EVIDENCE_STALE)
+            {
                 return Err(capability_synthesis_error.unwrap_or_else(|| {
                     "transcript_revision_no_publishable_answer".to_string()
                 }));

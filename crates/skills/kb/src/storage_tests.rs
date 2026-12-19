@@ -1,5 +1,5 @@
 use super::database::{
-    integrity_check, storage_schema_is_current, table_exists, table_has_column,
+    integrity_check, open_read_only, storage_schema_is_current, table_exists, table_has_column,
     SCHEMA_V6_CUTOVER_MIGRATION_ID,
 };
 use super::namespace_index::insert_retrieval_row;
@@ -778,6 +778,54 @@ fn search_candidates_are_bounded_and_user_namespace_scoped() {
     assert_eq!(no_match.total_chunks, 3);
     assert_eq!(no_match.retrieval_mode, "no_match");
     assert!(no_match.index.chunks.is_empty());
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn search_snapshot_keeps_document_content_and_revision_together_after_write() {
+    let root = std::env::temp_dir().join(format!("kb-retrieval-snapshot-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let owner = "user:snapshot";
+    let runtime = runtime(&root, owner);
+    let first = snapshot(owner, "docs", &[("source.md", "needle prior")]);
+    save_namespace(&runtime, &first).expect("seed namespace");
+    let mut reader = open_read_only(&runtime).expect("open read-only search connection");
+    assert!(reader.is_readonly(rusqlite::DatabaseName::Main).unwrap());
+    let read_tx = reader.transaction().expect("pin read transaction");
+    let old_revision: i64 = read_tx
+        .query_row("SELECT revision FROM kb_namespaces", [], |row| row.get(0))
+        .unwrap();
+    let second = snapshot(owner, "docs", &[("source.md", "needle replacement")]);
+    save_namespace(&runtime, &second).expect("commit update while reader is pinned");
+
+    let terms = ["needle".to_string()];
+    let before = super::retrieval::search_in_snapshot(
+        &read_tx,
+        &runtime,
+        "docs",
+        &terms,
+        &[],
+        SearchFilters::default(),
+        8,
+    )
+    .expect("read original snapshot");
+    assert_eq!(before.index.revision, old_revision as u64);
+    assert_eq!(before.index.chunks[0].text, "needle prior");
+    assert_eq!(
+        before.index.docs["source.md"].content_sha256,
+        first.docs["source.md"].content_sha256
+    );
+    drop(read_tx);
+
+    let after = load_search_candidates(&runtime, "docs", &terms, &[], SearchFilters::default(), 8)
+        .expect("read committed replacement");
+    assert!(after.index.revision > before.index.revision);
+    assert_eq!(after.index.chunks[0].text, "needle replacement");
+    assert_eq!(
+        after.index.docs["source.md"].content_sha256,
+        second.docs["source.md"].content_sha256
+    );
+    drop(reader);
     let _ = fs::remove_dir_all(root);
 }
 

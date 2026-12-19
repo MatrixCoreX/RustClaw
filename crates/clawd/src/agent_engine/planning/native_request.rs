@@ -54,7 +54,6 @@ pub(super) fn native_planner_request(
                 "shape",
                 "content",
                 "exact_item_count",
-                "exact_visible_line_count",
                 "exact_field_count"
             ],
             "properties": {
@@ -128,7 +127,8 @@ pub(super) fn native_planner_request(
                     "type": "integer",
                     "minimum": 0,
                     "maximum": MAX_NATIVE_RESPONSE_ITEMS,
-                    "description": "For object and observed_object always use 0: these shapes deliver named JSON fields, not a scalar line. For free_text and list use the requested exact whole-answer newline-delimited line count, or 0 if unspecified. When nonzero emit no extra lines; put a required suffix in the final requested line; do not add a line unless the user explicitly requests an additional line. For list a nonzero value must equal exact_item_count."
+                    "default": 0,
+                    "description": "Omit unless the user explicitly requests an exact whole-answer line count. Code blocks and multiple paragraphs leave this field unspecified unless an exact line count was requested. For object and observed_object always use 0 or omit. If requested for free_text or list, use the requested newline-delimited count. When nonzero emit no extra lines; put a required suffix in the final requested line; do not add a line unless the user explicitly requests an additional line. For list a nonzero value must equal exact_item_count."
                 },
                 "fields": {
                     "type": "array",

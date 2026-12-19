@@ -36,12 +36,14 @@ pub(super) fn action_from_native_respond_call(
         ),
         None => None,
     };
-    let exact_visible_line_count = arguments
-        .get("exact_visible_line_count")
-        .and_then(Value::as_u64)
-        .and_then(|value| usize::try_from(value).ok())
-        .filter(|value| *value <= MAX_NATIVE_RESPONSE_ITEMS)
-        .ok_or_else(|| "native_respond_exact_visible_line_count_invalid".to_string())?;
+    let exact_visible_line_count = match arguments.get("exact_visible_line_count") {
+        None => 0,
+        Some(value) => value
+            .as_u64()
+            .and_then(|value| usize::try_from(value).ok())
+            .filter(|value| *value <= MAX_NATIVE_RESPONSE_ITEMS)
+            .ok_or_else(|| "native_respond_exact_visible_line_count_invalid".to_string())?,
+    };
     let fields = match arguments.get("fields") {
         Some(value) => value
             .as_array()

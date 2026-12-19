@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 
 use super::namespace_index::{legacy_document_digest, load_namespace_from, persist_namespace};
 use super::{
@@ -27,7 +27,7 @@ const DEFAULT_MAX_VECTORS_PER_OWNER: u64 = 1_000_000;
 const DEFAULT_MAX_DATABASE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const DEFAULT_MAX_ACTIVE_JOBS_PER_OWNER: u64 = 4;
 
-pub(super) fn open(runtime: &KbRuntime) -> Result<Connection> {
+fn validate_database_path(runtime: &KbRuntime) -> Result<()> {
     if !runtime.storage_database_path.is_absolute() {
         return Err(anyhow!("skill storage database path must be absolute"));
     }
@@ -39,6 +39,21 @@ pub(super) fn open(runtime: &KbRuntime) -> Result<Connection> {
     {
         return Err(anyhow!("skill storage database identity is invalid"));
     }
+    Ok(())
+}
+
+pub(super) fn open_read_only(runtime: &KbRuntime) -> Result<Connection> {
+    validate_database_path(runtime)?;
+    let db = Connection::open_with_flags(
+        &runtime.storage_database_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    configure_read_connection(&db, runtime)?;
+    Ok(db)
+}
+
+pub(super) fn open(runtime: &KbRuntime) -> Result<Connection> {
+    validate_database_path(runtime)?;
     let initialize_incremental_vacuum = fs::metadata(&runtime.storage_database_path)
         .map(|metadata| metadata.len() == 0)
         .unwrap_or(true);
@@ -51,9 +66,7 @@ pub(super) fn open(runtime: &KbRuntime) -> Result<Connection> {
             runtime.storage_database_path.display()
         )
     })?;
-    db.busy_timeout(Duration::from_millis(
-        runtime.storage_busy_timeout_ms.max(1),
-    ))?;
+    configure_read_connection(&db, runtime)?;
     if initialize_incremental_vacuum {
         db.pragma_update(None, "auto_vacuum", 2_i64)?;
     }
@@ -72,6 +85,13 @@ pub(super) fn open(runtime: &KbRuntime) -> Result<Connection> {
     };
     db.pragma_update(None, "wal_autocheckpoint", wal_autocheckpoint_pages)?;
     db.pragma_update(None, "journal_size_limit", journal_size_limit_bytes)?;
+    Ok(db)
+}
+
+fn configure_read_connection(db: &Connection, runtime: &KbRuntime) -> Result<()> {
+    db.busy_timeout(Duration::from_millis(
+        runtime.storage_busy_timeout_ms.max(1),
+    ))?;
     if let Some(cache_size_kib) = runtime.storage_cache_size_kib.filter(|value| *value > 0) {
         db.pragma_update(None, "cache_size", -(i64::from(cache_size_kib)))?;
     }
@@ -85,7 +105,7 @@ pub(super) fn open(runtime: &KbRuntime) -> Result<Connection> {
     if runtime.storage_temp_store.as_deref() == Some("file") {
         db.pragma_update(None, "temp_store", 1_i64)?;
     }
-    Ok(db)
+    Ok(())
 }
 
 pub(super) fn ensure_schema(db: &mut Connection) -> Result<()> {
