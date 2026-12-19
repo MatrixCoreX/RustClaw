@@ -74,18 +74,37 @@ pub(super) async fn pending_confirmation_resume_payload(
         == Some("pending");
     if pending_approval {
         if let Some((step, actions)) = pre_execution_confirmation_checkpoint_seed(&plan_steps) {
+            let target = match actions.first() {
+                Some(crate::AgentAction::CallCapability { capability, args }) => {
+                    crate::capability_resolver::checkpoint_capability_target(
+                        state, capability, args,
+                    )?
+                    .0
+                }
+                _ => step.skill.clone(),
+            };
+            // A read-only prefix may precede the confirmation step. Bind the
+            // exact set selected by the verifier, not just the first action.
+            let binding = crate::approval_grant::binding_for_confirmation_steps(
+                state,
+                &plan_steps,
+                &confirmation_step_ids,
+            )
+            .ok_or_else(|| "checkpoint_approval_binding_missing".to_string())?;
             loop_state.active_verified_actions = actions;
-            crate::agent_engine::publish_agent_loop_user_input_checkpoint_progress(
+            let published = crate::agent_engine::publish_agent_loop_user_input_checkpoint_progress(
                 state,
                 task,
                 loop_state,
                 "confirmation_required",
-                &step.skill,
+                &target,
                 &step.skill,
                 &step.args,
                 1,
-            )?;
+                Some(&binding),
+            );
             loop_state.active_verified_actions.clear();
+            published?;
         }
     }
     Ok(Some(response))

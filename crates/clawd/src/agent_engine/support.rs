@@ -1374,6 +1374,7 @@ pub(crate) fn publish_agent_loop_user_input_checkpoint_progress(
     action_ref: &str,
     args: &Value,
     step_in_round: usize,
+    verifier_approval: Option<&crate::approval_grant::ApprovalBinding>,
 ) -> Result<(), String> {
     if let Some(slice) = loop_state.task_budget_slice.as_mut() {
         slice.set_decision(crate::task_budget_contract::BudgetDecision::NeedsUser);
@@ -1409,15 +1410,18 @@ pub(crate) fn publish_agent_loop_user_input_checkpoint_progress(
     let continuation_actions = checkpoint_continuation_actions(loop_state, step_in_round)?;
     let execution_binding =
         crate::skills::checkpoint_skill_execution_binding(state, tool_or_skill)?;
-    let approval_binding = checkpoint_action_approval_binding(
-        state,
-        tool_or_skill,
-        action_ref,
-        args,
-        loop_state.total_steps_executed,
-        loop_state.output_contract.clone(),
-        continuation_actions.as_ref(),
-    )?;
+    let approval_binding = match verifier_approval {
+        Some(binding) => Some(checkpoint_approval_evidence(binding)),
+        None => checkpoint_action_approval_binding(
+            state,
+            tool_or_skill,
+            action_ref,
+            args,
+            loop_state.total_steps_executed,
+            loop_state.output_contract.clone(),
+            continuation_actions.as_ref(),
+        )?,
+    };
     repo::upsert_task_checkpoint_action(
         &state.core.db,
         &task.task_id,
@@ -1507,16 +1511,19 @@ fn checkpoint_action_approval_binding(
     };
     Ok(
         crate::approval_grant::binding_for_confirmation_steps(state, &plan.steps, &[first_step_id])
-            .map(|binding| {
-                json!({
-                    "schema_version": 1,
-                    "action_fingerprint": binding.action_fingerprint,
-                    "arguments_hash": binding.arguments_hash,
-                    "action_count": binding.action_count,
-                    "targets": binding.targets,
-                })
-            }),
+            .as_ref()
+            .map(checkpoint_approval_evidence),
     )
+}
+
+fn checkpoint_approval_evidence(binding: &crate::approval_grant::ApprovalBinding) -> Value {
+    json!({
+        "schema_version": 1,
+        "action_fingerprint": binding.action_fingerprint,
+        "arguments_hash": binding.arguments_hash,
+        "action_count": binding.action_count,
+        "targets": binding.targets,
+    })
 }
 
 pub(super) fn publish_agent_loop_mutation_reconciliation_checkpoint(

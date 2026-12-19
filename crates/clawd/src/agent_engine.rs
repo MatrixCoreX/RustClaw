@@ -1193,6 +1193,13 @@ pub(crate) async fn build_confirmation_required_resume_context(
         }
         _ => "resume_confirmation_required",
     };
+    // Only expose operation names, never the raw argument payload or completed
+    // observations, to the confirmation composer and its validator.
+    let approval_actions = steps
+        .iter()
+        .filter(|step| confirmation_step_ids.contains(&step.step_id))
+        .map(|step| step.skill.as_str())
+        .collect::<Vec<_>>();
     let contract = crate::fallback::UserResponseContract::verifier_gate(
         response_contract_kind,
         user_request,
@@ -1201,11 +1208,16 @@ pub(crate) async fn build_confirmation_required_resume_context(
         vec![
             json!({"verification_issue_kind": "confirmation_required"}).to_string(),
             json!({"remaining_steps_count": remaining_steps_count}).to_string(),
+            json!({"approval_actions": approval_actions, "prior_step_result_count": subtask_results.len()}).to_string(),
             json!({"needs_confirmation": confirmation_can_proceed}).to_string(),
             json!({"permission_hook_decision": permission_decision.as_token()}).to_string(),
             json!({"confirmation_detail_present": !detail.trim().is_empty()}).to_string(),
         ],
-        "brief_failure_with_continue_option",
+        if confirmation_can_proceed {
+            "one_short_confirmation_question"
+        } else {
+            "brief_failure"
+        },
         &language_hint,
     );
     let user_error = crate::fallback::compose_user_response_from_contract(

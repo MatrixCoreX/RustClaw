@@ -325,8 +325,13 @@ fn checkpoint_with_action_replay_binding(
         .and_then(|pending| pending.get("kind"))
         .and_then(Value::as_str)
         == Some("resource_admission_retry");
-    let runtime_action_ref = if resource_retry {
-        checkpoint_resource_runtime_action_ref(state, action)?
+    let verifier_confirmation = checkpoint
+        .boundary_context
+        .get("resume_reason")
+        .and_then(Value::as_str)
+        == Some("confirmation_required");
+    let runtime_action_ref = if resource_retry || verifier_confirmation {
+        checkpoint_runtime_action_ref(state, action)?
     } else {
         action.action_ref.clone()
     };
@@ -347,25 +352,20 @@ fn checkpoint_with_action_replay_binding(
     Ok(checkpoint)
 }
 
-fn checkpoint_resource_runtime_action_ref(
+fn checkpoint_runtime_action_ref(
     state: &AppState,
     action: &repo::TaskCheckpointAction,
 ) -> Result<String> {
-    let resolved = crate::capability_resolver::resolve_capability_action_for_state(
+    let (target, runtime_ref) = crate::capability_resolver::checkpoint_capability_target(
         state,
         &action.action_ref,
-        action.args.clone(),
+        &action.args,
     )
-    .ok_or_else(|| anyhow::anyhow!("checkpoint_action_capability_unavailable"))?;
-    let (tool_or_skill, args) = match resolved {
-        crate::AgentAction::CallTool { tool, args } => (tool, args),
-        crate::AgentAction::CallSkill { skill, args } => (skill, args),
-        _ => anyhow::bail!("checkpoint_action_capability_not_executable"),
-    };
-    if tool_or_skill != action.tool_or_skill {
+    .map_err(|error| anyhow::anyhow!(error))?;
+    if target != action.tool_or_skill {
         anyhow::bail!("checkpoint_action_resolved_target_changed");
     }
-    Ok(crate::agent_hooks::tool_action_ref(&tool_or_skill, &args))
+    Ok(runtime_ref)
 }
 
 fn checkpoint_replay_rejected_observation(

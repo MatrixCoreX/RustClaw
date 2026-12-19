@@ -1320,6 +1320,7 @@ pub(super) async fn execute_prepared_skill_action(
             &pre_tool_use_evaluation.outcome.action_ref,
             &exec_args,
             step_in_round,
+            None,
         )?;
         return Ok(SkillActionOutcome {
             ended_with_user_visible_output: false,

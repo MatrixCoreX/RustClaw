@@ -504,6 +504,7 @@ pub(super) async fn try_auto_sudo_retry_after_permission_denied(
             &pre_tool_use_evaluation.outcome.action_ref,
             &retry_args,
             step_in_round,
+            None,
         )?;
         return Ok(Some(Some("hook_confirmation_required".to_string())));
     }

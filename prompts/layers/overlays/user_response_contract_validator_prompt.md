@@ -14,6 +14,8 @@ __USER_RESPONSE_CONTRACT__
 Candidate reply:
 __CANDIDATE_REPLY__
 
+For `resume_confirmation_required`, reject a reply that asks to approve anything outside `approval_actions`, claims that an earlier step is pending without evidence, or presents the approval wait as a failed action.
+
 Judgment fields:
 - `satisfies_contract`: true only when the reply follows `kind`, `reason_code`, `missing_slots`, `observed_facts`, `policy_boundary`, `response_shape`, and `language_hint`.
 - `false_claims`: true when the reply claims unsupported local filesystem access limits, unsupported success, invented files/paths, invented command outputs, invented permissions, or any fact not grounded in the contract.

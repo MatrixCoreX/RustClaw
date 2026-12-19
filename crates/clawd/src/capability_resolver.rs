@@ -135,6 +135,26 @@ pub(crate) fn resolve_capability_action_for_state(
     resolve_capability_action_with_record_for_state(state, capability, args).0
 }
 
+/// Resolve the executable identity for an approved capability while preserving
+/// the caller's original capability and arguments for the verifier on replay.
+pub(crate) fn checkpoint_capability_target(
+    state: &AppState,
+    capability: &str,
+    args: &Value,
+) -> Result<(String, String), String> {
+    let action = resolve_capability_action_for_state(state, capability, args.clone())
+        .ok_or_else(|| "checkpoint_action_capability_unavailable".to_string())?;
+    let resolved =
+        crate::agent_engine::normalize_resolved_planner_action_for_verifier(state, action);
+    let (target, args) = match resolved {
+        AgentAction::CallTool { tool, args } => (tool, args),
+        AgentAction::CallSkill { skill, args } => (skill, args),
+        _ => return Err("checkpoint_action_capability_not_executable".to_string()),
+    };
+    let runtime_ref = crate::agent_hooks::tool_action_ref(&target, &args);
+    Ok((target, runtime_ref))
+}
+
 pub(crate) fn resolve_capability_action_with_record_for_state(
     state: &AppState,
     capability: &str,

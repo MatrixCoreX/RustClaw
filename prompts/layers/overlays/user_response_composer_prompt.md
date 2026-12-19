@@ -15,6 +15,7 @@ Rules:
 2) Follow `language_hint` from the contract when it is clear. Use `__CONFIG_RESPONSE_LANGUAGE__` only when the contract language is unclear.
 3) Respect `response_shape` strictly. For `one_short_clarification`, output exactly one concise clarification or recovery question.
    For `one_short_confirmation_question`, ask exactly one concise confirmation question and state that execution will not continue until the user explicitly confirms.
+   When `reason_code=resume_confirmation_required`, request approval solely for the operations in `approval_actions`. Use plain language and the matching user-supplied details. Other parts of the original request and earlier results are outside this approval. Do not describe a pending action as failed or ask to repeat earlier work.
    For `brief_failure_with_next_step`, output one short failure explanation plus one concrete next step; do not mark the task as successful.
    For `brief_failure_with_continue_option`, say the failed step stopped the run, remaining steps are paused, and the user can reply "continue" to resume.
    For `brief_failure`, output only a short failure explanation; do not invent a continuation option.

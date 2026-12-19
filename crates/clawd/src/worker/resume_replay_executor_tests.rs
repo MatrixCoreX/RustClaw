@@ -434,3 +434,77 @@ fn resource_replay_rebinds_capability_to_exact_runtime_action() {
         "browser.session_open"
     );
 }
+
+#[test]
+fn verifier_confirmation_replays_original_capability_against_the_pinned_executable() {
+    let state = crate::AppState::test_default_with_fixture_provider()
+        .with_prompt_layers_installed()
+        .with_real_skill_registry()
+        .with_seeded_db_schema();
+    state.seed_ask_task_row("replay-approved-action", 7, 11, r#"{"text":"verify"}"#);
+    let task = crate::repo::claim_next_task(&state).unwrap().unwrap();
+    let args = json!({"command":"python3 -m unittest discover","max_output_bytes":65536});
+    let capability = "system.run_command";
+    let (target, runtime_ref) =
+        crate::capability_resolver::checkpoint_capability_target(&state, capability, &args)
+            .unwrap();
+    assert_eq!(target, "run_cmd");
+    assert_eq!(runtime_ref, "run_cmd.exec");
+    let plan = crate::agent_engine::checkpoint_action_plan(
+        &target,
+        capability,
+        args.clone(),
+        0,
+        None,
+        vec![],
+    );
+    let binding = crate::approval_grant::binding_for_confirmation_steps(
+        &state,
+        &plan.steps,
+        &[plan.steps[0].step_id.clone()],
+    )
+    .unwrap();
+    let mut loop_state = crate::agent_engine::LoopState::new();
+    crate::agent_engine::publish_agent_loop_user_input_checkpoint_progress(
+        &state,
+        &task,
+        &mut loop_state,
+        "confirmation_required",
+        &target,
+        capability,
+        &args,
+        1,
+        Some(&binding),
+    )
+    .unwrap();
+    let checkpoint: crate::task_lifecycle::TaskCheckpoint =
+        serde_json::from_value(loop_state.task_checkpoint.unwrap()).unwrap();
+    let mut stored = crate::repo::load_task_checkpoint_action(
+        &state.core.db,
+        &task.task_id,
+        &checkpoint.checkpoint_id,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(stored.args, args);
+    assert_eq!(stored.action_ref, capability);
+    assert_eq!(stored.tool_or_skill, target);
+    assert_eq!(
+        stored.approval_binding.as_ref().unwrap()["arguments_hash"],
+        binding.arguments_hash
+    );
+    let execution = stored.execution_binding.as_ref().unwrap();
+    assert_eq!(execution["skill_name"], "run_cmd");
+    assert_eq!(execution["skill_kind"], "builtin");
+    let replay = checkpoint_with_action_replay_binding(&state, &checkpoint, &stored).unwrap();
+    let replay = &replay.boundary_context["checkpoint_action_replay"];
+    assert_eq!(replay["action_ref"], "run_cmd.exec");
+    assert_eq!(replay["capability_ref"], capability);
+    assert_eq!(replay["tool_or_skill"], "run_cmd");
+    stored.tool_or_skill = "another_tool".into();
+    let error = checkpoint_with_action_replay_binding(&state, &checkpoint, &stored).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "checkpoint_action_resolved_target_changed"
+    );
+}
