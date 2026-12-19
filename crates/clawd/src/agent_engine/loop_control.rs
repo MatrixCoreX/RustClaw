@@ -824,6 +824,14 @@ fn should_stop_for_observed_finalize(
 }
 
 fn coding_workflow_ready_for_model_finalization(loop_state: &LoopState) -> bool {
+    coding_workflow_verified(loop_state, false)
+}
+
+pub(super) fn latest_step_verified_change(loop_state: &LoopState) -> bool {
+    coding_workflow_verified(loop_state, true)
+}
+
+fn coding_workflow_verified(loop_state: &LoopState, require_latest: bool) -> bool {
     let mut journal = crate::task_journal::TaskJournal::for_task(
         "agent-loop-coding-finalization-probe",
         "ask",
@@ -869,6 +877,11 @@ fn coding_workflow_ready_for_model_finalization(loop_state: &LoopState) -> bool 
     let latest_check = workflow["latest_verification_step_ref"]
         .as_str()
         .and_then(step_position);
+    if require_latest
+        && latest_check.is_none_or(|index| index + 1 != loop_state.executed_step_results.len())
+    {
+        return false;
+    }
     if let Some(validation) = loop_state.latest_validation_result.as_ref() {
         if validation["verification_scope"] == "command" {
             let validation_position = validation["global_step"]

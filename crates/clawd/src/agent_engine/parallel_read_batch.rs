@@ -79,11 +79,7 @@ fn merge_child_read_state(target: &mut LoopState, baseline: &LoopState, child: &
         &baseline.history_compact,
         &child.history_compact,
     );
-    append_delta(
-        &mut target.attempt_ledger_entries,
-        &baseline.attempt_ledger_entries,
-        &child.attempt_ledger_entries,
-    );
+    super::attempt_ledger::merge_parallel_attempts(target, baseline, child);
     append_delta(
         &mut target.capability_results,
         &baseline.capability_results,

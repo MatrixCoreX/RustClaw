@@ -424,6 +424,17 @@ async fn handle_skill_step_success(
     if let Some(entry) = loop_state.attempt_ledger_entries.last_mut() {
         entry.execution_step_id = Some(step_execution.step_id.clone());
         entry.async_job_id = ledger_job_id;
+        if step_execution.is_ok()
+            && entry.async_job_id.is_none()
+            && entry.status == "ok"
+            && step_execution.skill == crate::skills::RUN_COMMAND_SKILL
+        {
+            entry.exit_code = step_execution
+                .output
+                .as_deref()
+                .and_then(|output| serde_json::from_str::<serde_json::Value>(output).ok())
+                .and_then(|value| value.get("exit_code")?.as_i64());
+        }
         if entry.async_job_id.is_some() {
             entry.status = "waiting".to_string();
             entry.why_not_satisfied = "async_job_pending".to_string();

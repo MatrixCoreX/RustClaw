@@ -128,6 +128,16 @@ fn post_write_validation_reserve_adds_missing_readbacks_before_latest_validation
     let actions =
         post_write_validation_reserve_actions(&state, &reply, &loop_state, 8, "prompt", None);
     assert_eq!(actions.len(), 3);
+    let waiting = reply.with_resume_context(json!({"approval_request":{"status":"pending"}}));
+    assert!(post_write_validation_reserve_actions(
+        &state,
+        &waiting,
+        &loop_state,
+        8,
+        "prompt",
+        None
+    )
+    .is_empty());
     match &actions[0] {
         AgentAction::CallTool { tool, args } => {
             assert_eq!(tool, "fs_basic");

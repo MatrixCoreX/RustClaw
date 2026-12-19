@@ -275,6 +275,31 @@ impl<'a> PlannerToolLibrary<'a> {
     }
 }
 
+fn verified_change_handoff(loop_state: &LoopState) -> Option<Value> {
+    let last = loop_state.executed_step_results.last()?;
+    let entry = loop_state.attempt_ledger_entries.last()?;
+    if entry.execution_step_id.as_deref() != Some(last.step_id.as_str())
+        || entry.status != "ok"
+        || entry.exit_code != Some(0)
+        || !last.is_ok()
+        || loop_state.pending_user_input_required
+        || loop_state
+            .capability_results
+            .last()
+            .is_some_and(|result| result.continuation.is_some())
+        || !super::loop_control::latest_step_verified_change(loop_state)
+    {
+        return None;
+    }
+    Some(json!({
+        "schema_version": 1,
+        "verification_status": "verified",
+        "scope": "observed_checks_after_latest_edit",
+        "next_step": "summarize",
+        "last_observed_step": last.step_id,
+    }))
+}
+
 pub(super) async fn plan_round_actions(
     state: &AppState,
     task: &ClaimedTask,
@@ -363,6 +388,11 @@ pub(super) async fn plan_round_actions(
             ("__RECENT_ASSISTANT_REPLIES__", &recent_assistant_replies),
         ],
     );
+    // A material result must return control to the planner. Give it the
+    // host's current validation verdict, including on the first resumed turn.
+    if let Some(handoff) = verified_change_handoff(loop_state) {
+        native_user_prompt.push_str(&format!("\n\nverified_change_handoff_v1={handoff}"));
+    }
     if let Some(budget) =
         super::skill_execution::child_task_execution_policy::planner_budget_context(
             state, task, loop_state,
@@ -1906,3 +1936,7 @@ mod required_literal_args_tests;
 #[cfg(test)]
 #[path = "planning/child_result_handoff_tests.rs"]
 mod child_result_handoff_tests;
+
+#[cfg(test)]
+#[path = "planning/verified_change_tests.rs"]
+mod verified_change_tests;

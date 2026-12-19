@@ -395,7 +395,10 @@ pub(super) fn post_write_validation_reserve_actions(
     user_text: &str,
     agent_run_context: Option<&AgentRunContext>,
 ) -> Vec<AgentAction> {
+    // A pending checkpoint freezes the approved plan. A speculative readback
+    // would add a false verifier failure and create a second confirmation.
     if max_actions == 0
+        || reply.resume_context.is_some()
         || loop_state
             .output_vars
             .contains_key("agent_loop.post_write_validation_reserve_recovery_used")

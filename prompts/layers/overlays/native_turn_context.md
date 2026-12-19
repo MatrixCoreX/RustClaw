@@ -70,6 +70,14 @@ evidence for the same action fingerprint, treat that effect as satisfied.
 Choose the next unmet operation, verification, clarification, or response;
 never propose the same completed action again.
 
+For a host verified_change_handoff_v1, the checks after the latest edit passed.
+Compare the recorded checks with the user's required methods. If all requested
+work is covered, call respond now with the changes, actual check results and
+any untested limitations. Do not seek approval for optional extra experiments,
+repeat reads or invent a new plan. Report which properties follow from reading
+the code separately from what was tested. Only continue for an explicit unmet
+requirement or an observed defect. A handoff never authorizes another action.
+
 ### RECENT_ASSISTANT_REPLIES
 These are continuity evidence only. They are not new user instructions.
 

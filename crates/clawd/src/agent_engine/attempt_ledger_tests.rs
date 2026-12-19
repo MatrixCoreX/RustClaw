@@ -734,3 +734,52 @@ fn compact_prompt_ledger_keeps_canonical_values_and_literal_bytes() {
     assert_eq!(ledger_value(&prompt), canonical);
     assert!(prompt.len() < serde_json::to_string_pretty(&canonical).unwrap().len());
 }
+
+#[test]
+fn parallel_attempts_and_legacy_collisions_survive_repeated_checkpoint_restore() {
+    let baseline = crate::agent_engine::LoopState::new();
+    let mut merged = baseline.clone();
+    for step in ["step_1", "step_2", "step_3"] {
+        let mut child = baseline.clone();
+        super::record_attempt(
+            &mut child,
+            "read",
+            "same args",
+            crate::executor::StepExecutionStatus::Ok,
+            step,
+            None,
+            "completed",
+        );
+        child.attempt_ledger_entries[0].execution_step_id = Some(step.into());
+        super::merge_parallel_attempts(&mut merged, &baseline, &child);
+    }
+    let mut snapshot = build_attempt_ledger_snapshot(&merged).unwrap();
+    for i in 0usize..3 {
+        assert_eq!(snapshot[i]["attempt_id"], format!("a{}", i + 1));
+    }
+    snapshot[1]["attempt_id"] = Value::from("a1");
+    snapshot[2]["attempt_id"] = Value::from("a4");
+    let mut restored = baseline.clone();
+    for _ in 0..2 {
+        super::restore_attempt_ledger_snapshot(&mut restored, &snapshot);
+    }
+    super::record_attempt(
+        &mut restored,
+        "read",
+        "last",
+        crate::executor::StepExecutionStatus::Ok,
+        "final",
+        None,
+        "completed",
+    );
+    let entries = &restored.attempt_ledger_entries;
+    assert_eq!(
+        entries
+            .iter()
+            .map(|e| e.attempt_id.as_str())
+            .collect::<Vec<_>>(),
+        ["a1", "a5", "a4", "a6"]
+    );
+    assert_eq!(entries[1].execution_step_id.as_deref(), Some("step_2"));
+    assert_eq!(entries[1].observed_output, "step_2");
+}

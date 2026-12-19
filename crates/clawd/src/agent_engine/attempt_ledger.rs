@@ -33,20 +33,10 @@ pub(crate) struct AttemptLedgerEntry {
     pub(super) provider_status: Option<Value>,
 }
 
-pub(super) fn restore_attempt_ledger_snapshot(loop_state: &mut LoopState, snapshot: &Value) {
-    let Ok(entries) = serde_json::from_value::<Vec<AttemptLedgerEntry>>(snapshot.clone()) else {
-        return;
-    };
-    for entry in entries {
-        if !loop_state
-            .attempt_ledger_entries
-            .iter()
-            .any(|existing| existing.attempt_id == entry.attempt_id)
-        {
-            loop_state.attempt_ledger_entries.push(entry);
-        }
-    }
-}
+#[path = "attempt_ledger_identity.rs"]
+mod identity;
+use identity::next_attempt_number;
+pub(super) use identity::{merge_parallel_attempts, restore_attempt_ledger_snapshot};
 
 pub(super) fn record_attempt(
     loop_state: &mut LoopState,
@@ -79,7 +69,10 @@ pub(super) fn record_attempt_with_retry_instruction(
     why_not_satisfied: &str,
     retry_instruction: Option<&str>,
 ) {
-    let attempt_id = format!("a{}", loop_state.attempt_ledger_entries.len() + 1);
+    let attempt_id = format!(
+        "a{}",
+        next_attempt_number(&loop_state.attempt_ledger_entries)
+    );
     let action_ref = action_ref(tool_or_skill);
     let args_fingerprint = args_fingerprint(&action_ref, args_summary);
     let failed = matches!(status, crate::executor::StepExecutionStatus::Error);

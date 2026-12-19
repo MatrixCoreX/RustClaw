@@ -399,3 +399,36 @@ fn approval_decision_protocol_is_closed_to_machine_tokens() {
     assert_eq!(ApprovalDecision::parse_token("approve"), None);
     assert_eq!(ApprovalDecision::parse_token("yes"), None);
 }
+
+#[test]
+fn pending_command_notice_never_substitutes_a_previous_command() {
+    let mut state = state_with_workspace_registry();
+    state.skill_rt.workspace_root =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut pending = step(json!({"command":"python3 -m unittest"}));
+    pending.skill = "system.run_command".into();
+    pending.action_type = "call_capability".into();
+    let mut prior = step(json!({"path":"src/lib.rs"}));
+    prior.step_id = "read".into();
+    let ids = vec!["step-1".to_owned()];
+    let request = "python3 -m unittest";
+    let show = |item: &PlanStep| {
+        pending_command_notice(
+            &state,
+            &[prior.clone(), item.clone()],
+            &ids,
+            request,
+            "en-US",
+        )
+        .unwrap()
+    };
+    assert!(show(&pending).contains(request));
+    pending.args = json!({"command":"python3 -c 'private_value'"});
+    let hidden = show(&pending);
+    assert!(!hidden.contains(request) && !hidden.contains("private_value"));
+    assert!(!hidden.starts_with("clawd.msg."));
+    assert_eq!(
+        pending_command_notice(&state, &[prior], &ids, request, "en-US"),
+        None
+    );
+}

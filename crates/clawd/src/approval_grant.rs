@@ -163,6 +163,68 @@ fn canonical_approval_step(state: &AppState, step: &PlanStep) -> PlanStep {
     )
 }
 
+/// Confirmation text must describe the same step set as the grant. Never ask a
+/// model to infer command arguments from earlier turns or expose private args.
+pub(crate) fn pending_command_notice(
+    state: &AppState,
+    steps: &[PlanStep],
+    confirmation_step_ids: &[String],
+    user_request: &str,
+    language_hint: &str,
+) -> Option<String> {
+    let pending = steps
+        .iter()
+        .filter(|step| {
+            confirmation_step_ids
+                .iter()
+                .any(|id| id.trim() == step.step_id.trim())
+        })
+        .map(|step| canonical_approval_step(state, step))
+        .collect::<Vec<_>>();
+    let command = pending.iter().find_map(|step| {
+        step.args
+            .get("command")
+            .or_else(|| step.args.get("cmd"))
+            .and_then(Value::as_str)
+    })?;
+    // Echo only short, single-line, explicitly supplied public values.
+    // A different, generated or redacted command must not inherit the label.
+    let public = pending.len() == 1
+        && !command.trim().is_empty()
+        && command.len() <= 180
+        && user_request.contains(command)
+        && command
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || " ./_:-+".contains(c))
+        && crate::visible_text::sanitize_user_visible_text(command) == command;
+    let (key, value) = if public {
+        ("clawd.msg.confirm_exact_command", command)
+    } else {
+        ("clawd.msg.confirm_private_operations", "")
+    };
+    let count = pending.len().to_string();
+    let render = |locale: &str| {
+        crate::i18n_t_for_language_hint_with_default_vars(
+            state,
+            locale,
+            key,
+            "",
+            &[("count", &count), ("command", value)],
+        )
+    };
+    let text = render(language_hint);
+    let text = if text.is_empty() {
+        render("en-US")
+    } else {
+        text
+    };
+    Some(if text.is_empty() {
+        key.to_owned()
+    } else {
+        text
+    })
+}
+
 pub(crate) fn pending_approval_request_json(
     task_id: &str,
     binding: &ApprovalBinding,

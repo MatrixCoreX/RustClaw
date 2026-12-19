@@ -1,0 +1,5 @@
+locale = "zh-Hant"
+
+[dict]
+"clawd.msg.confirm_exact_command" = "是否允許執行指令「{command}」？確認前不會執行。"
+"clawd.msg.confirm_private_operations" = "有 {count} 項操作待確認，其中包含無法完整顯示的指令。請核對本次操作，無法核對時請拒絕。確認前不會執行。"

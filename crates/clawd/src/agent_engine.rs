@@ -1186,6 +1186,17 @@ pub(crate) async fn build_confirmation_required_resume_context(
     }
     let language_hint =
         crate::language_policy::task_response_language_hint(state, task, user_request);
+    if confirmation_can_proceed && resume_context.get("approval_request").is_some() {
+        if let Some(notice) = crate::approval_grant::pending_command_notice(
+            state,
+            steps,
+            confirmation_step_ids,
+            user_request,
+            &language_hint,
+        ) {
+            return (notice, resume_context);
+        }
+    }
     let response_contract_kind = match required_decision {
         crate::policy_decision::PolicyDecision::Deny => "resume_permission_request_denied",
         crate::policy_decision::PolicyDecision::BackgroundWait => {
