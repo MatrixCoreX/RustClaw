@@ -107,6 +107,50 @@ pub(super) fn annotate_response_collection_repair(signal: String, projection: Va
     signal.to_string()
 }
 
+/// Only structural counts belong in a retry signal. Never replay the rejected
+/// payload as instructions or change a model-selected constraint on its behalf.
+pub(super) fn count_mismatch(error_code: &str, call: &ModelToolCall) -> Option<Value> {
+    if call.name != NATIVE_RESPOND_TOOL {
+        return None;
+    }
+    let args = &call.arguments;
+    let shape = args.get("shape")?.as_str()?;
+    let array_len = |key: &str| args.get(key)?.as_array().map(Vec::len);
+    let (field, actual, blank_lines) = match (error_code, shape) {
+        ("native_respond_exact_visible_line_count_mismatch", "free_text") => {
+            let content = args.get("content")?.as_str()?.trim();
+            (
+                "exact_visible_line_count",
+                content.lines().count(),
+                content
+                    .lines()
+                    .filter(|line| line.trim().is_empty())
+                    .count(),
+            )
+        }
+        ("native_respond_exact_visible_line_count_mismatch", "list") => {
+            ("exact_visible_line_count", array_len("items")?, 0)
+        }
+        ("native_respond_exact_visible_line_count_mismatch", "object" | "observed_object") => {
+            ("exact_visible_line_count", 0, 0)
+        }
+        ("native_respond_list_count_mismatch", "list") => {
+            ("exact_item_count", array_len("items")?, 0)
+        }
+        ("native_respond_object_count_mismatch", "object") => {
+            ("exact_field_count", array_len("fields")?, 0)
+        }
+        ("native_respond_observed_object_count_mismatch", "observed_object") => {
+            ("exact_field_count", array_len("observed_fields")?, 0)
+        }
+        _ => return None,
+    };
+    Some(json!({
+        "shape": shape, "field": field, "declared": args.get(field).and_then(Value::as_u64),
+        "actual": actual, "blank_lines": blank_lines,
+    }))
+}
+
 #[cfg(test)]
 #[path = "native_respond_repair_tests.rs"]
 mod tests;

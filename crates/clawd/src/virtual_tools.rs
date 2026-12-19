@@ -5,6 +5,13 @@ use std::path::Path;
 pub(crate) struct VirtualToolRewrite {
     pub(crate) runtime_tool: String,
     pub(crate) runtime_args: Value,
+    bind_delivery_reference: bool,
+}
+
+impl VirtualToolRewrite {
+    pub(crate) fn artifact_read_args(&mut self) -> Option<&mut Value> {
+        self.bind_delivery_reference.then_some(&mut self.runtime_args)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -235,7 +242,9 @@ fn rewrite_fs_basic_call(args: Value) -> Result<VirtualToolRewrite, String> {
                 "action".to_string(),
                 Value::String("read_artifact_range".to_string()),
             );
-            Ok(rewrite_to("system_basic", obj))
+            let mut rewrite = rewrite_to("system_basic", obj);
+            rewrite.bind_delivery_reference = true;
+            Ok(rewrite)
         }
         "find_entries" => {
             let explicit_name_pattern = has_any_non_empty_arg(
@@ -772,6 +781,7 @@ fn rewrite_to(tool: &str, obj: serde_json::Map<String, Value>) -> VirtualToolRew
     VirtualToolRewrite {
         runtime_tool: tool.to_string(),
         runtime_args: Value::Object(obj),
+        bind_delivery_reference: false,
     }
 }
 

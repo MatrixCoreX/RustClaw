@@ -61,6 +61,7 @@ Natural-language intent mapping:
   - `stats.lexical_degradation` reports `lexical_search_failed` or `lexical_index_unavailable` when only the vector path is usable. An empty `retrieval_degraded` result means retrieval was incomplete; report the limitation instead of concluding that the knowledge base has no relevant material.
   - best for requests like `去 docs 知识库里搜部署步骤`、`在 faq 库里查退款`
   - caller should provide both `namespace` and `query`
+  - For mixed languages or colloquial wording, keep the original query and supply brief equivalent keywords in the likely source language in `query_variants` in the same call. Preserve names, identifiers and negation. Never add guessed answers. Use only returned passages as evidence.
   - if the user asks to search a knowledge base but does not identify which namespace to use, ask a concise clarification unless current context already binds exactly one namespace
 - `list_namespaces`: inspect which namespaces are already available
   - best for requests like `看看现在有哪些知识库`、`列出所有资料库`
@@ -108,6 +109,7 @@ Natural-language intent mapping:
 | `search` | `action` | yes | string | - | Must be `search`. |
 | `search` | `namespace` | yes | string | - | Namespace to search. |
 | `search` | `query` | yes | string | - | Search query. |
+| `search` | `query_variants` | no | string[] | `[]` | Up to two equivalent keyword queries of 1–128 characters each. Each adds up to 64 lexical candidates under the same owner, namespace, snapshot and filters. The strongest single match wins with a 10% discount for alternatives. |
 | `search` | `top_k` | no | integer | `5` | Max number of hits. |
 | `search` | `filters` | no | object | - | Optional grouped filters object. |
 | `search` | `filters.path_prefix` or `path_prefix` | no | string | - | Keep only indexed chunks whose source path starts with this prefix. |

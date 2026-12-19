@@ -386,17 +386,14 @@ pub(crate) fn delivery_artifact_path(
 /// Resolve a canonical reference only from this task's observed delivery artifacts.
 /// The resolved path still goes through the ordinary artifact-range sandbox checks.
 pub(crate) fn bind_current_task_artifact_read(
-    skill: &str,
-    args: &mut Value,
+    rewrite: &mut crate::virtual_tools::VirtualToolRewrite,
     task_id: &str,
     results: &[claw_core::capability_result::CapabilityResultEnvelope],
 ) {
     use claw_core::capability_result::{ArtifactVisibility, CapabilityResultStatus};
-    if skill != "system_basic"
-        || args.get("action").and_then(Value::as_str) != Some("read_artifact_range")
-    {
+    let Some(args) = rewrite.artifact_read_args() else {
         return;
-    }
+    };
     let Some(reference) = args.get("path").and_then(Value::as_str)
         .filter(|path| path.starts_with("artifact:task/"))
     else {

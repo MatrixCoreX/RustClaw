@@ -133,6 +133,14 @@ impl NativeRepairProgress {
 }
 
 fn native_repair_progress_digest(error_code: &str, turn: &ModelTurnResponse) -> String {
+    // Rewriting the answer or changing the claimed count does not resolve the
+    // same shape violation. Keep full evidence for execution and mixed turns.
+    if let [call] = turn.tool_calls.as_slice() {
+        if let Some(issue) = native_respond_repair::count_mismatch(error_code, call) {
+            let key = json!([error_code, issue["shape"]]);
+            return format!("sha256:{:x}", Sha256::digest(key.to_string().as_bytes()));
+        }
+    }
     let tool_calls = turn
         .tool_calls
         .iter()
@@ -1239,6 +1247,11 @@ fn native_contract_repair_signal_with_context(
     };
     let mut argument_constraints = Map::new();
     if respond_contract_error {
+        if let Some(mismatch) =
+            failed_call.and_then(|call| native_respond_repair::count_mismatch(error_code, call))
+        {
+            argument_constraints.insert("count_mismatch".into(), mismatch);
+        }
         argument_constraints.insert(
             "response_shape_contract".to_string(),
             json!({

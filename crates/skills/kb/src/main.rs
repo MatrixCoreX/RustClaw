@@ -22,6 +22,7 @@ type KbProgressCallback<'a> = dyn FnMut(u64, u64) -> Result<()> + 'a;
 mod ingest;
 mod ingest_extract;
 mod ingest_scan;
+mod query_variants;
 mod storage;
 
 use ingest::{
@@ -155,6 +156,7 @@ struct NamespaceIndex {
 struct SearchArgs {
     namespace: String,
     query: String,
+    query_variants: Vec<String>,
     top_k: usize,
     path_prefix: Option<String>,
     file_type: Option<String>,
@@ -409,12 +411,19 @@ fn do_search(runtime: &KbRuntime, args: &Value) -> Result<Value> {
     if s.query.trim().is_empty() {
         return Err(anyhow!("query is required"));
     }
-    let query_digest = sha256_hex(s.query.as_bytes());
+    let query_digest = if s.query_variants.is_empty() {
+        sha256_hex(s.query.as_bytes())
+    } else {
+        sha256_hex(&serde_json::to_vec(&(&s.query, &s.query_variants))?)
+    };
     let query_projection = claw_core::retrieval_embedding::project_retrieval_tokens(
         &s.query,
         claw_core::retrieval_embedding::DEFAULT_RETRIEVAL_TOKEN_BUDGET,
     );
-    let q_terms = query_projection.tokens.clone();
+    let q_terms = &query_projection.tokens;
+    let variants = query_variants::project(&s.query_variants, q_terms);
+    let mut groups = vec![q_terms.as_slice()];
+    groups.extend(variants.iter().map(Vec::as_slice));
     let filter_count = search_filter_count(&s);
     if q_terms.is_empty() {
         return Ok(json!({
@@ -459,7 +468,7 @@ fn do_search(runtime: &KbRuntime, args: &Value) -> Result<Value> {
     let candidates = storage::load_search_candidates(
         runtime,
         &s.namespace,
-        &q_terms,
+        &groups,
         &query_vector,
         storage::SearchFilters {
             path_prefix: normalized_path_prefix.as_deref(),
@@ -546,25 +555,10 @@ fn do_search(runtime: &KbRuntime, args: &Value) -> Result<Value> {
     let rerank_started = Instant::now();
     let mut hits = vec![];
     for c in filtered_chunks {
-        let tf = term_freq(&c.text);
-        let mut hit_terms = vec![];
-        let mut matched_occurrences = 0usize;
-        for t in &q_terms {
-            let occurrences = *tf.get(t).unwrap_or(&0);
-            if occurrences == 0 {
-                continue;
-            }
-            hit_terms.push(t.clone());
-            matched_occurrences = matched_occurrences.saturating_add(occurrences);
-        }
-        hit_terms.sort();
-        hit_terms.dedup();
-        let lexical = if lexical_chunk_ids.contains(&c.chunk_id) && !hit_terms.is_empty() {
-            let coverage = hit_terms.len() as f64 / q_terms.len().max(1) as f64;
-            let saturation = 1.0 - (-(matched_occurrences as f64)).exp();
-            (coverage * 0.85 + saturation * 0.15).clamp(0.0, 1.0)
+        let (lexical, hit_terms) = if lexical_chunk_ids.contains(&c.chunk_id) {
+            query_variants::lexical_match(&term_freq(&c.text), &groups)
         } else {
-            0.0
+            (0.0, Vec::new())
         };
         let semantic = semantic_scores
             .get(&c.chunk_id)
@@ -582,6 +576,13 @@ fn do_search(runtime: &KbRuntime, args: &Value) -> Result<Value> {
             (true, false) => (lexical, vec!["lexical"]),
             (false, true) => (calibrated_semantic_only_score(semantic), vec!["semantic"]),
             (false, false) => continue,
+        };
+        // The vector describes the original query only. An unrelated hash
+        // collision must not lower an exact translated lexical match.
+        let final_score = if !variants.is_empty() {
+            final_score.max(lexical)
+        } else {
+            final_score
         };
         if final_score < s.min_score {
             continue;
@@ -694,6 +695,7 @@ fn do_search(runtime: &KbRuntime, args: &Value) -> Result<Value> {
         "maintenance": vector_maintenance,
         "stats": {
             "corpus_chunks": total_chunks,
+            "query_variant_count": variants.len(),
             "total_candidates": index.chunks.len(),
             "retrieval_candidates": index.chunks.len(),
             "after_filters": after_filters,
@@ -1350,6 +1352,7 @@ fn parse_search_args(args: &Value) -> Result<SearchArgs> {
     }
     Ok(SearchArgs {
         namespace,
+        query_variants: query_variants::parse(args, &query)?,
         query,
         top_k,
         path_prefix,

@@ -561,3 +561,57 @@ fn native_contract_repair_reports_direct_leaf_required_fields() {
 fn native_contract_repair_notes_are_empty_without_a_retry() {
     assert!(native_contract_repair_notes(&[]).is_empty());
 }
+
+#[test]
+fn native_count_repair_tracks_shape_instead_of_rewritten_answer() {
+    let error = "native_respond_exact_visible_line_count_mismatch";
+    let mut progress = NativeRepairProgress {
+        seen_digests: BTreeSet::new(),
+        consecutive_stagnant: 0,
+        stagnation_tolerance: 1,
+        attempts: 0,
+        max_repair_calls: 8,
+    };
+    for index in 1..=3 {
+        let call = ModelToolCall {
+            id: format!("provider-{index}"),
+            name: "respond".into(),
+            arguments: json!({
+                "shape":"free_text", "terminal_intent":"answer",
+                "conversation_relation":"continue_current",
+                "content":format!("private-payload-{index}\n\nend"),
+                "exact_visible_line_count":index,
+            }),
+        };
+        let issue = native_respond_repair::count_mismatch(error, &call).unwrap();
+        assert_eq!(issue["actual"], 3);
+        assert_eq!(issue["blank_lines"], 1);
+        assert_eq!(issue["declared"], index);
+        assert!(!issue.to_string().contains("private-payload"));
+        assert_eq!(
+            action_from_native_respond_call(&call, None).unwrap_err(),
+            error
+        );
+        let response = turn(vec![call], "");
+        let decision = progress.observe(error, &response);
+        assert_eq!(
+            matches!(decision, NativeRepairDecision::Stagnated { .. }),
+            index == 3
+        );
+    }
+    let list = turn(
+        vec![ModelToolCall {
+            id: "list".into(),
+            name: "respond".into(),
+            arguments: json!({"shape":"list","exact_visible_line_count":1,"items":["a","b"]}),
+        }],
+        "",
+    );
+    assert!(matches!(
+        progress.observe(error, &list),
+        NativeRepairDecision::Retry {
+            new_evidence: true,
+            ..
+        }
+    ));
+}

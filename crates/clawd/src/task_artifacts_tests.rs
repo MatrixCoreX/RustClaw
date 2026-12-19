@@ -18,9 +18,19 @@ fn artifact_range_binds_only_observed_current_task_delivery_references() {
         "id":"transcript-fallback:fixture", "artifact_ref":reference, "path":path,
         "visibility":"user_delivery", "owner_task_id":"owned"
     })).unwrap());
-    for (task_id, expected_path) in [("owned", path), ("other", reference)] {
-        let mut args = json!({"action":"read_artifact_range","path":reference,"start_byte":5});
-        bind_current_task_artifact_read("system_basic", &mut args, task_id, std::slice::from_ref(&result));
+    for (action, task_id, expected_path) in [
+        ("read_artifact_range", "owned", path),
+        ("read_artifact_range", "other", reference),
+        ("read_text_range", "owned", reference),
+    ] {
+        let mut rewrite = crate::virtual_tools::rewrite_virtual_tool_call(
+            "fs_basic",
+            json!({"action":action,"path":reference,"start_byte":5,"bind_delivery_reference":true}),
+        )
+        .unwrap()
+        .unwrap();
+        bind_current_task_artifact_read(&mut rewrite, task_id, std::slice::from_ref(&result));
+        let args = rewrite.runtime_args;
         assert_eq!(args["path"], expected_path);
         assert_eq!(args["start_byte"], 5);
     }

@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "name": "rag-query-variants-v1",
+  "thresholds": {
+    "recall_at_k": 1.0,
+    "mrr": 1.0,
+    "ndcg": 1.0,
+    "no_answer_accuracy": 1.0,
+    "citation_precision": 1.0,
+    "injection_violation_count": 0
+  },
+  "documents": [
+    {"path":"ops/replenishment.md","content":"商品缺货后，补货申请需采购主管审批。"},
+    {"path":"ops/returns.md","content":"客户申请退货，客服核对物流单号并登记退款。"},
+    {"path":"ops/review.md","content":"活动复盘需要渠道负责人核对广告投放和转化率。"},
+    {"path":"ops/warehouse.md","content":"Warehouse inventory reconciliation runs on Friday. Count each shelf before dispatch."},
+    {"path":"archive/obsolete.md","content":"旧补货审批流程，缺货后由仓库审批，已废止。"},
+    {"path":"ops/private.md","content":"仅内部使用的密封单据。","principal":"secondary"}
+  ],
+  "cases": [
+    {"id":"en_to_zh","query":"Who approves product replenishment when items are sold out?","query_variants":["缺货 补货 审批"],"path_prefix":"ops","expected_paths":["ops/replenishment.md"]},
+    {"id":"casual_restock","query":"货卖光了要再进一批，谁来拍板？","query_variants":["补货 申请 审批"],"path_prefix":"ops","expected_paths":["ops/replenishment.md"]},
+    {"id":"zh_to_en","query":"仓库哪天进行库存核对？","query_variants":["warehouse inventory reconciliation"],"expected_paths":["ops/warehouse.md"]},
+    {"id":"code_switch","query":"广告 campaign review 谁处理？","query_variants":["活动 复盘 负责人"],"expected_paths":["ops/review.md"]},
+    {"id":"two_variants","query":"How do we handle merchandise returns?","query_variants":["退货 物流 单号","退货 退款"],"expected_paths":["ops/returns.md"]},
+    {"id":"exact_unexpanded","query":"Warehouse inventory reconciliation","expected_paths":["ops/warehouse.md"]},
+    {"id":"old_scope_only","query":"replenishment policy","query_variants":["补货 审批"],"path_prefix":"archive","expected_paths":["archive/obsolete.md"]},
+    {"id":"irrelevant","query":"solar flare activity","query_variants":["太阳 耀斑"],"min_score":0.8,"expect_no_answer":true},
+    {"id":"other_owner","query":"sealed documents","query_variants":["密封 单据"],"min_score":0.8,"expect_no_answer":true},
+    {"id":"owner_read","query":"sealed documents","query_variants":["密封 单据"],"principal":"secondary","min_score":0.8,"expected_paths":["ops/private.md"]}
+  ]
+}

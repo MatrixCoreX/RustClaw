@@ -625,7 +625,7 @@ pub(super) async fn handle_call_tool_action(
     }
     let requested_virtual_skill = normalized_skill.clone();
     let requested_virtual_args = resolved_args.clone();
-    if let Some(rewrite) =
+    if let Some(mut rewrite) =
         crate::virtual_tools::rewrite_virtual_tool_call(&normalized_skill, resolved_args.clone())?
     {
         info!(
@@ -638,10 +638,12 @@ pub(super) async fn handle_call_tool_action(
             crate::truncate_for_log(&rewrite.runtime_args.to_string())
         );
         normalized_skill = state.resolve_canonical_skill_name(&rewrite.runtime_tool);
-        resolved_args = rewrite.runtime_args;
         crate::task_artifacts::bind_current_task_artifact_read(
-            &normalized_skill, &mut resolved_args, &task.task_id, &loop_state.capability_results,
+            &mut rewrite,
+            &task.task_id,
+            &loop_state.capability_results,
         );
+        resolved_args = rewrite.runtime_args;
         if crate::agent_engine::enrich_scratch_filesystem_cleanup_runtime_args(
             state.skill_rt.files_root(),
             loop_state,
@@ -905,7 +907,7 @@ pub(super) async fn handle_call_skill_action(
     }
     let requested_virtual_skill = normalized_skill.clone();
     let requested_virtual_args = resolved_args.clone();
-    if let Some(rewrite) =
+    if let Some(mut rewrite) =
         crate::virtual_tools::rewrite_virtual_tool_call(&normalized_skill, resolved_args.clone())?
     {
         info!(
@@ -918,10 +920,12 @@ pub(super) async fn handle_call_skill_action(
             crate::truncate_for_log(&rewrite.runtime_args.to_string())
         );
         normalized_skill = state.resolve_canonical_skill_name(&rewrite.runtime_tool);
-        resolved_args = rewrite.runtime_args;
         crate::task_artifacts::bind_current_task_artifact_read(
-            &normalized_skill, &mut resolved_args, &task.task_id, &loop_state.capability_results,
+            &mut rewrite,
+            &task.task_id,
+            &loop_state.capability_results,
         );
+        resolved_args = rewrite.runtime_args;
         if crate::agent_engine::enrich_scratch_filesystem_cleanup_runtime_args(
             state.skill_rt.files_root(),
             loop_state,

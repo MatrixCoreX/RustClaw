@@ -29,7 +29,7 @@ pub(super) struct SemanticCandidateSet {
 pub(crate) fn load_search_candidates(
     runtime: &KbRuntime,
     namespace: &str,
-    terms: &[String],
+    terms: &[&[String]],
     query_vector: &[f32],
     filters: SearchFilters<'_>,
     limit: usize,
@@ -72,7 +72,7 @@ pub(super) fn search_in_snapshot(
     db: &Connection,
     runtime: &KbRuntime,
     namespace: &str,
-    terms: &[String],
+    terms: &[&[String]],
     query_vector: &[f32],
     filters: SearchFilters<'_>,
     limit: usize,
@@ -90,18 +90,28 @@ pub(super) fn search_in_snapshot(
     let (lexical_chunk_ids, lexical_degradation) = if terms.is_empty() {
         (Vec::new(), None)
     } else if has_fts(db)? {
-        match fts_candidate_chunk_ids(
-            db,
-            &runtime.scope_user_key,
-            namespace,
-            &source_prefix,
-            terms,
-            filters,
-            limit,
-        ) {
-            Ok(ids) => (ids, None),
-            Err(_) => (Vec::new(), Some("lexical_search_failed")),
+        // Reserve the full original candidate window. Additional formulations
+        // share the snapshot and filters but cannot evict a primary candidate.
+        let mut ids = Vec::new();
+        let mut degradation = None;
+        for (index, group) in terms.iter().enumerate() {
+            let budget = if index == 0 { limit } else { limit.min(64) };
+            match fts_candidate_chunk_ids(
+                db,
+                &runtime.scope_user_key,
+                namespace,
+                &source_prefix,
+                group,
+                filters,
+                budget,
+            ) {
+                Ok(rows) => ids.extend(rows),
+                Err(_) => degradation = Some("lexical_search_failed"),
+            }
         }
+        let mut unique = HashSet::new();
+        ids.retain(|id| unique.insert(id.clone()));
+        (ids, degradation)
     } else {
         (Vec::new(), Some("lexical_index_unavailable"))
     };

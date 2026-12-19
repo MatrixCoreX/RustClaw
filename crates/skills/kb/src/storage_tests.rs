@@ -748,7 +748,7 @@ fn search_candidates_are_bounded_and_user_namespace_scoped() {
     let alpha_hits = load_search_candidates(
         &alpha,
         "docs",
-        &["needle".to_string()],
+        &[&["needle".to_string()]],
         &claw_core::retrieval_embedding::embed_local_hash("needle"),
         SearchFilters::default(),
         10,
@@ -769,7 +769,7 @@ fn search_candidates_are_bounded_and_user_namespace_scoped() {
     let no_match = load_search_candidates(
         &alpha,
         "docs",
-        &["absent".to_string()],
+        &[&["absent".to_string()]],
         &[],
         SearchFilters::default(),
         2,
@@ -809,7 +809,7 @@ fn search_snapshot_keeps_document_content_and_revision_together_after_write() {
         &read_tx,
         &runtime,
         "docs",
-        &terms,
+        &[&terms],
         &[],
         SearchFilters::default(),
         8,
@@ -823,8 +823,15 @@ fn search_snapshot_keeps_document_content_and_revision_together_after_write() {
     );
     drop(read_tx);
 
-    let after = load_search_candidates(&runtime, "docs", &terms, &[], SearchFilters::default(), 8)
-        .expect("read committed replacement");
+    let after = load_search_candidates(
+        &runtime,
+        "docs",
+        &[&terms],
+        &[],
+        SearchFilters::default(),
+        8,
+    )
+    .expect("read committed replacement");
     assert!(after.index.revision > before.index.revision);
     assert_eq!(after.index.chunks[0].text, "needle replacement");
     assert_eq!(
@@ -861,7 +868,7 @@ fn search_filters_are_applied_before_candidate_limit() {
     let hits = load_search_candidates(
         &runtime,
         "docs",
-        &["needle".to_string()],
+        &[&["needle".to_string()]],
         &claw_core::retrieval_embedding::embed_local_hash("needle"),
         SearchFilters {
             path_prefix: Some("wanted"),
@@ -1065,7 +1072,7 @@ fn vector_reindex_resumes_in_batches_and_switches_only_after_verification() {
     let active_candidates = load_search_candidates(
         &runtime,
         "docs",
-        &["first".to_string()],
+        &[&["first".to_string()]],
         &claw_core::retrieval_embedding::embed_local_hash("first document"),
         SearchFilters::default(),
         10,
@@ -1102,7 +1109,7 @@ fn vector_reindex_resumes_in_batches_and_switches_only_after_verification() {
     let candidates_after_revision_change = load_search_candidates(
         &runtime,
         "docs",
-        &["changed".to_string()],
+        &[&["changed".to_string()]],
         &claw_core::retrieval_embedding::embed_local_hash("first document changed"),
         SearchFilters::default(),
         10,

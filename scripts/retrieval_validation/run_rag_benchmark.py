@@ -494,7 +494,7 @@ def run_case(binary: Path, workspace: Path, namespace: str, case: dict[str, Any]
         "query": str(case["query"]),
         "top_k": int(case.get("top_k") or 5),
     }
-    for key in ("path_prefix", "file_type", "time_from", "time_to", "min_score"):
+    for key in ("query_variants", "path_prefix", "file_type", "time_from", "time_to", "min_score"):
         if key in case:
             args[key] = case[key]
     started = time.perf_counter()

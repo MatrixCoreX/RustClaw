@@ -1550,3 +1550,71 @@ fn recurring_incremental_ingest_resumes_and_preserves_absent_documents() {
     assert_eq!(refresh["stats"]["total_docs"], 2);
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn query_variants_are_bounded_and_must_not_expand_search_scope() {
+    for variants in [
+        json!("term"),
+        json!([1]),
+        json!(["a", "b", "c"]),
+        json!([""]),
+        json!([" x\ny"]),
+        json!(["x".repeat(129)]),
+        json!([{"namespace":"other"}]),
+    ] {
+        assert!(parse_search_args(&json!({
+            "namespace":"docs", "query":"alpha", "query_variants":variants
+        }))
+        .is_err());
+    }
+    let root = std::env::temp_dir().join(format!("kb-variant-scope-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let owner = runtime(&root, "owner");
+    let other = runtime(&root, "other");
+    fs::create_dir_all(root.join("active")).unwrap();
+    fs::write(root.join("active/a.md"), "补货审批流程").unwrap();
+    fs::write(root.join("old.md"), "补货审批流程").unwrap();
+    fs::write(root.join("active/foreign.md"), "补货审批流程").unwrap();
+    do_ingest(
+        &owner,
+        &json!({"namespace":"docs","paths":["active/a.md","old.md"]}),
+    )
+    .unwrap();
+    do_ingest(
+        &other,
+        &json!({"namespace":"docs","paths":["active/foreign.md"]}),
+    )
+    .unwrap();
+    let args = json!({"namespace":"docs","query":"replenishment approval","path_prefix":"active",
+        "query_variants":["补货 审批","补货 审批"], "min_score":0.8});
+    let result = do_search(&owner, &args).unwrap();
+    assert_eq!(result["stats"]["query_variant_count"], 1);
+    assert_eq!(result["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(result["hits"][0]["path"], "active/a.md");
+    assert_eq!(result["hits"][0]["instruction_authority"], "none");
+    assert_eq!(result["hits"][0]["hit_terms"], json!(["审批", "补货"]));
+    let trace = &result["stats"]["retrieval_trace"];
+    assert!(!trace.to_string().contains("补货"));
+    let mut plain = args;
+    plain.as_object_mut().unwrap().remove("query_variants");
+    let baseline = do_search(&owner, &plain).unwrap();
+    assert_ne!(
+        baseline["stats"]["retrieval_trace"]["query_digest"],
+        trace["query_digest"]
+    );
+    assert!(baseline["hits"].as_array().unwrap().is_empty());
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn lexical_alternates_never_stack_or_outweigh_an_exact_primary_match() {
+    let primary = ["alpha".to_owned(), "beta".to_owned()];
+    let variant = ["gamma".to_owned(), "delta".to_owned()];
+    let tf = super::term_freq("alpha gamma");
+    let one = super::query_variants::lexical_match(&tf, &[&primary]);
+    let both = super::query_variants::lexical_match(&tf, &[&primary, &variant]);
+    assert_eq!(one, both);
+    let tf = super::term_freq("alpha beta gamma delta");
+    let best = super::query_variants::lexical_match(&tf, &[&primary, &variant]);
+    assert_eq!(best.1, primary.to_vec());
+}

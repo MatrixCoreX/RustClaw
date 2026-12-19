@@ -694,7 +694,9 @@ pub(crate) fn ensure_task_lease_schema(db: &Connection) -> anyhow::Result<()> {
     )?;
     db.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_tasks_lease_owner_expires_at
-         ON tasks(lease_owner, lease_expires_at);",
+         ON tasks(lease_owner, lease_expires_at);
+         CREATE INDEX IF NOT EXISTS idx_tasks_user_last_claim
+         ON tasks(user_id, claimed_at DESC) WHERE claimed_at > 0;",
     )?;
     Ok(())
 }

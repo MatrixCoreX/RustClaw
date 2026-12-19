@@ -366,6 +366,15 @@ fn legacy_task_schema_runs_base_init_before_idempotency_upgrade() {
 
     assert_eq!(idempotency_column_count, 1);
     assert_eq!(idempotency_index_count, 1);
+    let lookup: String = db
+        .query_row(
+            "EXPLAIN QUERY PLAN SELECT MAX(recent.claimed_at) FROM tasks recent
+         WHERE recent.user_id = ?1 AND recent.claimed_at > 0",
+            [42_i64],
+            |row| row.get(3),
+        )
+        .expect("explain latest claim lookup on upgraded database");
+    assert!(lookup.contains("idx_tasks_user_last_claim"), "{lookup}");
 }
 
 #[test]

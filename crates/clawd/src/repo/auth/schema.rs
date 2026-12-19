@@ -628,5 +628,7 @@ pub(super) fn rebuild_channel_tables_for_ui(db: &Connection) -> anyhow::Result<(
          CREATE INDEX IF NOT EXISTS idx_memories_user_key_chat_created_at ON memories(user_key, chat_id, created_at_ts);
          COMMIT;",
     )?;
+    // Rebuilding tasks drops the indexes installed during lease initialization.
+    crate::ensure_task_lease_schema(db)?;
     Ok(())
 }
