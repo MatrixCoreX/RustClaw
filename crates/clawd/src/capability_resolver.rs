@@ -151,6 +151,20 @@ pub(crate) fn checkpoint_capability_target(
         AgentAction::CallSkill { skill, args } => (skill, args),
         _ => return Err("checkpoint_action_capability_not_executable".to_string()),
     };
+    // Dispatch lowers virtual file/config operations before invoking hooks.
+    // Pin the executable after that same rewrite, without changing the
+    // persisted capability arguments or the verifier's approval fingerprint.
+    let target = state.resolve_canonical_skill_name(&target);
+    let mut args = args;
+    crate::virtual_tools::normalize_virtual_tool_arg_aliases(&target, &mut args);
+    let (target, args) =
+        match crate::virtual_tools::rewrite_virtual_tool_call(&target, args.clone())? {
+            Some(rewrite) => (
+                state.resolve_canonical_skill_name(&rewrite.runtime_tool),
+                rewrite.runtime_args,
+            ),
+            None => (target, args),
+        };
     let runtime_ref = crate::agent_hooks::tool_action_ref(&target, &args);
     Ok((target, runtime_ref))
 }

@@ -508,3 +508,72 @@ fn verifier_confirmation_replays_original_capability_against_the_pinned_executab
         "checkpoint_action_resolved_target_changed"
     );
 }
+
+#[test]
+fn verifier_confirmation_pins_virtual_read_prefix_and_only_approves_command() {
+    let state = crate::AppState::test_default_with_fixture_provider()
+        .with_prompt_layers_installed()
+        .with_real_skill_registry()
+        .with_seeded_db_schema();
+    state.seed_ask_task_row("replay-read-prefix", 7, 11, r#"{"text":"verify"}"#);
+    let task = crate::repo::claim_next_task(&state).unwrap().unwrap();
+    let args = json!({"path":"fixture.py","mode":"head","n":40});
+    let capability = "filesystem.read_text_range";
+    let (target, runtime_ref) =
+        crate::capability_resolver::checkpoint_capability_target(&state, capability, &args)
+            .unwrap();
+    assert_eq!(target, "system_basic");
+    assert_eq!(runtime_ref, "system_basic.read_range");
+    let mut checkpoint = historical_quota_claim(&task).task_checkpoint;
+    checkpoint.boundary_context = json!({"resume_reason":"confirmation_required"});
+    checkpoint.pending_action = Some(
+        json!({"kind":"agent_hook_pre_tool_use", "action_ref":capability, "tool_or_skill":target}),
+    );
+    let command = crate::AgentAction::CallCapability {
+        capability: "system.run_command".to_string(),
+        args: json!({"command":"python3 -m unittest discover","max_output_bytes":20000}),
+    };
+    let plan = crate::agent_engine::checkpoint_action_plan(
+        &target,
+        capability,
+        args.clone(),
+        0,
+        None,
+        vec![command.clone()],
+    );
+    let approved = crate::approval_grant::binding_for_confirmation_steps(
+        &state,
+        &plan.steps,
+        &[plan.steps[1].step_id.clone()],
+    )
+    .unwrap();
+    assert_eq!(approved.targets, vec!["run_cmd".to_string()]);
+    // Only exercise replay identity here. CI does not install the runner package.
+    let binding = json!({"skill_name":target, "skill_kind":"runner", "runner_execution_binding":{"skill_name":target, "version":"1.2.3"}});
+    let mut stored = crate::repo::TaskCheckpointAction {
+        task_id: task.task_id.clone(),
+        checkpoint_id: checkpoint.checkpoint_id.clone(),
+        tool_or_skill: target.clone(),
+        action_ref: capability.into(),
+        args: args.clone(),
+        output_contract: None,
+        continuation_actions: Some(json!([command])),
+        execution_binding: Some(binding.clone()),
+        approval_binding: None,
+        instruction_revision: 0,
+        execution_epoch: 0,
+    };
+    let replay = checkpoint_with_action_replay_binding(&state, &checkpoint, &stored).unwrap();
+    let replay = &replay.boundary_context["checkpoint_action_replay"];
+    assert_eq!(replay["action_ref"], runtime_ref);
+    assert_eq!(replay["capability_ref"], capability);
+    assert_eq!(replay["tool_or_skill"], target);
+    assert_eq!(replay["execution_binding"], binding);
+    assert_eq!(stored.args, args);
+    stored.tool_or_skill = "fs_basic".into();
+    let error = checkpoint_with_action_replay_binding(&state, &checkpoint, &stored).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "checkpoint_action_resolved_target_changed"
+    );
+}
