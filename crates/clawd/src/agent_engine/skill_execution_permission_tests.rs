@@ -175,3 +175,95 @@ planner_capabilities = [
         Some(false)
     );
 }
+
+#[tokio::test]
+async fn sandbox_denial_records_failed_dispatch_before_confirmation() {
+    use serde_json::json;
+
+    let state = test_state();
+    install_test_registry(
+        &state,
+        r#"
+[[skills]]
+name = "run_cmd"
+enabled = true
+kind = "builtin"
+planner_kind = "tool"
+risk_level = "high"
+requires_confirmation = true
+side_effect = true
+timeout_seconds = 60
+input_schema = { type = "object", properties = { command = { type = "string" } } }
+planner_capabilities = [
+  { name = "system.run_command", action = "run_command", effect = "mutate", required = ["command"], risk_level = "high", subprocess = true, privilege_escalation = true },
+]
+"#,
+        &["run_cmd"],
+    );
+    let task = super::tests::test_task();
+    let args = json!({"action":"run_command","command":"python3 -m unittest discover"});
+    let action = crate::AgentAction::CallCapability {
+        capability: "system.run_command".to_string(),
+        args: args.clone(),
+    };
+    let mut loop_state = super::LoopState::new();
+    let outcome = super::execute_prepared_skill_action(
+        &state,
+        &task,
+        "verify changes",
+        "verify changes",
+        std::slice::from_ref(&action),
+        &[],
+        &mut loop_state,
+        &super::tests::test_policy(),
+        0,
+        &action,
+        Some("system.run_command"),
+        "denied-command",
+        1,
+        1,
+        "run_cmd",
+        "run_cmd",
+        &args,
+        args.clone(),
+        None,
+        None,
+        None,
+        "command".to_string(),
+        "call_capability",
+    )
+    .await
+    .expect("host policy produces a recorded step result");
+
+    assert_eq!(
+        outcome.stop_signal.as_deref(),
+        Some("recoverable_failure_continue_round")
+    );
+    let step = loop_state
+        .executed_step_results
+        .last()
+        .expect("recorded denied step");
+    let error =
+        crate::skills::parse_structured_skill_error(step.error.as_deref().unwrap()).unwrap();
+    assert_eq!(error.error_code, "sandbox_policy_denied");
+    assert_eq!(
+        error.extra.unwrap()["reason_code"],
+        "sandbox_workspace_privilege_denied"
+    );
+    let result = loop_state
+        .capability_results
+        .last()
+        .expect("host preflight receipt");
+    assert_eq!(
+        result.provenance["host_execution"]["execution_dispatched"],
+        false
+    );
+    assert_eq!(
+        result.provenance["host_execution"]["side_effect_applied"],
+        false
+    );
+    assert!(!loop_state
+        .task_observations
+        .iter()
+        .any(|entry| entry["stage"] == "permission_request"));
+}

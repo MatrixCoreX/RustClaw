@@ -153,14 +153,17 @@ fn step_permission_decision_json(
 
 pub(super) fn preview_command_permission_decision_json(
     state: &AppState,
+    task: Option<&crate::ClaimedTask>,
     command: &str,
     cwd: Option<&str>,
     sudo_allowed: bool,
 ) -> Value {
-    let mut args = serde_json::Map::from_iter([(
-        "command".to_string(),
-        Value::String(command.trim().to_string()),
-    )]);
+    // Preview the registered command action, not the fail-closed fallback
+    // for actionless direct dispatch. Preview never grants execution.
+    let mut args = serde_json::Map::from_iter([
+        ("action".to_string(), json!("exec")),
+        ("command".to_string(), json!(command.trim())),
+    ]);
     if let Some(cwd) = cwd.map(str::trim).filter(|value| !value.is_empty()) {
         args.insert("cwd".to_string(), Value::String(cwd.to_string()));
     }
@@ -172,12 +175,10 @@ pub(super) fn preview_command_permission_decision_json(
         depends_on: Vec::new(),
         why: String::new(),
     };
-    let raw = step_permission_decision_json(
-        state,
-        crate::task_execution_policy::configured_policy(state),
-        &step,
-        false,
-    );
+    let execution_policy = task
+        .map(|task| crate::task_execution_policy::effective_policy_for_task(state, task))
+        .unwrap_or_else(|| crate::task_execution_policy::configured_policy(state));
+    let raw = step_permission_decision_json(state, execution_policy, &step, false);
     let raw_decision = raw
         .get("decision")
         .and_then(Value::as_str)

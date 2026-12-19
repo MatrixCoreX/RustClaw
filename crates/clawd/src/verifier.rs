@@ -1409,11 +1409,12 @@ pub(crate) fn skill_sandbox_denial_reason(
 
 pub(crate) fn preview_command_permission_decision(
     state: &AppState,
+    task: Option<&ClaimedTask>,
     command: &str,
     cwd: Option<&str>,
     sudo_allowed: bool,
 ) -> Value {
-    permission::preview_command_permission_decision_json(state, command, cwd, sudo_allowed)
+    permission::preview_command_permission_decision_json(state, task, command, cwd, sudo_allowed)
 }
 
 #[cfg(test)]

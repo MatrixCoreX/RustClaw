@@ -12,6 +12,7 @@ fn command_permission_preview_uses_verifier_policy_tokens() {
     let state = test_state();
     let preview = super::preview_command_permission_decision(
         &state,
+        None,
         "sudo rm -rf /tmp/agent-runtime-never-run",
         None,
         false,
@@ -61,6 +62,7 @@ fn command_permission_preview_preserves_confirmation_decision() {
     let state = test_state();
     let preview = super::preview_command_permission_decision(
         &state,
+        None,
         "rm -rf target/clawd-preview-never-run",
         Some("."),
         true,
@@ -81,6 +83,51 @@ fn command_permission_preview_preserves_confirmation_decision() {
         preview.pointer("/workspace_scope/cwd_present"),
         Some(&json!(true))
     );
+}
+
+#[test]
+fn command_permission_preview_uses_registered_exec_and_effective_task_policy() {
+    let mut state = test_state();
+    let registry = toml::from_str::<claw_core::skill_registry::SkillsRegistry>(include_str!(
+        "../../../configs/skills_registry.toml"
+    ))
+    .expect("load shipped registry");
+    let skills_list = state
+        .core
+        .skill_views_snapshot
+        .read()
+        .unwrap()
+        .skills_list
+        .clone();
+    state.core.skill_views_snapshot = Arc::new(std::sync::RwLock::new(Arc::new(
+        crate::SkillViewsSnapshot {
+            binding: Default::default(),
+            registry: Some(Arc::new(registry)),
+            skills_list,
+        },
+    )));
+
+    let command = "python3 -m unittest discover";
+    let mut task = test_task();
+    let normal =
+        super::preview_command_permission_decision(&state, Some(&task), command, Some("."), false);
+    assert_ne!(normal["decision"], "deny");
+    assert_eq!(normal["would_execute"], false);
+
+    let mut payload = json!({});
+    crate::task_execution_policy::stamp_authenticated_submission_policy(
+        &mut payload,
+        None,
+        None,
+        Some("safe"),
+    )
+    .unwrap();
+    task.payload_json = payload.to_string();
+    let restricted =
+        super::preview_command_permission_decision(&state, Some(&task), command, Some("."), false);
+    assert_eq!(restricted["sandbox_mode"], "read_only");
+    assert_eq!(restricted["decision"], "deny");
+    assert_eq!(restricted["would_execute"], false);
 }
 
 fn state_with_tool_policy(

@@ -612,6 +612,7 @@ async fn execute_builtin_skill_with_task_and_resource_lease(
                 let command = required_string(map, "command")?;
                 let preview = crate::verifier::preview_command_permission_decision(
                     state,
+                    task,
                     command,
                     optional_string(map, "cwd"),
                     crate::skills::task_allows_sudo(state, task),
@@ -639,6 +640,7 @@ async fn execute_builtin_skill_with_task_and_resource_lease(
                 let preview_ref = format!("dry_run:{task_ref}");
                 let permission = crate::verifier::preview_command_permission_decision(
                     state,
+                    task,
                     command,
                     Some(cwd),
                     crate::skills::task_allows_sudo(state, task),
