@@ -1,0 +1,224 @@
+name: Validate agent retrieval and build workstation candidate
+on:
+  push:
+    branches: [ci/retrieval-workstation-08be124f65]
+    paths: [.github/workflows/retrieval-workstation.yml]
+permissions:
+  contents: read
+env:
+  CANDIDATE: 08be124f65357f18002b16f3a093e025611f8964
+jobs:
+  linux-components:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64]
+    env:
+      ARCH: ${{ matrix.arch }}
+      CARGO_BUILD_JOBS: "3"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 08be124f65357f18002b16f3a093e025611f8964
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - name: Verify exact source and install build dependencies
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          apt_flags=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+          packages=(pkg-config make perl clang libclang-dev protobuf-compiler)
+          if [[ "$ARCH" == aarch64 ]]; then
+            packages+=(gcc-aarch64-linux-gnu libc6-dev-arm64-cross)
+          fi
+          if ! timeout 95s sudo apt-get "${apt_flags[@]}" install -y -qq "${packages[@]}"; then
+            timeout 140s sudo apt-get "${apt_flags[@]}" update -qq
+            timeout 100s sudo apt-get "${apt_flags[@]}" install -y -qq "${packages[@]}"
+          fi
+          if [[ "$ARCH" == aarch64 ]]; then
+            rustup target add aarch64-unknown-linux-gnu
+          fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: ${{ matrix.arch == 'aarch64' && 'release-aarch64-unknown-linux-gnu' || 'linux-runtime-read' }}
+          prefix-key: v1-rust-cargo-profiles
+          cache-targets: "false"
+          cache-directories: |
+            target/release
+            target/aarch64-unknown-linux-gnu/release
+          cache-bin: "false"
+          cache-on-failure: "false"
+      - name: Build affected daemons and stage deployment scripts
+        run: |
+          set -euo pipefail
+          if [[ "$ARCH" == aarch64 ]]; then
+            INSTALL_DEPS=0 bash scripts/archive/cross-build/cross-build-pi.sh --target pi64 --package clawd --no-ui --skip-deps -- --locked --bin clawd
+            bin_dir=target/aarch64-unknown-linux-gnu/release
+          else
+            cargo build --locked --release -p clawd --bin clawd -p kb-skill --bin kb-skill
+            bin_dir=target/release
+          fi
+          stage="$RUNNER_TEMP/stage"
+          output="$RUNNER_TEMP/deployment"
+          mkdir -p "$stage/bin" "$output"
+          for name in clawd kb-skill; do
+            python3 scripts/verify_release_binary.py "$bin_dir/$name" "$ARCH-unknown-linux-gnu"
+            install -m 755 "$bin_dir/$name" "$stage/bin/$name"
+          done
+          printf '%s\n' "$CANDIDATE" > "$stage/source-commit"
+          printf '%s\n' "$ARCH-unknown-linux-gnu" > "$stage/target"
+          (cd "$stage" && find . -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/files.sha256")
+          mv "$RUNNER_TEMP/files.sha256" "$stage/SHA256SUMS"
+          tar -czf "$output/retrieval-workstation-$ARCH-$CANDIDATE.tar.gz" -C "$stage" .
+          (cd "$output" && sha256sum *.tar.gz > SHA256SUMS)
+      - uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661
+        with:
+          subject-path: ${{ runner.temp }}/deployment/*.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: retrieval-workstation-${{ matrix.arch }}-${{ env.CANDIDATE }}
+          path: ${{ runner.temp }}/deployment/
+          if-no-files-found: error
+          retention-days: 2
+  console:
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [ui]
+    env:
+      PROFILE: ${{ matrix.profile }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 14
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 08be124f65357f18002b16f3a093e025611f8964
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: UI/package-lock.json
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - name: Build the console for the installed identity profile
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          export APP_PRODUCT_IDENTITY_CONFIG="$RUNNER_TEMP/product_identity.toml"
+          if [[ "$PROFILE" == pi-ui ]]; then
+            sed -E '/^(public_site_url|alternate_name)[[:space:]]*=/d' configs/product_identity.toml > "$APP_PRODUCT_IDENTITY_CONFIG"
+          else
+            sed '/^public_site_url[[:space:]]*=/d' configs/product_identity.toml > "$APP_PRODUCT_IDENTITY_CONFIG"
+          fi
+          npm ci --ignore-scripts --prefix UI
+          bash scripts/product_identity_tests.sh --with-ui
+          npm run build --prefix UI
+          node UI/build-fingerprint.mjs UI "$APP_PRODUCT_IDENTITY_CONFIG" > UI/dist/.agent-ui-build-fingerprint
+          printf '%s\n' "$CANDIDATE" > UI/dist/.agent-ui-source-commit
+          stage="$RUNNER_TEMP/stage"
+          output="$RUNNER_TEMP/deployment"
+          mkdir -p "$stage" "$output"
+          mv UI/dist "$stage/dist"
+          python3 - "$APP_PRODUCT_IDENTITY_CONFIG" > "$stage/identity-sha256" <<'PY'
+          import hashlib, json, sys, tomllib
+          with open(sys.argv[1], "rb") as stream:
+              identity = json.dumps(tomllib.load(stream), sort_keys=True, separators=(",", ":")).encode()
+          print(hashlib.sha256(identity).hexdigest())
+          PY
+          printf '%s\n' "$CANDIDATE" > "$stage/source-commit"
+          (cd "$stage" && find . -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/files.sha256")
+          mv "$RUNNER_TEMP/files.sha256" "$stage/SHA256SUMS"
+          tar -czf "$output/retrieval-workstation-$PROFILE-$CANDIDATE.tar.gz" -C "$stage" .
+          (cd "$output" && sha256sum *.tar.gz > SHA256SUMS)
+      - uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661
+        with:
+          subject-path: ${{ runner.temp }}/deployment/*.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: retrieval-workstation-${{ matrix.profile }}-${{ env.CANDIDATE }}
+          path: ${{ runner.temp }}/deployment/
+          if-no-files-found: error
+          retention-days: 2
+  focused:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: "3"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 08be124f65357f18002b16f3a093e025611f8964
+      - name: Verify source identity
+        run: test "$(git rev-parse HEAD)" = 08be124f65357f18002b16f3a093e025611f8964
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - name: Run applicable static contracts
+        run: |
+          python3 scripts/check_no_policy_boundary_hard_reply.py
+          python3 scripts/check_answer_verifier_boundary.py
+          python3 scripts/check_rag_contracts.py
+          python3 scripts/check_product_identity_coupling.py --self-test
+          python3 scripts/check_product_identity_coupling.py
+          python3 scripts/check_skill_hotplug_coupling_inventory.py
+          python3 scripts/check_skill_registry_parity.py --mode all --strict
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config clang libclang-dev protobuf-compiler ripgrep bubblewrap poppler-utils
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: linux-runtime-read
+          prefix-key: v1-rust-cargo-profiles
+          env-vars: "CARGO CC CFLAGS CXX CMAKE RUST MACOSX_DEPLOYMENT_TARGET SDKROOT"
+          cache-targets: "false"
+          cache-directories: |
+            target/debug
+            target/release
+          cache-bin: "false"
+          cache-on-failure: "false"
+      - name: Exercise permission, delivery and response regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p clawd --bin clawd -- --list > "$RUNNER_TEMP/clawd-test-list.txt"
+          for test in native_count_repair_tracks_shape_instead_of_rewritten_answer legacy_task_schema_runs_base_init_before_idempotency_upgrade claim_next_task_fairly_serves_user_without_recent_claim claim_next_task_atomic_claim_prevents_duplicate_execution artifact_range_binds_only_observed_current_task_delivery_references approval_resumes_checkpoint_and_consumes_exact_binding_once rebuild_channel_tables_upgrades_channel_constraints_for_wechat command_permission_preview_uses_registered_exec_and_effective_task_policy sandbox_denial_records_failed_dispatch_before_confirmation native_respond_without_line_count_preserves_multiline_code native_respond_enforces_model_selected_exact_visible_line_count retrieval_evidence_catalog_rejects_forged_ids_and_appends_runtime_citations; do
+            rg -F "$test: test" "$RUNNER_TEMP/clawd-test-list.txt"
+            cargo test --locked -p clawd --bin clawd "$test" -- --test-threads=1
+          done
+          cargo test --locked -p clawd --bin clawd native_contract_repair -- --test-threads=2
+          cargo test --locked -p clawd --bin clawd artifact_range -- --test-threads=2
+          cargo test --locked -p clawd --bin clawd verifier::permission_tests -- --test-threads=2
+          cargo test --locked -p clawd --bin clawd llm_gateway::tests -- --test-threads=2
+          cargo test --locked -p clawd --bin clawd skill_execution::hook_policy_tests -- --test-threads=2
+      - name: Exercise the knowledge-base skill and scale fixture
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p kb-skill
+          cargo build --locked -p kb-skill
+          python3 scripts/retrieval_validation/run_rag_benchmark.py --skip-build --fixture scripts/fixtures/rag_retrieval/query_variants_v1.json --output "$RUNNER_TEMP/rag-variants.json"
+          python3 scripts/retrieval_validation/run_rag_benchmark.py --skip-build --output "$RUNNER_TEMP/rag-smoke.json"
+          python3 scripts/retrieval_validation/run_rag_benchmark.py --skip-build --synthetic-chunks 10000 --output "$RUNNER_TEMP/rag-scale.json"
+      - name: Retain knowledge-base benchmark evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: agent-rag-focused-evidence
+          path: ${{ runner.temp }}/rag-*.json
+          retention-days: 5
