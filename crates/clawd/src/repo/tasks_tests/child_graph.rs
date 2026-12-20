@@ -11,7 +11,7 @@ fn parent_cancel_repairs_terminal_graph_nodes_with_unfinished_task_rows() {
 }
 
 fn assert_graph_cancellation_after_checkpoint(graph_already_cancelled: bool) {
-    let state = state_with_tasks_table();
+    let mut state = state_with_tasks_table();
     let parent_id = "cancel-checkpoint-parent";
     let running_id = "cancel-checkpoint-a-running";
     let queued_id = "cancel-checkpoint-b-queued";
@@ -32,6 +32,7 @@ fn assert_graph_cancellation_after_checkpoint(graph_already_cancelled: bool) {
     };
     let specs = [running_id, queued_id, completed_id]
         .map(|child| sample_repo_child_spec(parent_id, child, true));
+    state.worker.queue_limit = specs.len();
     enqueue_child_task_specs(&state, &parent, &specs, 3, 1, 2).expect("enqueue graph");
     {
         let db = state.core.db.get().expect("get db");
@@ -107,7 +108,7 @@ fn assert_graph_cancellation_after_checkpoint(graph_already_cancelled: bool) {
 
 #[test]
 fn enqueue_child_specs_persists_and_serializes_current_workspace_writers() {
-    let state = state_with_tasks_table();
+    let mut state = state_with_tasks_table();
     insert_task(
         &state,
         "task-parent-role-profile",
@@ -138,6 +139,7 @@ fn enqueue_child_specs_persists_and_serializes_current_workspace_writers() {
         sample_repo_child_spec("task-parent-role-profile", "task-child-role-read-1", false);
     let specs = vec![first_write, second_write, read_only];
 
+    state.worker.queue_limit = specs.len();
     let summary =
         enqueue_child_task_specs(&state, &parent, &specs, 3, 1, 2).expect("enqueue child specs");
 
@@ -185,7 +187,7 @@ fn enqueue_child_specs_persists_and_serializes_current_workspace_writers() {
 
 #[test]
 fn parent_failure_cancels_unfinished_graph_and_publishes_snapshot() {
-    let state = state_with_tasks_table();
+    let mut state = state_with_tasks_table();
     insert_task(
         &state,
         "task-parent-graph-failure",
@@ -219,6 +221,7 @@ fn parent_failure_cancels_unfinished_graph_and_publishes_snapshot() {
         sample_repo_child_spec("task-parent-graph-failure", "task-child-writer", true),
         verifier,
     ];
+    state.worker.queue_limit = specs.len();
     enqueue_child_task_specs(&state, &parent, &specs, 2, 1, 2).expect("enqueue graph");
 
     update_task_failure(&state, "task-parent-graph-failure", 1, "provider_failed")
