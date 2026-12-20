@@ -32,7 +32,8 @@ fn assert_graph_cancellation_after_checkpoint(graph_already_cancelled: bool) {
     };
     let specs = [running_id, queued_id, completed_id]
         .map(|child| sample_repo_child_spec(parent_id, child, true));
-    state.worker.queue_limit = specs.len();
+    // The unrelated queued task must survive cancellation of this graph.
+    state.worker.queue_limit = specs.len() + 1;
     enqueue_child_task_specs(&state, &parent, &specs, 3, 1, 2).expect("enqueue graph");
     {
         let db = state.core.db.get().expect("get db");
