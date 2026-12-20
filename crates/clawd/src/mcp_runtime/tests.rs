@@ -505,7 +505,11 @@ async fn large_catalog_uses_bounded_search_then_discloses_matching_schema() {
     assert_eq!(result["tools"][0]["capability"], "mcp.fixture.slow");
     assert_eq!(result["tools"][0]["input_schema"]["type"], "object");
 
-    let mut state = crate::AppState::test_default_with_fixture_provider();
+    let mut state = crate::AppState::test_default_with_fixture_provider().with_seeded_db_schema();
+    super::test_support::grant_fixture_tools(
+        &mut state,
+        &["mcp.catalog.search", "mcp.fixture.slow"],
+    );
     state.core.mcp_runtime = Arc::clone(&runtime);
     let task = crate::ClaimedTask {
         claim_attempt: 0,
@@ -519,10 +523,18 @@ async fn large_catalog_uses_bounded_search_then_discloses_matching_schema() {
         kind: "ask".to_string(),
         payload_json: "{}".to_string(),
     };
+    // Loading a previous schema cannot restore access for an unknown key.
+    let loaded = std::collections::BTreeSet::from(["mcp.fixture.slow".to_string()]);
+    assert!(crate::capability_map::planner_mcp_tools_for_task(&state, &task, &loaded).is_empty());
+    state.seed_test_auth_identity("mcp-search-user", "user");
     let capability_map =
         crate::capability_map::build_compact_capability_map_for_task(&state, &task);
     assert!(capability_map.contains("mcp.catalog.search"));
     assert!(!capability_map.contains("mcp.fixture.slow"));
+    let authorized = crate::capability_map::planner_mcp_tools_for_task(&state, &task, &loaded);
+    assert!(authorized
+        .iter()
+        .any(|tool| tool.capability == "mcp.fixture.slow"));
     runtime.stop().await;
 }
 
