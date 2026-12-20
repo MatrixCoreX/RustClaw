@@ -656,7 +656,9 @@ fn durable_subagent_rejects_unknown_role_with_replan_evidence() {
 
 #[test]
 fn ordinary_batch_materializes_all_children_and_queues_capacity_overflow() {
-    let state = persistent_test_state();
+    let mut state = persistent_test_state();
+    // All sixteen children are durable even when only four may run.
+    state.worker.queue_limit = 16;
     let task = crate::ClaimedTask {
         claim_attempt: 0,
         task_id: "task-durable-readonly-batch-parent".to_string(),
@@ -794,7 +796,9 @@ fn ordinary_batch_materializes_all_children_and_queues_capacity_overflow() {
 
 #[test]
 fn session_capacity_is_shared_across_parents_and_released_on_terminal() {
-    let state = persistent_test_state();
+    let mut state = persistent_test_state();
+    // Both parents enqueue two children against the same session limit.
+    state.worker.queue_limit = 4;
     let mut config = SubagentRuntimeConfig::default();
     config.max_concurrent_threads_per_session = 2;
     config.max_parallel_readonly = 2;
@@ -1079,7 +1083,9 @@ fn checkpoint_resume_reuses_terminal_child_merge_without_respawning() {
 
 #[test]
 fn persistent_subagent_batch_materializes_declared_dag_and_child_policy() {
-    let state = persistent_test_state();
+    let mut state = persistent_test_state();
+    // The dependent reviewer needs a queue slot before it becomes ready.
+    state.worker.queue_limit = 2;
     let task = crate::ClaimedTask {
         claim_attempt: 0,
         task_id: "task-persistent-dag-parent".to_string(),

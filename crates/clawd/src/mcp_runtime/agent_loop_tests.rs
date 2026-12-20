@@ -211,12 +211,6 @@ async fn ordinary_agent_loop_executes_safe_mcp_capability_with_event_evidence() 
     .await
     .expect("ordinary MCP agent loop");
 
-    assert!(!reply.should_fail_task, "error={:?}", reply.error_text);
-    assert!(
-        reply.text.contains("agent-loop-token"),
-        "reply={}",
-        reply.text
-    );
     let journal = reply.task_journal.as_ref().expect("task journal");
     assert!(journal.task_observations.iter().any(|observation| {
         observation.get("stage").and_then(Value::as_str) == Some("pre_compact")
@@ -237,6 +231,25 @@ async fn ordinary_agent_loop_executes_safe_mcp_capability_with_event_evidence() 
         state.task_llm_call_sequence(&task_id)
     );
     eprintln!("journal plan steps={journal_plan_steps:?}");
+    eprintln!(
+        "stop={:?} status={:?} steps={:?} resume={} messages={}",
+        journal.final_stop_signal,
+        journal.final_status,
+        journal.step_results.iter().map(|step| (&step.skill, &step.status)).collect::<Vec<_>>(),
+        reply.resume_context.is_some(),
+        reply.messages.len()
+    );
+    for observation in &journal.task_observations {
+        let fields = ["stage", "reason_code", "observation_kind", "status", "error_code", "decision", "stop_signal", "missing_evidence_fields"];
+        let observed = fields.iter().filter_map(|k| observation.get(*k).map(|v| (*k,v))).collect::<Vec<_>>();
+        eprintln!("observation={observed:?}");
+    }
+    assert!(!reply.should_fail_task, "error={:?}", reply.error_text);
+    assert!(
+        reply.text.contains("agent-loop-token"),
+        "reply={}",
+        reply.text
+    );
     assert_eq!(state.task_llm_call_count(&task_id), 4);
     assert_eq!(
         state
