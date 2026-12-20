@@ -55,3 +55,12 @@ pub(crate) async fn started_fixture_runtime() -> Arc<McpRuntime> {
     runtime.start().await;
     runtime
 }
+
+pub(crate) fn grant_fixture_tools(state: &mut crate::AppState, tools: &[&str]) {
+    assert!(!tools.is_empty());
+    let config = claw_core::config::ToolsConfig {
+        allow: tools.iter().map(|name| format!("skill:{name}")).collect(),
+        ..Default::default()
+    };
+    state.skill_rt.tools_policy = Arc::new(crate::ToolsPolicy::from_config(&config).unwrap());
+}

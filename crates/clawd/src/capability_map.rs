@@ -297,12 +297,36 @@ pub(crate) fn planner_callable_capability_names_for_task_with_mcp(
     names.into_iter().collect()
 }
 
+/// Resolve once for each catalog snapshot. A previously loaded descriptor
+/// carries no authority across task, principal, or policy changes.
+pub(crate) struct TaskMcpScope<'a> {
+    access: crate::skills::TaskToolAccess<'a>,
+    child: Option<BTreeSet<String>>,
+}
+
+impl<'a> TaskMcpScope<'a> {
+    pub(crate) fn resolve(state: &'a AppState, task: &ClaimedTask) -> Self {
+        Self {
+            access: crate::skills::TaskToolAccess::resolve(state, Some(task)),
+            child: child_allowed_capabilities(state, task),
+        }
+    }
+
+    pub(crate) fn allows(&self, capability: &str) -> bool {
+        // Dynamic descriptors have no registry alias. Dispatch checks the
+        // exact skill token with the same principal/provider/deny policy.
+        self.child
+            .as_ref()
+            .is_none_or(|scope| scope.contains(capability))
+            && self.access.allows(capability, None)
+    }
+}
+
 pub(crate) fn planner_mcp_tools_for_task(
     state: &AppState,
     task: &ClaimedTask,
     loaded_mcp_capabilities: &BTreeSet<String>,
 ) -> Vec<crate::mcp_runtime::McpToolDescriptor> {
-    let allowed = child_allowed_capabilities(state, task);
     let mut tools = state
         .mcp_planner_tools()
         .into_iter()
@@ -313,25 +337,14 @@ pub(crate) fn planner_mcp_tools_for_task(
             tools.insert(tool.capability.clone(), tool);
         }
     }
+    if tools.is_empty() {
+        return Vec::new();
+    }
+    let scope = TaskMcpScope::resolve(state, task);
     tools
         .into_values()
-        .filter(|tool| {
-            allowed
-                .as_ref()
-                .is_none_or(|allowed| allowed.contains(&tool.capability))
-        })
+        .filter(|tool| scope.allows(&tool.capability))
         .collect()
-}
-
-pub(crate) fn mcp_capability_is_allowed_for_task(
-    state: &AppState,
-    task: &ClaimedTask,
-    capability: &str,
-) -> bool {
-    state.mcp_tool(capability).is_some()
-        && child_allowed_capabilities(state, task)
-            .as_ref()
-            .is_none_or(|allowed| allowed.contains(capability))
 }
 
 pub(crate) fn planner_native_capability_groups_for_task(

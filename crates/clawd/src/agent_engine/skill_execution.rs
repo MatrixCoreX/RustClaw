@@ -59,7 +59,7 @@ use skill_execution_preflight::{
     unresolved_runtime_template_argument_error,
 };
 pub(super) use skill_execution_subagent::record_subagent_step_execution as record_resumed_subagent_step;
-pub(super) use skill_execution_subagent::resumed_subagent_step_number;
+pub(super) use skill_execution_subagent::{resumed_subagent_step_number, SUBAGENT_SKILL};
 use skill_execution_subagent::{
     normalize_subagent_stop_signal, record_subagent_hook_stage, record_subagent_step_execution,
 };
@@ -116,13 +116,15 @@ async fn run_mcp_tool_observation(
     capability: &str,
     args: Value,
 ) -> Result<(String, Value), String> {
+    let scope = crate::capability_map::TaskMcpScope::resolve(state, task);
     let outcome = state
         .core
         .mcp_runtime
-        .call(
+        .call_scoped(
             capability,
             args,
             state.worker.task_cancellation_token(&task.task_id),
+            |name| scope.allows(name),
         )
         .await
         .map_err(|error| {

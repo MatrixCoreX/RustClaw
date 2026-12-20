@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 
 use super::{log_step_journal_summary, register_step_output, AppState, ClaimedTask, LoopState};
 
-const SUBAGENT_SKILL: &str = "subagent";
+pub(in crate::agent_engine) const SUBAGENT_SKILL: &str = "subagent";
 const SUBAGENT_SUBTASK_LABEL: &str = "skill(subagent)";
 
 #[cfg(test)]

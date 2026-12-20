@@ -22,7 +22,12 @@ fn task() -> crate::ClaimedTask {
 #[tokio::test]
 async fn production_mcp_observation_adapter_preserves_structured_protocol_fields() {
     let runtime = crate::mcp_runtime::test_support::started_fixture_runtime().await;
-    let mut state = crate::AppState::test_default_with_fixture_provider();
+    let mut state = crate::AppState::test_default_with_fixture_provider().with_seeded_db_schema();
+    state.seed_test_auth_identity("mcp-dispatch-user", "user");
+    crate::mcp_runtime::test_support::grant_fixture_tools(
+        &mut state,
+        &["mcp.fixture.lookup", "mcp.fixture.fail"],
+    );
     state.core.mcp_runtime = Arc::clone(&runtime);
 
     let (raw, extra) = run_mcp_tool_observation(
@@ -56,7 +61,12 @@ async fn production_mcp_observation_adapter_preserves_structured_protocol_fields
 #[tokio::test]
 async fn mcp_execution_records_auditable_teaching_observation() {
     let runtime = crate::mcp_runtime::test_support::started_fixture_runtime().await;
-    let mut state = crate::AppState::test_default_with_fixture_provider();
+    let mut state = crate::AppState::test_default_with_fixture_provider().with_seeded_db_schema();
+    state.seed_test_auth_identity("mcp-dispatch-user", "user");
+    crate::mcp_runtime::test_support::grant_fixture_tools(
+        &mut state,
+        &["mcp.fixture.lookup", "mcp.fixture.fail"],
+    );
     state.core.mcp_runtime = Arc::clone(&runtime);
     let task = task();
     let (raw, extra) = run_mcp_tool_observation(
@@ -174,5 +184,68 @@ async fn mcp_transport_failure_records_machine_error_without_raw_detail() {
         .expect("mcp audit row");
     assert!(!detail.contains("sensitive transport detail"));
 
+    runtime.stop().await;
+}
+
+#[tokio::test]
+async fn mcp_visibility_matches_dispatch_after_policy_change_and_key_revocation() {
+    use crate::capability_map::planner_mcp_tools_for_task;
+    use crate::mcp_runtime::test_support::grant_fixture_tools;
+    use crate::mcp_runtime::MCP_CATALOG_SEARCH_CAPABILITY as SEARCH;
+    let runtime = crate::mcp_runtime::test_support::started_fixture_runtime().await;
+    let mut state = crate::AppState::test_default_with_fixture_provider().with_seeded_db_schema();
+    state.core.mcp_runtime = Arc::clone(&runtime);
+    let task = task();
+    let key = task.user_key.as_deref().unwrap();
+    state.seed_test_auth_identity(key, "user");
+    let lookup = "mcp.fixture.lookup";
+    grant_fixture_tools(&mut state, &[SEARCH, lookup]);
+    let loaded =
+        std::collections::BTreeSet::from([lookup.to_owned(), "mcp.fixture.fail".to_owned()]);
+    let visible = planner_mcp_tools_for_task(&state, &task, &loaded);
+    assert_eq!(visible.len(), 2);
+    assert!(visible.iter().any(|tool| tool.capability == lookup));
+    let query = json!({"query":"fixture","limit":1});
+    let (raw, extra) = run_mcp_tool_observation(&state, &task, SEARCH, query.clone())
+        .await
+        .unwrap();
+    let result = &extra["mcp_result"]["structured_content"];
+    assert_eq!(result["catalog_total"], 1);
+    assert_eq!(result["match_count"], 1);
+    assert_eq!(result["tools"][0]["capability"], lookup);
+    assert_eq!(result["truncated"], false);
+    assert!(!raw.contains("mcp.fixture.fail"));
+    grant_fixture_tools(&mut state, &[SEARCH]);
+    let remaining = planner_mcp_tools_for_task(&state, &task, &loaded);
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].capability, SEARCH);
+    assert!(crate::skills::ensure_task_skill_access(&state, &task, lookup, &json!({})).is_err());
+    assert!(
+        run_mcp_tool_observation(&state, &task, lookup, json!({"query":"no-access"}))
+            .await
+            .is_err()
+    );
+    let (_, empty) = run_mcp_tool_observation(&state, &task, SEARCH, query.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        empty["mcp_result"]["structured_content"]["catalog_total"],
+        0
+    );
+    assert_eq!(
+        empty["mcp_result"]["structured_content"]["tools"],
+        json!([])
+    );
+    state
+        .core
+        .db
+        .get()
+        .unwrap()
+        .execute("UPDATE auth_keys SET enabled=0 WHERE user_key=?1", [key])
+        .unwrap();
+    assert!(planner_mcp_tools_for_task(&state, &task, &loaded).is_empty());
+    assert!(run_mcp_tool_observation(&state, &task, SEARCH, query)
+        .await
+        .is_err());
     runtime.stop().await;
 }

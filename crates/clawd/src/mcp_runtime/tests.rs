@@ -313,7 +313,12 @@ async fn health_tick_reconnects_closed_transport_without_replaying_a_tool() {
 #[tokio::test]
 async fn dynamic_mcp_capability_reaches_resolver_prompt_and_verifier_policy() {
     let runtime = started_fixture_runtime().await;
-    let mut state = crate::AppState::test_default_with_fixture_provider();
+    let mut state = crate::AppState::test_default_with_fixture_provider().with_seeded_db_schema();
+    state.seed_test_auth_identity("mcp-policy-user", "user");
+    super::test_support::grant_fixture_tools(
+        &mut state,
+        &["mcp.catalog.search", "mcp.fixture.lookup"],
+    );
     state.core.mcp_runtime = Arc::clone(&runtime);
     let task = crate::ClaimedTask {
         claim_attempt: 0,

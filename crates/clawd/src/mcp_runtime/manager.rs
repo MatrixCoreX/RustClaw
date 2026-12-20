@@ -249,15 +249,25 @@ impl McpRuntime {
     }
 
     pub(crate) fn planner_tools(&self) -> Vec<McpToolDescriptor> {
-        let tools = self.tools();
-        if tools.is_empty() {
+        if self
+            .catalog
+            .read()
+            .expect("mcp catalog lock poisoned")
+            .is_empty()
+        {
             return Vec::new();
         }
         vec![catalog_search_descriptor()]
     }
 
     pub(crate) fn tool(&self, capability: &str) -> Option<McpToolDescriptor> {
-        if capability == MCP_CATALOG_SEARCH_CAPABILITY && !self.tools().is_empty() {
+        if capability == MCP_CATALOG_SEARCH_CAPABILITY
+            && !self
+                .catalog
+                .read()
+                .expect("mcp catalog lock poisoned")
+                .is_empty()
+        {
             return Some(catalog_search_descriptor());
         }
         self.catalog
@@ -296,12 +306,28 @@ impl McpRuntime {
         })
     }
 
+    // Transport-only tests exercise the server without a host task.
+    #[cfg(test)]
     pub(crate) async fn call(
         &self,
         capability: &str,
         args: Value,
-        cancellation: Option<tokio_util::sync::CancellationToken>,
+        cancellation: Option<CancellationToken>,
     ) -> Result<McpCallOutcome, McpRuntimeError> {
+        self.call_scoped(capability, args, cancellation, |_| true)
+            .await
+    }
+
+    pub(crate) async fn call_scoped(
+        &self,
+        capability: &str,
+        args: Value,
+        cancellation: Option<CancellationToken>,
+        visible: impl Fn(&str) -> bool + Send,
+    ) -> Result<McpCallOutcome, McpRuntimeError> {
+        if !visible(capability) {
+            return Err(McpRuntimeError::new("mcp_capability_unavailable"));
+        }
         let descriptor = self
             .tool(capability)
             .ok_or_else(|| McpRuntimeError::new("mcp_capability_unavailable"))?;
@@ -317,7 +343,7 @@ impl McpRuntime {
             {
                 return Err(McpRuntimeError::new("mcp_call_cancelled"));
             }
-            return self.search_catalog(descriptor, args);
+            return self.search_catalog(descriptor, args, visible);
         }
         let client = self
             .clients
@@ -370,6 +396,7 @@ impl McpRuntime {
         &self,
         descriptor: McpToolDescriptor,
         args: Map<String, Value>,
+        visible: impl Fn(&str) -> bool,
     ) -> Result<McpCallOutcome, McpRuntimeError> {
         let query = args
             .get("query")
@@ -390,8 +417,18 @@ impl McpRuntime {
             .clamp(1, self.config.catalog_search_max_results.max(1));
         let normalized_query = query.to_lowercase();
         let query_terms = normalized_query.split_whitespace().collect::<Vec<_>>();
-        let mut matches = self
-            .tools()
+        // Filter before scoring, counts and truncation. Do not let hidden
+        // tools displace an allowed result or reveal their schemas/count.
+        let tools = self
+            .catalog
+            .read()
+            .expect("mcp catalog lock poisoned")
+            .values()
+            .filter(|tool| visible(&tool.capability))
+            .cloned()
+            .collect::<Vec<_>>();
+        let catalog_total = tools.len();
+        let mut matches = tools
             .into_iter()
             .filter(|tool| server_filter.is_none_or(|server_id| tool.server_id == server_id))
             .filter_map(|tool| {
@@ -454,7 +491,7 @@ impl McpRuntime {
             "server_id": server_filter,
             "match_count": match_count,
             "returned_count": result_items.len(),
-            "catalog_total": self.tools().len(),
+            "catalog_total": catalog_total,
             "truncated": truncated,
             "tools": result_items,
         });

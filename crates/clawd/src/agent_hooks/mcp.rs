@@ -96,7 +96,12 @@ pub(super) async fn execute_mcp_handler(
         event.clone(),
     )]));
     let call_cancellation = CancellationToken::new();
-    let call = runtime.call(&handler.capability, args, Some(call_cancellation.clone()));
+    let call = runtime.call_scoped(
+        &handler.capability,
+        args,
+        Some(call_cancellation.clone()),
+        |name| name == handler.capability.as_str(),
+    );
     let outcome = tokio::select! {
         _ = cancellation.cancelled() => {
             call_cancellation.cancel();

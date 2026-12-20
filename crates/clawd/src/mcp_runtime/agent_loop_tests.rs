@@ -166,14 +166,10 @@ async fn ordinary_agent_loop_executes_safe_mcp_capability_with_event_evidence() 
     // Dispatch re-resolves the authenticated actor. Grant only the two
     // fixture capabilities and bind the persisted task to the same identity.
     let user_key = "mcp-agent-loop-user";
-    let config = claw_core::config::ToolsConfig {
-        allow: vec![
-            "skill:mcp.catalog.search".into(),
-            "skill:mcp.fixture.lookup".into(),
-        ],
-        ..Default::default()
-    };
-    state.skill_rt.tools_policy = Arc::new(crate::ToolsPolicy::from_config(&config).unwrap());
+    super::test_support::grant_fixture_tools(
+        &mut state,
+        &["mcp.catalog.search", "mcp.fixture.lookup"],
+    );
     state.seed_ask_task_row(&task_id, 1, 1, &payload_json);
     state
         .core

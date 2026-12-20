@@ -1006,7 +1006,7 @@ fn record_queue_rejection(
         json!([])
     };
     loop_state.task_observations.push(json!({
-        "schema_version": 1, "owner_layer": "subagent_runtime", "source_skill": "subagent",
+        "schema_version": 1, "owner_layer": "subagent_runtime", "source_skill": super::super::skill_execution::SUBAGENT_SKILL,
         "action": "subagent_child_task_enqueue", "execution_mode": "persistent_child_task",
         "output_format": "machine_json", "status": "rejected", "error_code": signal,
         "message_key": "subagent.admission_rejected", "failure_phase": "pre_dispatch",

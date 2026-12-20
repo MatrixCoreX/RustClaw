@@ -430,6 +430,7 @@ pub(super) fn activate_mcp_search_results(
     loop_state: &mut LoopState,
     structured_extra: Option<&Value>,
 ) -> Vec<String> {
+    let scope = crate::capability_map::TaskMcpScope::resolve(state, task);
     let capabilities = structured_extra
         .and_then(|value| value.pointer("/mcp_result/structured_content/tools"))
         .and_then(Value::as_array)
@@ -440,9 +441,8 @@ pub(super) fn activate_mcp_search_results(
         .filter(|capability| {
             *capability != crate::mcp_runtime::MCP_CATALOG_SEARCH_CAPABILITY
                 && is_machine_token(capability, 192)
-                && crate::capability_map::mcp_capability_is_allowed_for_task(
-                    state, task, capability,
-                )
+                && scope.allows(capability)
+                && state.mcp_tool(capability).is_some()
         })
         .map(ToString::to_string)
         .collect::<Vec<_>>();

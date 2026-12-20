@@ -422,6 +422,10 @@ fn capability_loader_is_a_verified_observe_only_runtime_action() {
 async fn mcp_catalog_results_activate_exact_permission_scoped_capabilities() {
     let runtime = crate::mcp_runtime::test_support::started_fixture_runtime().await;
     let mut state = crate::AppState::test_default_with_fixture_provider();
+    crate::mcp_runtime::test_support::grant_fixture_tools(
+        &mut state,
+        &["mcp.catalog.search", "mcp.fixture.lookup"],
+    );
     state.core.mcp_runtime = std::sync::Arc::clone(&runtime);
     let task = crate::ClaimedTask {
         claim_attempt: 0,
