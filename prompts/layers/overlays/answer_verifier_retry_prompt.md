@@ -58,6 +58,12 @@ bytes, final newline, patch readiness or application is not evidence; omit such
 extras unless requested and separately grounded. Do not restate a rejected claim
 under a different heading or source attribution.
 
+Keep source fields distinct from requested calculations. If a per-item
+field was unsupported, remove that attribution. For a requested combined
+total, recompute from the complete set of distinct, compatible inputs and
+label the result as calculated. Never copy one value into a missing field
+or substitute a calculation for a requested verbatim source field.
+
 For unsupported_claims, review every exact candidate_spans entry and remove or
 correct the affected assertion before returning. Rebuild it from the owning
 observed result with the smallest correction that serves the request. For a
