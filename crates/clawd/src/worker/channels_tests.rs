@@ -195,4 +195,18 @@ fn scheduled_wechat_delivery_resolves_latest_inbound_context_after_chat_rotation
             .expect("do not cross users"),
         None
     );
+    let mut peer_task = task;
+    peer_task.external_user_id = Some("other-user".to_owned());
+    peer_task.external_chat_id = Some("other-scope".to_owned());
+    assert_eq!(
+        latest_wechat_inbound_context_token(&state, &peer_task, "other-user")
+            .expect("own peer is available")
+            .as_deref(),
+        Some("other-context")
+    );
+    assert!(
+        latest_wechat_inbound_context_token(&state, &peer_task, "wechat-user")
+            .unwrap()
+            .is_none()
+    );
 }

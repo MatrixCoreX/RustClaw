@@ -36,11 +36,30 @@ fn ingress_context_token_from_payload(payload: &Value) -> Option<&str> {
         })
 }
 
+fn wechat_delivery_target(task: &crate::ClaimedTask, payload: &Value) -> Option<String> {
+    ingress_reply_target_from_payload(payload)
+        .or_else(|| {
+            task.external_user_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+        })
+        .or_else(|| task_external_chat_id(task))
+        .or_else(|| external_chat_id_from_payload(payload))
+}
+
 fn latest_wechat_inbound_context_token(
     state: &AppState,
     task: &crate::ClaimedTask,
     to_user_id: &str,
 ) -> Result<Option<String>, String> {
+    // One principal may have several peers. Only the original task target
+    // may reuse inbound context after a scheduled conversation rotates.
+    let original = task_payload_value(task).unwrap_or(Value::Null);
+    if wechat_delivery_target(task, &original).as_deref() != Some(to_user_id) {
+        return Ok(None);
+    }
     let db = state
         .core
         .db
@@ -297,14 +316,15 @@ pub(crate) async fn send_task_channel_message(
             }
         }
         crate::RuntimeChannel::Wechat => {
-            let to_user_id = ingress_reply_target_from_payload(payload)
-                .or_else(|| task.external_user_id.clone())
-                .or_else(|| task_external_chat_id(task))
-                .or_else(|| external_chat_id_from_payload(payload))
+            let to_user_id = wechat_delivery_target(task, payload)
                 .ok_or_else(|| "missing external_chat_id for wechat task".to_string())?;
             let latest_context_token = if delivery_source
                 == claw_core::channel_delivery::ChannelDeliverySource::ScheduledTask
             {
+                let original = task_payload_value(task).unwrap_or(Value::Null);
+                if wechat_delivery_target(task, &original).as_deref() != Some(to_user_id.as_str()) {
+                    return Err("channel_delivery_reply_target_mismatch".to_string());
+                }
                 latest_wechat_inbound_context_token(state, task, &to_user_id)?
             } else {
                 None
