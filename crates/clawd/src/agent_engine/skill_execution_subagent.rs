@@ -17,6 +17,7 @@ pub(super) fn normalize_subagent_stop_signal(
         Some(
             crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_INVALID_ROLE
                 | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_CAPABILITY_POLICY_REJECTED
+                | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_BATCH_TOO_LARGE
                 | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_INVALID_RESULT_CONTRACT
                 | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_INVALID_ARGUMENT_CONSTRAINTS
                 | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_UNSUPPORTED_CONTEXT_BUDGET
@@ -263,6 +264,8 @@ pub(in crate::agent_engine) fn record_subagent_step_execution(
             crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_INVALID_RESULT_CONTRACT
             | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_INVALID_ARGUMENT_CONSTRAINTS
             | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_UNSUPPORTED_CONTEXT_BUDGET
+            | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_BATCH_TOO_LARGE
+            | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_QUEUE_FULL
         ) {
             // Preserve host-produced field diagnostics in the standard error envelope too.
             if let Ok(mut error) = serde_json::from_str::<Value>(&output) {

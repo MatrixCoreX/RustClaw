@@ -91,6 +91,7 @@ fn policy_rejection_replans_without_retrying_scheduler_or_completed_child_failur
     );
     for signal in [
         "subagent_child_task_schedule_failed",
+        crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_QUEUE_FULL,
         SUBAGENT_STOP_SIGNAL_REQUIRED_CHILD_FAILED,
         "subagent_runtime_disabled",
         "unknown_rejection",
@@ -109,6 +110,7 @@ fn invalid_pre_dispatch_contract_and_context_arguments_replan_within_existing_re
         crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_INVALID_RESULT_CONTRACT,
         crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_INVALID_ARGUMENT_CONSTRAINTS,
         crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_UNSUPPORTED_CONTEXT_BUDGET,
+        crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_BATCH_TOO_LARGE,
     ] {
         assert_eq!(
             normalize_subagent_stop_signal(Some(signal.into())),

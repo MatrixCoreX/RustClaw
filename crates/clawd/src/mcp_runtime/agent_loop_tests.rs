@@ -163,6 +163,17 @@ async fn ordinary_agent_loop_executes_safe_mcp_capability_with_event_evidence() 
         "thread_id": "mcp_agent_loop_thread",
     })
     .to_string();
+    // Dispatch re-resolves the authenticated actor. Grant only the two
+    // fixture capabilities and bind the persisted task to the same identity.
+    let user_key = "mcp-agent-loop-user";
+    let config = claw_core::config::ToolsConfig {
+        allow: vec![
+            "skill:mcp.catalog.search".into(),
+            "skill:mcp.fixture.lookup".into(),
+        ],
+        ..Default::default()
+    };
+    state.skill_rt.tools_policy = Arc::new(crate::ToolsPolicy::from_config(&config).unwrap());
     state.seed_ask_task_row(&task_id, 1, 1, &payload_json);
     state
         .core
@@ -171,21 +182,22 @@ async fn ordinary_agent_loop_executes_safe_mcp_capability_with_event_evidence() 
         .expect("task db")
         .execute(
             "UPDATE tasks
-             SET status = 'running',
+             SET status = 'running', user_key = ?3,
                  lease_owner = ?2,
                  lease_expires_at = 9223372036854775807,
                  claim_attempt = 1,
                  claimed_at = 1
              WHERE task_id = ?1",
-            rusqlite::params![task_id, state.worker.worker_id.as_str()],
+            rusqlite::params![task_id, state.worker.worker_id.as_str(), user_key],
         )
         .expect("mark fixture task running");
+    state.seed_test_auth_identity(user_key, "user");
     let task = crate::ClaimedTask {
         claim_attempt: 1,
         task_id: task_id.clone(),
         user_id: 1,
         chat_id: 1,
-        user_key: Some("mcp-agent-loop-user".to_string()),
+        user_key: Some(user_key.to_string()),
         channel: "ui".to_string(),
         external_user_id: None,
         external_chat_id: None,
@@ -231,18 +243,15 @@ async fn ordinary_agent_loop_executes_safe_mcp_capability_with_event_evidence() 
         state.task_llm_call_sequence(&task_id)
     );
     eprintln!("journal plan steps={journal_plan_steps:?}");
-    eprintln!(
-        "stop={:?} status={:?} steps={:?} resume={} messages={}",
-        journal.final_stop_signal,
-        journal.final_status,
-        journal.step_results.iter().map(|step| (&step.skill, &step.status)).collect::<Vec<_>>(),
-        reply.resume_context.is_some(),
-        reply.messages.len()
-    );
-    for observation in &journal.task_observations {
-        let fields = ["stage", "reason_code", "observation_kind", "status", "error_code", "decision", "stop_signal", "missing_evidence_fields"];
-        let observed = fields.iter().filter_map(|k| observation.get(*k).map(|v| (*k,v))).collect::<Vec<_>>();
-        eprintln!("observation={observed:?}");
+    for step in &journal.step_results {
+        assert_eq!(
+            step.status,
+            crate::executor::StepExecutionStatus::Ok,
+            "fixture step={} error={:?} stop={:?}",
+            step.skill,
+            step.error_excerpt,
+            journal.final_stop_signal
+        );
     }
     assert!(!reply.should_fail_task, "error={:?}", reply.error_text);
     assert!(

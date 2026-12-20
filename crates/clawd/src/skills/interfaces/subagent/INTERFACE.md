@@ -210,6 +210,15 @@ explicit application.
 
 ## Error Contract
 
+- `subagent_queue_batch_too_large`: the number of children exceeds the
+  configured admission limit. Every child needs one slot, including children
+  blocked by dependencies. No children were created. Replan within the
+  returned `/children` maximum only if the request, authority and dependencies
+  can all be preserved. Reducing parallelism alone does not reduce slot use.
+- `subagent_queue_full`: the batch was not admitted. No children were created.
+  Respect `retryable` and `recovery_action`. Never spin or repeat the same
+  batch in the current round.
+
 - `subagent_result_contract_invalid`: the admission request has an unsupported
   or malformed result contract; typed field issues permit bounded repair
   before scheduling, without creating children or executing their tools.

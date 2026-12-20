@@ -654,6 +654,9 @@ fn durable_subagent_rejects_unknown_role_with_replan_evidence() {
         .is_some_and(|roles| roles.iter().any(|role| role == "worker")));
 }
 
+#[path = "subagent_runtime_tests/queue_admission.rs"]
+mod queue_admission;
+
 #[test]
 fn ordinary_batch_materializes_all_children_and_queues_capacity_overflow() {
     let mut state = persistent_test_state();

@@ -264,6 +264,23 @@ fn native_instance_read_errors_are_not_process_identity_proof() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn reaping_between_proc_open_and_read_is_missing_not_a_failed_group_probe() {
+    use std::io::Read;
+    let mut child = std::process::Command::new("/bin/true").spawn().unwrap();
+    let mut stat = std::fs::File::open(format!("/proc/{}/stat", child.id())).unwrap();
+    assert!(child.wait().unwrap().success());
+    let error = stat.read_to_end(&mut Vec::new()).unwrap_err();
+    assert_eq!(map_read_error(error), ProcessProbeFailure::Missing);
+    for errno in [libc::EACCES, libc::EPERM, libc::EIO] {
+        assert_eq!(
+            map_read_error(std::io::Error::from_raw_os_error(errno)),
+            ProcessProbeFailure::Unavailable
+        );
+    }
+}
+
 #[test]
 fn native_instance_file_records_are_bounded_and_missing_is_explicit() {
     let root = RecordFixture::new();

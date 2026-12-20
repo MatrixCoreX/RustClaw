@@ -113,6 +113,12 @@ fn parse_boot_id(raw: &[u8]) -> Result<Uuid, ProcessProbeFailure> {
 
 #[cfg(any(target_os = "linux", test))]
 fn map_read_error(error: std::io::Error) -> ProcessProbeFailure {
+    // procfs may return ESRCH when the process was reaped after open(2)
+    // but before the first read of its stat record.
+    #[cfg(target_os = "linux")]
+    if error.raw_os_error() == Some(libc::ESRCH) {
+        return ProcessProbeFailure::Missing;
+    }
     match error.kind() {
         std::io::ErrorKind::NotFound => ProcessProbeFailure::Missing,
         _ => ProcessProbeFailure::Unavailable,
@@ -199,10 +205,10 @@ pub(crate) fn observe_process(pid: u32) -> Result<ProcessSnapshot, ProcessProbeF
     }
     #[cfg(target_os = "linux")]
     {
-        let boot_id = parse_boot_id(&read_bounded(
-            Path::new("/proc/sys/kernel/random/boot_id"),
-            64,
-        )?)?;
+        // A missing system-wide record says nothing about this PID's lifetime.
+        let boot_record = read_bounded(Path::new("/proc/sys/kernel/random/boot_id"), 64)
+            .map_err(|_| ProcessProbeFailure::Unavailable)?;
+        let boot_id = parse_boot_id(&boot_record)?;
         let stat = read_bounded(Path::new(&format!("/proc/{pid}/stat")), MAX_STAT_BYTES)?;
         parse_linux_stat(pid, boot_id, &stat)
     }

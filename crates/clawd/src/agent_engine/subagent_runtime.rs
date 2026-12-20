@@ -18,6 +18,8 @@ pub(super) const SUBAGENT_STOP_SIGNAL_INVALID_ARGUMENT_CONSTRAINTS: &str =
     "subagent_argument_constraints_invalid";
 pub(super) const SUBAGENT_STOP_SIGNAL_UNSUPPORTED_CONTEXT_BUDGET: &str =
     "subagent_durable_max_context_chars_unsupported";
+pub(super) const SUBAGENT_STOP_SIGNAL_BATCH_TOO_LARGE: &str = "subagent_queue_batch_too_large";
+pub(super) const SUBAGENT_STOP_SIGNAL_QUEUE_FULL: &str = "subagent_queue_full";
 const MAX_SUBAGENT_CONTEXT_REFS: usize = 16;
 const MAX_SUBAGENT_CAPABILITIES: usize = 32;
 const MAX_SUBAGENT_RESULT_CONTRACT_KEYS: usize = 16;

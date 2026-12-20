@@ -326,6 +326,15 @@ fn schedule_child_task_specs(
     )
     .map_err(|err| {
         settle_rejected_child_allocations(loop_state, &allocation_ids);
+        if err.is::<crate::repo::task_admission::TaskQueueFull>() {
+            return record_queue_rejection(
+                loop_state,
+                global_step,
+                step_in_round,
+                specs.len(),
+                state.worker.queue_limit,
+            );
+        }
         record_persistent_schedule_error(
             loop_state,
             global_step,
@@ -974,6 +983,40 @@ pub(super) fn record_persistent_schedule_observation(
         "step_in_round": step_in_round,
         "round_no": loop_state.round_no,
     }));
+}
+
+// A smaller graph may fit a nonzero queue. Occupancy alone is transient,
+// so it must not lead to immediate retries or silently dropping children.
+fn record_queue_rejection(
+    loop_state: &mut LoopState,
+    global_step: usize,
+    step_in_round: usize,
+    requested: usize,
+    limit: usize,
+) -> &'static str {
+    let oversized = limit > 0 && requested > limit;
+    let signal = if oversized {
+        super::SUBAGENT_STOP_SIGNAL_BATCH_TOO_LARGE
+    } else {
+        super::SUBAGENT_STOP_SIGNAL_QUEUE_FULL
+    };
+    let issues = if oversized {
+        json!([{"path":"/children", "maxItems":limit, "actual":requested}])
+    } else {
+        json!([])
+    };
+    loop_state.task_observations.push(json!({
+        "schema_version": 1, "owner_layer": "subagent_runtime", "source_skill": "subagent",
+        "action": "subagent_child_task_enqueue", "execution_mode": "persistent_child_task",
+        "output_format": "machine_json", "status": "rejected", "error_code": signal,
+        "message_key": "subagent.admission_rejected", "failure_phase": "pre_dispatch",
+        "retryable": limit > 0, "repeat_identical_request": false, "field_issues": issues,
+        "recovery_action": if oversized { "replan_arguments" } else if limit == 0 { "stop" } else { "retry_later" },
+        "side_effect_applied": false, "provider_called": false,
+        "write_enabled": false, "external_publish_enabled": false,
+        "global_step": global_step, "step_in_round": step_in_round, "round_no": loop_state.round_no,
+    }));
+    signal
 }
 
 fn record_persistent_schedule_error(
