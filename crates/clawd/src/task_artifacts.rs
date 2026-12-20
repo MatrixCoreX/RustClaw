@@ -132,12 +132,20 @@ pub(crate) fn materialize_scoped_task_artifacts(
                 .or_else(|| source_path.file_name().and_then(|value| value.to_str()))
                 .unwrap_or("artifact.bin"),
         );
+        // Only trust digests already verified in this publication, never
+        // reuse the source inode or a snapshot from another task.
+        if source.sha256.as_ref().is_some_and(|digest| seen_digests.contains(digest)) {
+            continue;
+        }
         let mut artifact_id = if let Some(id) = source.id.as_deref().and_then(machine_id) {
             id
         } else {
             let input = crate::secure_workspace_fs::open_workspace_file(read_root, &source_path)?;
             let (hash, size) = copy_and_hash(input, &mut io::sink())?;
             if !artifact_digest_matches(&source, &hash, size) {
+                continue;
+            }
+            if seen_digests.contains(&hash) {
                 continue;
             }
             let id = format!("a_{}", &hash[..32]);

@@ -92,3 +92,75 @@ fn parallel_dispatch_future_keeps_nested_runner_state_off_the_thread_stack() {
         "parallel dispatcher future grew to {bytes} bytes"
     );
 }
+
+fn read_actions() -> Vec<AgentAction> {
+    ["a", "b", "c", "tail"]
+        .into_iter()
+        .map(|path| AgentAction::CallCapability {
+            capability: "batch.read".to_string(),
+            args: serde_json::json!({"path": path}),
+        })
+        .collect()
+}
+
+fn waiting_read(index: usize, actions: &[AgentAction]) -> LoopState {
+    let AgentAction::CallCapability { capability, args } = &actions[index] else {
+        unreachable!()
+    };
+    let mut child = LoopState::new();
+    child.resource_wait_attempts = 3;
+    child.resource_wait_replay_action = Some(super::super::ResourceWaitReplayAction {
+        tool_or_skill: "batch_fixture".into(),
+        action_ref: capability.clone(),
+        args: args.clone(),
+        continuation_actions: actions[index + 1..].to_vec(),
+    });
+    child
+}
+
+#[test]
+fn parallel_wait_skips_successful_siblings_and_preserves_the_unstarted_tail() {
+    let actions = read_actions();
+    for indices in [vec![0], vec![1], vec![0, 2]] {
+        let mut target = LoopState::new();
+        target.resource_wait_attempts = 2;
+        let mut waits = ReadWaits::default();
+        for &idx in &indices {
+            waits.record(idx, &mut waiting_read(idx, &actions));
+        }
+        assert!(waits.install(&mut target, &actions, 3));
+        assert_eq!(target.resource_wait_attempts, 3);
+        let pending = target.resource_wait_replay_action.unwrap();
+        assert_eq!(
+            pending.args["path"],
+            if indices[0] == 0 { "a" } else { "b" }
+        );
+        let paths = pending
+            .continuation_actions
+            .iter()
+            .map(|a| match a {
+                AgentAction::CallCapability { args, .. } => args["path"].as_str().unwrap(),
+                _ => unreachable!(),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            paths,
+            if indices.len() == 1 {
+                vec!["tail"]
+            } else {
+                vec!["c", "tail"]
+            }
+        );
+    }
+}
+
+#[test]
+fn parallel_wait_rejects_a_partial_binding() {
+    let actions = read_actions();
+    let mut waits = ReadWaits::default();
+    let mut target = LoopState::new();
+    waits.record(0, &mut waiting_read(0, &actions));
+    waits.record(1, &mut LoopState::new());
+    assert!(!waits.install(&mut target, &actions, 3));
+    assert!(target.resource_wait_replay_action.is_none());
+}

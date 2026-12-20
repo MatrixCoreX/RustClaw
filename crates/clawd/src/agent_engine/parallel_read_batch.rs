@@ -160,6 +160,54 @@ fn merge_child_read_state(target: &mut LoopState, baseline: &LoopState, child: &
     target.pending_user_input_required |= child.pending_user_input_required;
 }
 
+#[derive(Default)]
+struct ReadWaits {
+    pending: Option<super::ResourceWaitReplayAction>,
+    subsequent: Vec<usize>,
+    attempts: u32,
+    missing_binding: bool,
+}
+
+impl ReadWaits {
+    fn record(&mut self, index: usize, child: &mut LoopState) {
+        let Some(mut pending) = child.resource_wait_replay_action.take() else {
+            self.missing_binding = true;
+            return;
+        };
+        self.attempts = self.attempts.max(child.resource_wait_attempts);
+        if self.pending.is_none() {
+            // A child only knows its own outcome. Its tail may include
+            // siblings that have already succeeded.
+            pending.continuation_actions.clear();
+            self.pending = Some(pending);
+        } else {
+            self.subsequent.push(index);
+        }
+    }
+
+    fn install(self, target: &mut LoopState, actions: &[AgentAction], batch_len: usize) -> bool {
+        let Some(mut pending) = self.pending else {
+            return false;
+        };
+        if self.missing_binding
+            || batch_len > actions.len()
+            || self.subsequent.iter().any(|&i| i >= batch_len)
+        {
+            return false;
+        }
+        pending
+            .continuation_actions
+            .extend(self.subsequent.into_iter().map(|i| actions[i].clone()));
+        pending
+            .continuation_actions
+            .extend_from_slice(&actions[batch_len..]);
+        target.resource_wait_replay_action = Some(pending);
+        // One wait cycle regardless of how many sibling reads were refused.
+        target.resource_wait_attempts = target.resource_wait_attempts.max(self.attempts);
+        true
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn dispatch_independent_read_batch(
     state: &AppState,
@@ -179,7 +227,11 @@ pub(super) async fn dispatch_independent_read_batch(
         batch_len,
         state.skill_rt.skill_semaphore.available_permits(),
     );
-    let mut children = Vec::with_capacity(batch_len);
+    let mut executed_actions = 0;
+    let mut ended_with_user_visible_output = false;
+    let mut stop_signal = "independent_read_batch_observed".to_string();
+    let mut first_error = None;
+    let mut waits = ReadWaits::default();
     for chunk_start in (0..batch_len).step_by(parallel_width) {
         let chunk_end = (chunk_start + parallel_width).min(batch_len);
         let futures = (chunk_start..chunk_end).map(|idx| {
@@ -216,22 +268,33 @@ pub(super) async fn dispatch_independent_read_batch(
                 }
             }
         });
-        children.extend(join_all(futures).await);
-    }
-    let mut executed_actions = 0;
-    let mut ended_with_user_visible_output = false;
-    let mut stop_signal = "independent_read_batch_observed".to_string();
-    let mut first_error = None;
-    for child in children {
-        merge_child_read_state(loop_state, &baseline, &child.state);
-        executed_actions += child.executed_actions;
-        ended_with_user_visible_output |= child.ended_with_user_visible_output;
-        match child.decision {
-            Ok(ActionLoopDecision::StopRound(reason)) => stop_signal = reason,
-            Ok(ActionLoopDecision::NextAction | ActionLoopDecision::ContinueRound) => {}
-            Err(error) if first_error.is_none() => first_error = Some(error),
-            Err(_) => {}
+        // Each child owns a full snapshot. Merge in request order before
+        // allocating the next chunk, always dispatching from the same baseline.
+        for (offset, mut child) in join_all(futures).await.into_iter().enumerate() {
+            merge_child_read_state(loop_state, &baseline, &child.state);
+            executed_actions += child.executed_actions;
+            ended_with_user_visible_output |= child.ended_with_user_visible_output;
+            match child.decision {
+                Ok(ActionLoopDecision::StopRound(reason))
+                    if reason == "resource_admission_wait" =>
+                {
+                    waits.record(chunk_start + offset, &mut child.state);
+                }
+                Ok(ActionLoopDecision::StopRound(reason)) => stop_signal = reason,
+                Ok(ActionLoopDecision::NextAction | ActionLoopDecision::ContinueRound) => {}
+                Err(error) if first_error.is_none() => first_error = Some(error),
+                Err(_) => {}
+            }
         }
+    }
+    // Never replace a conflicting stop (approval, cancellation, async poll)
+    // with a retry. Only replay reads that actually failed admission.
+    if first_error.is_none()
+        && stop_signal == "independent_read_batch_observed"
+        && !loop_state.pending_user_input_required
+        && waits.install(loop_state, actions, batch_len)
+    {
+        stop_signal = "resource_admission_wait".to_string();
     }
     loop_state.last_actions_fingerprint = fingerprints.get(batch_len - 1).cloned();
     if let Some(error) = first_error {

@@ -208,6 +208,9 @@ fn fts_candidate_chunk_ids(
         return Ok(Vec::new());
     }
     let path_pattern = filters.path_prefix.map(path_descendant_pattern);
+    // FTS5's rank is the default BM25 score. Let the virtual table yield
+    // ranked matches rather than sorting the full joined result. Ownership,
+    // namespace and document filters still precede the candidate limit.
     let mut stmt = db.prepare(
         "SELECT c.chunk_id
          FROM memory_retrieval_index_fts
@@ -224,7 +227,7 @@ fn fts_candidate_chunk_ids(
            AND (?7 IS NULL OR c.file_type = ?7)
            AND (?8 IS NULL OR c.mtime_epoch >= ?8)
            AND (?9 IS NULL OR c.mtime_epoch <= ?9)
-         ORDER BY bm25(memory_retrieval_index_fts), i.id
+         ORDER BY memory_retrieval_index_fts.rank
          LIMIT ?10",
     )?;
     let chunk_ids = stmt

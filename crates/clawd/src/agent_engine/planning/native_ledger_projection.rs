@@ -48,6 +48,64 @@ pub(super) fn project(ledger: &str, last_observation: &str) -> String {
     value.to_string()
 }
 
+/// Reference an exact tool definition already present on this request.
+/// The original observation and the executable schema remain authoritative.
+pub(super) fn compact_repair_schema<'a>(
+    request: &mut super::ModelTurnRequest,
+    signal: &'a str,
+) -> std::borrow::Cow<'a, str> {
+    let original = std::borrow::Cow::Borrowed(signal);
+    if signal.len() < 512 {
+        return original;
+    }
+    let Ok(mut value) = serde_json::from_str::<Value>(signal) else {
+        return original;
+    };
+    let Some(name) = value
+        .pointer("/protocol_observation/tool_name")
+        .and_then(Value::as_str)
+    else {
+        return original;
+    };
+    let mut matches = request.tools.iter().filter(|t| t.name == name);
+    let Some(tool) = matches.next() else {
+        return original;
+    };
+    if matches.next().is_some() || !tool.input_schema.is_object() {
+        return original;
+    }
+    let Some(constraints) = value
+        .pointer_mut("/protocol_observation/argument_constraints")
+        .and_then(Value::as_object_mut)
+    else {
+        return original;
+    };
+    if constraints.get("exact_call_schema") != Some(&tool.input_schema)
+        || constraints.contains_key("exact_call_schema_ref")
+    {
+        return original;
+    }
+    constraints.remove("exact_call_schema");
+    constraints.insert(
+        "exact_call_schema_ref".into(),
+        json!({
+            "source":"request.tools","name":tool.name,"field":"input_schema"
+        }),
+    );
+    let compact = value.to_string();
+    if compact.len() + 256 >= signal.len() {
+        return original;
+    }
+    let Some(last) = request.messages.last_mut() else {
+        return original;
+    };
+    if last != &super::ModelMessage::text(super::ModelRole::User, signal) {
+        return original;
+    }
+    *last = super::ModelMessage::text(super::ModelRole::User, &compact);
+    std::borrow::Cow::Owned(compact)
+}
+
 #[cfg(test)]
 #[path = "native_ledger_projection_tests.rs"]
 mod tests;

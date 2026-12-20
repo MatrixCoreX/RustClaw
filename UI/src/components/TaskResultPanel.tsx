@@ -38,6 +38,7 @@ import {
   buildTaskTraceEventView,
   taskArtifactRefs,
   taskTraceEvents,
+  taskTraceIsPartial,
   type TaskOutcomeView,
   type TaskPermissionView,
   type SubagentNodeView,
@@ -365,6 +366,9 @@ export function TaskResultPanel({
   const subagentPanelView = taskResult ? buildSubagentPanelView(taskResult) : null;
   const taskCostView = taskResult ? buildTaskCostGovernance(taskResult) : null;
   const taskEvents = taskResult ? taskTraceEvents(taskResult) : [];
+  const partialTrace = taskResult ? taskTraceIsPartial(taskResult) : false;
+  const [eventWindow, setEventWindow] = useState({ task: "", count: 12 });
+  const visibleEventCount = eventWindow.task === taskResult?.task_id ? eventWindow.count : 12;
   const artifactRefs = taskResult ? taskArtifactRefs(taskResult) : [];
   const replaySummary = taskResult ? buildReplaySummary(taskResult) : null;
   const approvalRequest = taskResult ? buildTaskApprovalRequest(taskResult) : null;
@@ -797,6 +801,11 @@ export function TaskResultPanel({
                   </span>
                 ))}
               </div>
+              {approvalPending && approvalRequest.previews.length < approvalRequest.actionCount ? (
+                <p className="mt-3 text-xs text-amber-50/90">
+                  {t("部分操作缺少参数预览。请核对任务说明和操作目标，无法确认时请选择拒绝。", "Some actions have no parameter preview. Check the task and its targets. Decline if you are unsure.")}
+                </p>
+              ) : null}
               <p className="mt-3 text-xs text-amber-50/70">
                 {approvalRequest.reversible
                   ? t("这项操作支持恢复。", "This action can be reversed.")
@@ -1011,13 +1020,18 @@ export function TaskResultPanel({
               ) : null}
             </div>
           ) : null}
+          {partialTrace ? (
+            <p className="mt-3 text-xs text-white/70">
+              {t("任务过程较长，这里仅显示部分记录。请以任务结果为准。", "Only part of this long task history is shown. See the task result for the outcome.")}
+            </p>
+          ) : null}
           {taskEvents.length > 0 ? (
             <details className="mt-4 rounded-lg border border-white/10 bg-[#12151f] p-3">
               <summary className="cursor-pointer text-xs font-medium text-white/65">
                 {t("工具事件", "Tool events")} · {taskEvents.length}
               </summary>
               <div className="mt-3 space-y-2">
-                {taskEvents.slice(0, 12).map((event, index) => {
+                {taskEvents.slice(0, visibleEventCount).map((event, index) => {
                   const eventView = buildTaskTraceEventView(event, lang);
                   const meta = eventView.meta;
                   const eventType = typeof event.event_type === "string" ? event.event_type : `event_${index + 1}`;
@@ -1054,10 +1068,14 @@ export function TaskResultPanel({
                     </div>
                   );
                 })}
-                {taskEvents.length > 12 ? (
-                  <p className="text-[11px] text-white/40">
-                    {t(`还有 ${taskEvents.length - 12} 条事件在技术 JSON 中。`, `${taskEvents.length - 12} more event(s) are in Technical JSON.`)}
-                  </p>
+                {taskEvents.length > visibleEventCount ? (
+                  <button
+                    type="button"
+                    className="rounded-md border border-white/20 px-3 py-2 text-xs text-white/80"
+                    onClick={() => setEventWindow({ task: taskResult.task_id, count: visibleEventCount + 12 })}
+                  >
+                    {t("显示更多事件", "Show more events")} · {taskEvents.length - visibleEventCount}
+                  </button>
                 ) : null}
               </div>
             </details>

@@ -1316,3 +1316,53 @@ fn ann_projection_bounds_large_generation_candidates_and_is_rebuildable() {
     drop(db);
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn ranked_fts_filters_before_limit_and_preserves_rare_matches_among_common_hits() {
+    let root = std::env::temp_dir().join(format!("kb-ranked-window-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let primary = runtime(&root, "rk-primary");
+    let secondary = runtime(&root, "rk-secondary");
+    save_namespace(
+        &secondary,
+        &snapshot(
+            "rk-secondary",
+            "docs",
+            &[("private.md", "needle918 needle918")],
+        ),
+    )
+    .unwrap();
+    save_namespace(
+        &primary,
+        &snapshot(
+            "rk-primary",
+            "docs",
+            &[
+                ("hidden/other.md", "needle918 needle918"),
+                ("visible/a.md", "common common"),
+                ("visible/b.md", "common common"),
+                ("visible/c.md", "common common"),
+                ("visible/top.md", "common needle918"),
+            ],
+        ),
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let result = load_search_candidates(
+            &primary,
+            "docs",
+            &[&["common".to_owned(), "needle918".to_owned()]],
+            &[],
+            SearchFilters {
+                path_prefix: Some("visible"),
+                ..SearchFilters::default()
+            },
+            1,
+        )
+        .unwrap();
+        assert_eq!(result.index.chunks.len(), 1);
+        assert_eq!(result.index.chunks[0].path, "visible/top.md");
+        assert!(result.lexical_degradation.is_none());
+    }
+    let _ = fs::remove_dir_all(root);
+}

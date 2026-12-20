@@ -688,8 +688,11 @@ pub(super) async fn plan_round_actions(
                         Some(loop_state),
                         &native_callable_capability_names,
                     );
-                    let repair_request =
+                    let mut repair_request =
                         native_contract_retry_request(&native_request, &repair_signal);
+                    let repair_signal = native_ledger_projection::compact_repair_schema(
+                        &mut repair_request, &repair_signal,
+                    );
                     let repair_prompt = format!("{native_prompt}\n\n{repair_signal}");
                     let repair_source =
                         format!("{native_prompt_source}+inline:native_plan_contract_repair");

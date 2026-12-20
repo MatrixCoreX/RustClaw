@@ -1046,3 +1046,45 @@ fn svg_and_html_are_never_inline_previewed() {
     assert!(inline_preview_allowed("image/png"));
     assert!(inline_preview_allowed("video/mp4"));
 }
+
+#[test]
+fn repeated_content_does_not_allocate_a_second_delivery_directory() {
+    let workspace = TempWorkspace::new();
+    for file in ["one.mp4", "two.mp4"] {
+        fs::write(workspace.path().join(file), b"same-media").unwrap();
+    }
+    let digest = sha256_file(&workspace.path().join("one.mp4")).unwrap();
+    let artifacts = ["one.mp4", "two.mp4"]
+        .iter()
+        .enumerate()
+        .map(|(i, file)| {
+            json!({
+                "id":format!("clip-{i}"),
+                "path":workspace.path().join(file).display().to_string(),
+                "filename":file,"media_type":"video/mp4","size_bytes":10,"sha256":digest,
+                "visibility":"user_delivery"
+            })
+        })
+        .collect::<Vec<_>>();
+    let raw = json!({"task_journal":{"trace":{"capability_results":[{"status":"ok","artifacts":artifacts}]}}});
+    let result =
+        materialize_task_result_artifacts(workspace.path(), "same-content", &raw.to_string())
+            .unwrap();
+    let result: Value = serde_json::from_str(&result).unwrap();
+    let outputs = manifests_from_result(Some(&result));
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(outputs[0].sha256, digest);
+    let published = delivery_artifact_path(
+        workspace.path(),
+        "same-content",
+        &outputs[0].id,
+        &outputs[0].filename,
+    );
+    assert_eq!(
+        fs::read_dir(published.parent().unwrap().parent().unwrap())
+            .unwrap()
+            .count(),
+        1
+    );
+    assert_eq!(fs::read(published).unwrap(), b"same-media");
+}

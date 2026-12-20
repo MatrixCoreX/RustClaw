@@ -78,3 +78,48 @@ fn a_trace_reference_does_not_assert_unrecorded_tail_or_merge_two_operations() {
     );
     assert_eq!(restore(value[1].clone(), &last), input[1]);
 }
+
+#[test]
+fn repair_reuses_only_an_identical_bound_tool_schema_and_preserves_other_evidence() {
+    use super::super::{native_planner_request, ModelMessage, ModelRole};
+    let mut request = native_planner_request(
+        "protocol",
+        "turn",
+        Some(90),
+        &[],
+        &Default::default(),
+        &[],
+        &[],
+        &[],
+    );
+    let schema = json!({"type":"object","description":"x".repeat(900)});
+    let tool = request.tools.first_mut().expect("response tool");
+    tool.input_schema = schema.clone();
+    let name = tool.name.clone();
+    let signal = json!({"protocol_observation":{
+        "tool_name":name, "error_code":"fixture_error",
+        "argument_constraints":{"exact_call_schema":schema,"remaining":["field"]}
+    }})
+    .to_string();
+    request
+        .messages
+        .push(ModelMessage::text(ModelRole::User, signal.as_str()));
+    let mut mismatch = request.clone();
+    mismatch.tools[0].input_schema = json!({"type":"string"});
+    assert_eq!(
+        compact_repair_schema(&mut mismatch, &signal).as_ref(),
+        signal.as_str()
+    );
+    let compact = compact_repair_schema(&mut request, &signal);
+    assert!(compact.len() + 256 < signal.len());
+    let value: Value = serde_json::from_str(compact.as_ref()).unwrap();
+    let fields = &value["protocol_observation"]["argument_constraints"];
+    assert_eq!(fields["remaining"], json!(["field"]));
+    assert_eq!(fields["exact_call_schema_ref"]["name"], name);
+    assert!(fields.get("exact_call_schema").is_none());
+    assert_eq!(request.tools[0].input_schema, schema);
+    assert_eq!(
+        request.messages.last().unwrap(),
+        &ModelMessage::text(ModelRole::User, compact.as_ref())
+    );
+}

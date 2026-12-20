@@ -353,6 +353,10 @@ export function buildTaskGoalView(
   };
 }
 
+export function taskTraceIsPartial(result: TaskQueryResponse): boolean {
+  return boolAt(taskTraceRoot(result), ["trace_storage", "truncated"]) === true;
+}
+
 export function taskTraceEvents(result: TaskQueryResponse): Record<string, unknown>[] {
   const value = getPathValue(taskTraceRoot(result), ["event_stream"]);
   const events = Array.isArray(value) ? value.filter(

@@ -187,3 +187,24 @@ test("renders a beginner-facing subagent panel with active and done controls", (
   assert.match(markup, /关闭/);
   assert.match(markup, /主任务不计入并行容量/);
 });
+
+test("shows a partial trace notice and offers more events within the task", () => {
+  const base = props();
+  base.taskResult = {
+    task_id: "long-history",
+    status: "succeeded",
+    result_json: {
+      task_journal: {
+        trace: {
+          trace_storage: { truncated: true },
+          event_stream: Array.from({ length: 14 }, (_, i) => ({ event_type: `history_${i}` })),
+        },
+      },
+    },
+    error_text: null,
+  };
+  const html = renderToStaticMarkup(<TaskResultPanel {...base} />);
+  assert.match(html, /仅显示部分记录/);
+  assert.match(html, /显示更多事件/);
+  assert.doesNotMatch(renderToStaticMarkup(<TaskResultPanel {...props()} />), /仅显示部分记录/);
+});

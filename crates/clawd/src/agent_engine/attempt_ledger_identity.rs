@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::{AttemptLedgerEntry, LoopState, Value};
 
 pub(in crate::agent_engine) fn restore_attempt_ledger_snapshot(
@@ -11,27 +13,38 @@ pub(in crate::agent_engine) fn restore_attempt_ledger_snapshot(
     // distinct executed step, and make restoring the same snapshot idempotent.
     let mut next =
         next_attempt_number(&entries).max(next_attempt_number(&loop_state.attempt_ledger_entries));
+    let step_key = |entry: &AttemptLedgerEntry| {
+        entry.execution_step_id.as_ref().map(|step| {
+            (
+                step.clone(),
+                entry.action_ref.clone(),
+                entry.args_fingerprint.clone(),
+            )
+        })
+    };
+    let existing = &loop_state.attempt_ledger_entries;
+    let mut steps: HashSet<_> = existing.iter().filter_map(step_key).collect();
+    let mut ids: HashSet<_> = existing.iter().map(|e| e.attempt_id.clone()).collect();
+    let mut legacy: HashSet<_> = existing
+        .iter()
+        .filter(|e| e.execution_step_id.is_none())
+        .map(|e| e.attempt_id.clone())
+        .collect();
     for mut entry in entries {
-        if loop_state.attempt_ledger_entries.iter().any(|existing| {
-            match (&entry.execution_step_id, &existing.execution_step_id) {
-                (Some(step), Some(other)) => {
-                    step == other
-                        && entry.action_ref == existing.action_ref
-                        && entry.args_fingerprint == existing.args_fingerprint
-                }
-                (None, None) => entry.attempt_id == existing.attempt_id,
-                _ => false,
+        let keyed = step_key(&entry);
+        if let Some(key) = keyed {
+            if !steps.insert(key) {
+                continue;
             }
-        }) {
+        } else if legacy.contains(&entry.attempt_id) {
             continue;
         }
-        if loop_state
-            .attempt_ledger_entries
-            .iter()
-            .any(|e| e.attempt_id == entry.attempt_id)
-        {
+        while !ids.insert(entry.attempt_id.clone()) {
             entry.attempt_id = format!("a{next}");
             next += 1;
+        }
+        if entry.execution_step_id.is_none() {
+            legacy.insert(entry.attempt_id.clone());
         }
         loop_state.attempt_ledger_entries.push(entry);
     }
