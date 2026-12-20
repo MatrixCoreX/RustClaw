@@ -664,3 +664,17 @@ fn archived_legacy_jobs_are_never_implicitly_retried() {
     let db = state.core.db.get().unwrap();
     assert_eq!(load_job(&db,"operations-job").unwrap().unwrap().status,"failed");
 }
+
+#[test]
+fn isolated_turn_neither_records_sources_nor_enqueues_memory_work() {
+    let state = operations_state();
+    let mut task = fixture_task("isolated");
+    task.payload_json = r#"{"memory_mode":"isolated"}"#.to_string();
+    let db = state.core.db.get().unwrap();
+    let count = || db.query_row("SELECT COUNT(*) FROM memories", [], |r| r.get::<_, i64>(0)).unwrap();
+    let before = count();
+    assert!(persist_turn_and_enqueue_in_connection(
+        &state, &db, &task, "sample", Some("answer"), true, None
+    ).unwrap().is_empty());
+    assert_eq!(count(), before);
+}

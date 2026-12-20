@@ -924,6 +924,13 @@ fn persist_valid_knowledge_candidates(
         .ok_or_else(|| anyhow::anyhow!("memory_principal_not_found"))?;
     let source_memory_ids = [latest_id];
     for candidate in effective_candidates {
+        let project_ref = if candidate.kind.trim() == KNOWLEDGE_KIND_PROJECT_FACT
+            && candidate.namespace.trim() == KNOWLEDGE_NAMESPACE_PROJECT_FACTS
+        {
+            Some(super::project_identity::resolve_project_identity(db, workspace)?.project_ref)
+        } else {
+            None
+        };
         let candidate_json = serde_json::to_value(candidate)?;
         let candidate_bytes = serde_json::to_vec(&candidate_json)?;
         let candidate_digest = format!("sha256:{:x}", sha2::Sha256::digest(&candidate_bytes));
@@ -943,7 +950,7 @@ fn persist_valid_knowledge_candidates(
                 candidate_id, generation_job_id, principal_id, scope_kind, scope_ref,
                 candidate_kind, content_json, content_digest, trust_tier, sensitivity,
                 status, evidence_refs_json, created_at_ts, reviewed_at_ts
-             ) VALUES (?1, ?2, ?3, 'principal', ?3, ?4, ?5, ?6,
+             ) VALUES (?1, ?2, ?3, ?12, ?13, ?4, ?5, ?6,
                        'model_candidate', ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT(generation_job_id, content_digest) DO NOTHING",
             rusqlite::params![
@@ -970,6 +977,8 @@ fn persist_valid_knowledge_candidates(
                 } else {
                     None
                 },
+                if project_ref.is_some() { "project" } else { "principal" },
+                project_ref.as_deref().unwrap_or(&principal_id),
             ],
         )?;
         if sensitive_output {
@@ -1004,8 +1013,7 @@ fn persist_valid_knowledge_candidates(
         );
         if valid.namespace == KNOWLEDGE_NAMESPACE_PROJECT_FACTS {
             fact.scope_kind = "project";
-            fact.project_ref =
-                Some(super::project_identity::resolve_project_identity(db, workspace)?.project_ref);
+            fact.project_ref = project_ref;
         }
         fact.expires_at_ts = valid.expires_at_ts;
         let fact_id = crate::memory::facts::upsert_memory_fact_card(
@@ -1047,7 +1055,10 @@ fn persist_valid_knowledge_candidates(
                 rusqlite::params![
                     fact_id,
                     format!("sha256:{:x}", sha2::Sha256::digest(valid.fact.as_bytes())),
-                    format!("fact:{principal_id}:{}", candidate_digest),
+                    match fact.project_ref.as_deref() {
+                        Some(project) => format!("fact:{principal_id}:{project}:{candidate_digest}"),
+                        None => format!("fact:{principal_id}:{candidate_digest}"),
+                    },
                     task.task_id,
                     latest_id,
                     serde_json::json!([format!("memory:{latest_id}")]).to_string(),

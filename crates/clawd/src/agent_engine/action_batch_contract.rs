@@ -18,7 +18,7 @@ fn is_control_plane_bookkeeping(action: &AgentAction) -> bool {
     )
 }
 
-fn value_contains_runtime_reference(value: &Value) -> bool {
+pub(super) fn value_contains_runtime_reference(value: &Value) -> bool {
     match value {
         Value::String(text) => {
             let mut remainder = text.as_str();

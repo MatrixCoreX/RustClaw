@@ -24,10 +24,21 @@ pub(super) fn catalog_entries_for_task(
     state: &AppState,
     task: &ClaimedTask,
 ) -> Vec<CapabilityCatalogEntry> {
+    catalog_for_selection(state, task, None)
+}
+
+pub(super) fn catalog_for_selection(
+    state: &AppState,
+    task: &ClaimedTask,
+    selection: Option<&str>,
+) -> Vec<CapabilityCatalogEntry> {
     let access = crate::skills::TaskToolAccess::resolve(state, Some(task));
     let mut entries = Vec::new();
     let allowed = crate::capability_map::child_allowed_capabilities(state, task);
     let mut skills = state.planner_available_skills_for_task(task);
+    if let Some(only) = selection {
+        skills.retain(|skill| skill == only);
+    }
     skills.sort();
     for skill in skills {
         let Some(manifest) = state.skill_manifest(&skill) else {

@@ -739,3 +739,19 @@ test("offers record-only deletion and explicit disk deletion in both media resul
   assert.match(source, /removeRecords\(\{ global_sequences: uniqueIds \}, deleteFiles\)/);
   assert.doesNotMatch(source, /onDelete=\{collectionDownloads \? undefined/);
 });
+
+test("activity metrics preserve zero model calls and omit unknown token counts", () => {
+  const item: AippTaskActivityItem = {
+    schema_version: 1, sequence: 1, task_id: "usage", channel: "ui", status: "succeeded",
+    actions: [], input_text: "sample", result_text: "ok", error_text: null, source_urls: [],
+    created_at: "1", updated_at: "2", event_at_ms: 2000, artifacts: [],
+    metrics: { calls: 0, elapsed_seconds: 1, input_tokens: null },
+  };
+  const render = () => renderToStaticMarkup(<AippTaskActivityCard item={item}
+    apiFetch={async () => new Response()} t={(_zh, en) => en} lang="en" />);
+  assert.match(render(), /Model calls 0/u);
+  assert.doesNotMatch(render(), /tokens/u);
+  item.metrics = { input_tokens: 93, output_tokens: 4 };
+  assert.match(render(), /Input 93 tokens/u);
+  assert.match(render(), /Output 4 tokens/u);
+});

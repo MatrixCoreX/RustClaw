@@ -83,3 +83,18 @@ fn task_activity_pages_do_not_evaluate_off_page_result_columns() {
         }
     }
 }
+
+#[test]
+fn activity_metrics_is_a_numeric_projection_and_preserves_missing_usage() {
+    let result = serde_json::json!({"task_journal":{"summary":{"task_metrics":{
+        "llm_calls_per_task":2,"llm_cost":{"input_tokens":103,"output_tokens":"unknown","provider":"internal"}
+    }}}});
+    let usage = activity_metrics(&result, "7", "10", "succeeded");
+    assert_eq!(usage["elapsed_seconds"], 3);
+    assert_eq!(usage["calls"], 2);
+    assert_eq!(usage["input_tokens"], 103);
+    assert!(usage["output_tokens"].is_null());
+    assert!(!usage.to_string().contains("internal"));
+    assert!(activity_metrics(&result, "9", "7", "failed")["elapsed_seconds"].is_null());
+    assert!(activity_metrics(&result, "7", "10", "running")["elapsed_seconds"].is_null());
+}

@@ -47,7 +47,7 @@ impl SourceScope {
         if self.skill.is_empty() || !valid_namespace(&json!(self.namespace)) {
             return BTreeSet::new();
         }
-        super::capability_catalog::catalog_entries_for_task(state, task)
+        super::capability_catalog::catalog_for_selection(state, task, Some(&self.skill))
             .into_iter()
             .filter(|e| {
                 e.skill_id == self.skill
@@ -130,9 +130,9 @@ fn search_args(action: &AgentAction) -> Option<(&str, &Value)> {
 }
 pub(super) fn can_continue_search(current: &AgentAction, next: Option<&AgentAction>) -> bool {
     search_args(current).is_some()
-        && next
-            .and_then(search_args)
-            .is_some_and(|(_, args)| !args.to_string().contains("{{"))
+        && next.and_then(search_args).is_some_and(|(_, args)| {
+            !super::action_batch_contract::value_contains_runtime_reference(args)
+        })
 }
 pub(super) fn coalesce_searches(actions: Vec<AgentAction>) -> Vec<AgentAction> {
     let mut seen = BTreeSet::new();

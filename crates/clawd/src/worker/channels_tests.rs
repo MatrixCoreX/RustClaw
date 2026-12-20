@@ -144,6 +144,11 @@ fn scheduled_wechat_delivery_resolves_latest_inbound_context_after_chat_rotation
             rusqlite::params![user_key, principal_id, payload.to_string()],
         )
         .expect("insert current inbound task");
+        // A busy channel must not displace the last actual reply target.
+        db.execute("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<40)
+            INSERT INTO tasks(task_id,user_id,chat_id,user_key,principal_id,channel,external_user_id,external_chat_id,kind,payload_json,status,created_at,updated_at)
+            SELECT 'other-'||i,99,201,?1,?2,'wechat','other-user','other-scope','ask',?3,'succeeded',201+i,201+i FROM n",
+            rusqlite::params![user_key,principal_id,json!({"context_token":"other-context"}).to_string()]).unwrap();
         db.execute(
             "INSERT INTO tasks (
                 task_id, user_id, chat_id, user_key, principal_id, channel,

@@ -135,6 +135,21 @@ pub(crate) fn resolve_capability_action_for_state(
     resolve_capability_action_with_record_for_state(state, capability, args).0
 }
 
+/// Use the same executable identity at checkpoint creation and replay.
+/// A plan can start with a verified, non-capability read prefix.
+pub(crate) fn confirmation_checkpoint_target(
+    state: &AppState,
+    actions: &[AgentAction],
+    step_target: &str,
+) -> Result<String, String> {
+    match actions.first() {
+        Some(AgentAction::CallCapability { capability, args }) => {
+            checkpoint_capability_target(state, capability, args).map(|(target, _)| target)
+        }
+        _ => Ok(step_target.to_owned()),
+    }
+}
+
 /// Resolve the executable identity for an approved capability while preserving
 /// the caller's original capability and arguments for the verifier on replay.
 pub(crate) fn checkpoint_capability_target(

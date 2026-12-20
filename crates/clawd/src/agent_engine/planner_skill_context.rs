@@ -227,6 +227,16 @@ pub(super) fn build_skill_quick_index_text_scoped(
     task: &ClaimedTask,
     skill_scope: Option<&BTreeSet<String>>,
 ) -> String {
+    let catalog_entries = super::capability_catalog::catalog_entries_for_task(state, task);
+    render_quick_index(state, task, skill_scope, &catalog_entries)
+}
+
+fn render_quick_index(
+    state: &AppState,
+    task: &ClaimedTask,
+    skill_scope: Option<&BTreeSet<String>>,
+    catalog_entries: &[super::capability_catalog::CapabilityCatalogEntry],
+) -> String {
     let mut enabled = planner_available_skills_for_task_scoped(state, task, skill_scope);
     if enabled.is_empty() {
         let mut line = String::from("- ");
@@ -234,7 +244,6 @@ pub(super) fn build_skill_quick_index_text_scoped(
         return line;
     }
     let registry = state.get_skills_registry();
-    let catalog_entries = super::capability_catalog::catalog_entries_for_task(state, task);
     let native_descriptions =
         crate::capability_map::planner_disclosed_native_capability_groups_for_task(
             state,
@@ -253,7 +262,7 @@ pub(super) fn build_skill_quick_index_text_scoped(
     let catalog_digest = {
         use sha2::{Digest, Sha256};
         let mut hash = Sha256::new();
-        for entry in &catalog_entries {
+        for entry in catalog_entries {
             hash.update(entry.capability_ref.as_bytes());
             hash.update([0]);
             hash.update(entry.contract_sha256.as_bytes());
@@ -419,8 +428,8 @@ pub(super) fn build_planner_skill_context(
             playbook_chars: 0,
         };
     }
-    let canonical_quick_index = build_skill_quick_index_text_scoped(state, task, None);
     let catalog_entries = super::capability_catalog::catalog_entries_for_task(state, task);
+    let canonical_quick_index = render_quick_index(state, task, None, &catalog_entries);
     let fitted = fit_catalog_to_provider_window(state, &canonical_quick_index, &catalog_entries);
     let quick_index = fitted.text;
     let quick_index_chars = quick_index.chars().count();

@@ -192,3 +192,37 @@ fn memory_fact_card_rejects_plain_locator_alias_mapping() {
     assert_eq!(fact_rows, 0);
     assert_eq!(index_rows, 0);
 }
+
+#[test]
+fn equal_project_keys_never_supersede_neighbor_workspaces() {
+    let db = setup_db();
+    let mut fact = MemoryFactUpsert::from_long_term_summary(
+        "project_facts",
+        "language",
+        "en",
+        "The documentation is written in English.",
+        0.98,
+        "long_term_summary:42",
+        &[42],
+        "explicit",
+        Some("project_facts:language"),
+    );
+    fact.scope_kind = "project";
+    assert!(upsert_memory_fact_card(&db, 7, 11, "user:test", &fact, 999).is_err());
+    for (idx, project) in ["project_a", "project_b", "project_a"].iter().enumerate() {
+        fact.project_ref = Some((*project).to_string());
+        assert!(
+            upsert_memory_fact_card(&db, 7, 11, "user:test", &fact, 1000 + idx as i64)
+                .unwrap()
+                .is_some()
+        );
+    }
+    let count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM memory_facts WHERE status='active' AND scope_kind='project'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 2);
+}
