@@ -285,7 +285,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOMEBREW_NO_AUTO_UPDATE=1
-          brew install cmake nasm pkgconf meson ninja tesseract git
+          brew install cmake nasm pkgconf ninja tesseract git
           if ! bash scripts/macos-system-browser.sh --resolve-executable; then
             brew install --cask google-chrome
           fi

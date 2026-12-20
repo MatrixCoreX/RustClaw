@@ -43,6 +43,18 @@ class MediaPortabilityTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "external_dependency"):
                 module.verify_media_tool_portability(Path("ffmpeg"), "13.0")
 
+    def test_media_build_isolates_meson_from_system_python(self):
+        builder = (ROOT / "scripts/build_macos_media_tools.sh").read_text()
+        for job in ("media-session-portability-ci", "macos-arm64-release-artifact"):
+            workflow = (ROOT / f".github/workflows/{job}.yml").read_text()
+            self.assertNotRegex(workflow, r"brew install [^\n]*\bmeson\b")
+            self.assertIn("actions/setup-python@", workflow)
+        self.assertIn('python3 -m venv "$work/meson-env"', builder)
+        self.assertIn("--require-hashes", builder)
+        self.assertRegex(builder, r"meson==[0-9.]+ --hash=sha256:[0-9a-f]{64}")
+        for command in ("setup", "compile", "install"):
+            self.assertIn(f'"$meson" {command} ', builder)
+
     def test_release_uses_pinned_ci_source_build_instead_of_ffmpeg_bottles(self):
         workflow = (ROOT / ".github/workflows/macos-arm64-release-artifact.yml").read_text()
         self.assertIn("bash scripts/build_macos_media_tools.sh", workflow)

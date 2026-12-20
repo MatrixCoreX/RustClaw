@@ -12,6 +12,14 @@ minimum="${MACOSX_DEPLOYMENT_TARGET:?deployment target required}"
 jobs="$(sysctl -n hw.logicalcpu)"
 work="$(mktemp -d "${RUNNER_TEMP:?}/macos-media.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
+# Keep Meson on the interpreter selected by setup-python. Installing it via
+# Homebrew can build a second Python and collide with the runner's framework.
+python3 -m venv "$work/meson-env"
+"$work/meson-env/bin/python" -m pip install --disable-pip-version-check \
+  --only-binary=:all: --no-deps --require-hashes -r /dev/stdin <<'REQUIREMENTS'
+meson==1.7.2 --hash=sha256:82c6818dc81743c96de3a458f06175776ebfde4081195ea31ea6971838f25e38
+REQUIREMENTS
+meson="$work/meson-env/bin/meson"
 prefix="$work/install"
 mkdir -p "$prefix/share/licenses"
 export CFLAGS="-O2 -mmacosx-version-min=$minimum"
@@ -38,10 +46,10 @@ fetch_source dav1d https://github.com/videolan/dav1d.git b546257f770768b2c88258c
   make -j "$jobs"
   make install
 )
-meson setup "$work/dav1d-build" "$work/dav1d" --prefix="$prefix" --libdir=lib \
+"$meson" setup "$work/dav1d-build" "$work/dav1d" --prefix="$prefix" --libdir=lib \
   --buildtype=release --default-library=static -Denable_tools=false -Denable_tests=false
-meson compile -C "$work/dav1d-build" -j "$jobs"
-meson install -C "$work/dav1d-build"
+"$meson" compile -C "$work/dav1d-build" -j "$jobs"
+"$meson" install -C "$work/dav1d-build"
 
 lame_archive="$work/lame.tar.gz"
 curl --fail --location --retry 3 --output "$lame_archive" \

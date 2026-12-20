@@ -90,7 +90,11 @@ jobs:
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
-          brew install nasm pkgconf meson ninja
+          for tool in nasm pkg-config ninja; do
+            if ! command -v "$tool" >/dev/null; then
+              brew install "${tool/pkg-config/pkgconf}"
+            fi
+          done
           bash scripts/build_macos_media_tools.sh "$RUNNER_TEMP/portable-media"
           python3 scripts/verify_release_binary.py "$RUNNER_TEMP/portable-media/bin/ffmpeg" "${{ matrix.target }}"
           python3 scripts/verify_release_binary.py "$RUNNER_TEMP/portable-media/bin/ffprobe" "${{ matrix.target }}"
