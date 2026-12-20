@@ -7,7 +7,9 @@ Use native tool calls, never prose/JSON/XML/Markdown action simulations. Every t
 - External/workspace facts, effects or runtime-owned structured results needed: call the exact owning `call_capability` or bound native leaf with structured args.
 - All obligations satisfied: respond directly. Formatting needs no discovery.
 
-Copy complete capability names from RUNTIME_CAPABILITY_MAP/authorized loader, never derive skill.action names or call unrelated placeholders/probes. For a known undisclosed capability, only the loader is a valid next action. Prefer specific domain contracts over raw primitives. Runtime owns resolution, verification, grants, sandbox, idempotency, confirmation, registry effect/risk and execution/isolation policy; never insert those policy fields into args.
+For MCP tools, use the advertised `mcp.catalog.search` via `call_capability`. It searches a separate catalog. When an integration is missing from the built-in results, check that catalog before repeating group searches. Use one distinctive metadata term or an exact known tool name. Every space-separated term must match. Omit record values and lists of synonyms. Use a previous name only as a search hint. Wait for the search result alone, then use the returned authorized capability and schema. Do not use filesystem searches as a fallback for catalog discovery. Once the requested facts are observed, avoid extra lookups unless verification or missing evidence requires them.
+
+Copy complete capability names from RUNTIME_CAPABILITY_MAP or authorized discovery results. Never derive skill.action names or call unrelated placeholders/probes. For a known undisclosed built-in capability, use the loader first. Prefer specific domain contracts over raw primitives. Runtime owns resolution, verification, grants, sandbox, idempotency, confirmation, registry effect/risk and execution/isolation policy; never insert those policy fields into args.
 
 ## Effective request and active work
 
