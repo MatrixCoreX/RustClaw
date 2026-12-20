@@ -248,6 +248,9 @@ pub(crate) fn persist_turn_and_enqueue_in_connection(
     force_consolidation: bool,
     settings: Option<&super::settings::MemoryEffectiveSettings>,
 ) -> anyhow::Result<Vec<String>> {
+    if super::settings::isolated(task) {
+        return Ok(Vec::new());
+    }
     require_memory_job_schema(tx)?;
     let user_source_memory_id = super::insert_memory_with_id_in_connection(
         state,
@@ -1070,7 +1073,9 @@ fn fail_or_retry_job(
         return complete_job(state, job_id, worker_id);
     }
     let phase_failure = match phase {
-        super::job_completion::JobPhase::ProviderStarted if failure.rejected_provider_response => None,
+        super::job_completion::JobPhase::ProviderStarted if failure.rejected_provider_response => {
+            None
+        }
         super::job_completion::JobPhase::ProviderStarted => Some(JobFailure::new(
             "memory_job_provider_result_unknown",
             false,
@@ -1208,7 +1213,11 @@ pub(crate) fn reconcile_missing_turn_jobs(state: &crate::AppState) -> anyhow::Re
                 "INSERT OR IGNORE INTO memory_turn_evidence_deferrals
                  SELECT task_id,principal_id,chat_id,CAST(updated_at AS INTEGER),?3 FROM tasks
                  WHERE task_id=?1 AND principal_id=?2 AND status='succeeded'",
-                params![task.task_id,job.principal_id,"memory_job_source_binding_unverified"],
+                params![
+                    task.task_id,
+                    job.principal_id,
+                    "memory_job_source_binding_unverified"
+                ],
             )?;
         }
         tx.commit()?;
@@ -1225,16 +1234,36 @@ pub(crate) fn reconcile_missing_turn_jobs(state: &crate::AppState) -> anyhow::Re
             repaired += 1;
         }
     }
+    let db = state.core.db.get().map_err(|error| anyhow!(error))?;
+    classify_unpaired(&db)?;
     Ok(repaired)
+}
+
+// Diagnose a bounded set without matching a different conversation or copying its text.
+// Source-change triggers discard stale diagnoses and allow a fresh verified pairing.
+fn classify_unpaired(db: &Connection) -> anyhow::Result<()> {
+    db.execute("UPDATE memory_turn_evidence_deferrals AS d SET reason_code=(
+        SELECT CASE WHEN count(*)=0 THEN 'memory_pair_missing_both'
+            WHEN count(*) FILTER (WHERE m.role='user')=0 THEN 'memory_pair_missing_user'
+            WHEN count(*) FILTER (WHERE m.role='assistant')=0 THEN 'memory_pair_missing_assistant'
+            ELSE 'memory_pair_not_unique_or_mismatch' END
+        FROM tasks t JOIN memories m ON m.principal_id=t.principal_id AND m.chat_id=t.chat_id AND m.user_key=t.user_key
+        WHERE t.task_id=d.task_id AND t.principal_id=d.principal_id AND t.chat_id=d.chat_id
+          AND m.role IN ('user','assistant') AND m.created_at_ts BETWEEN d.finished_at-5 AND d.finished_at+5)
+        WHERE task_id IN (SELECT task_id FROM memory_turn_evidence_deferrals
+          WHERE reason_code='memory_job_source_binding_unverified' ORDER BY task_id LIMIT 100)",[])?;
+    Ok(())
 }
 
 fn missing_turn_task_ids(db: &Connection) -> anyhow::Result<Vec<String>> {
     db.execute_batch(include_str!("missing_turn_evidence.sql"))?;
+    classify_unpaired(db)?;
     let mut stmt = db.prepare(
         "SELECT DISTINCT t.task_id
          FROM tasks t
          JOIN memories m ON m.principal_id = t.principal_id AND m.chat_id = t.chat_id
          WHERE t.status = 'succeeded' AND t.kind = 'ask'
+           AND CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json,'$.memory_mode') IS NOT 'isolated' ELSE 1 END
            AND NOT EXISTS (SELECT 1 FROM memory_turn_evidence_deferrals d WHERE d.task_id=t.task_id)
            AND m.created_at_ts >= COALESCE(CAST(t.updated_at AS INTEGER), 0) - 5
            AND m.created_at_ts <= COALESCE(CAST(t.updated_at AS INTEGER), 0) + 5

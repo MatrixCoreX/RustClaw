@@ -114,3 +114,63 @@ async fn explicit_unaccepted_sendmessage_retries_the_same_part() {
     assert_eq!(bodies[0]["msg"]["client_id"], "stable-part-id");
     assert_eq!(bodies[1]["msg"]["client_id"], "stable-part-id");
 }
+
+#[test]
+fn send_rejection_is_terminal_after_the_local_retry_budget() {
+    let err = decode_ilink_provider_failure("sendmessage", &json!({"errcode":-2})).unwrap();
+    assert_eq!(err.failure_class, ChannelProviderFailureClass::NotAccepted);
+    assert!(!err.failure_class.retryable());
+    assert_eq!(
+        err.failure_class.error_code(),
+        "channel.provider.not_accepted"
+    );
+    assert_eq!(
+        decode_ilink_provider_failure("getconfig", &json!({"ret":-2}))
+            .unwrap()
+            .failure_class,
+        ChannelProviderFailureClass::Unknown
+    );
+    assert_eq!(
+        decode_ilink_provider_failure("sendmessage", &json!({"ret":-99}))
+            .unwrap()
+            .failure_class,
+        ChannelProviderFailureClass::Unknown
+    );
+}
+
+#[tokio::test]
+async fn persistent_send_rejection_stops_after_three_identical_requests() {
+    let state = Arc::new(RetryServerState::default());
+    let app = Router::new()
+        .route(
+            "/sendmessage",
+            post(
+                |State(s): State<Arc<RetryServerState>>, Json(body): Json<Value>| async move {
+                    s.bodies.lock().unwrap().push(body);
+                    Json(json!({"errcode":-2}))
+                },
+            ),
+        )
+        .with_state(state.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let body = json!({"msg":{"client_id":"same-part"}});
+    let err = post_ilink_json(
+        &reqwest::Client::new(),
+        &format!("http://{addr}"),
+        "test",
+        IlinkAuth {
+            sk_route_tag: "",
+            wechat_uin_base64: "",
+        },
+        "sendmessage",
+        &body,
+        5000,
+    )
+    .await
+    .unwrap_err();
+    handle.abort();
+    assert!(is_explicit_unaccepted_sendmessage(&err));
+    assert_eq!(*state.bodies.lock().unwrap(), vec![body; 3]);
+}

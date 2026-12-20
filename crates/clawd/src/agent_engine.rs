@@ -14,6 +14,7 @@ mod capability_cancellation;
 mod capability_catalog;
 mod capability_discovery;
 mod capability_result_synthesis;
+pub(crate) mod source_scope;
 pub(crate) use capability_result_synthesis::expected_unreviewed_transcript_delivery;
 mod checkpoint_resume_state;
 #[allow(dead_code)]
@@ -273,6 +274,7 @@ pub(crate) struct LoopState {
     /// Exact registry skill tokens selected through the native capability
     /// loader. They scope later tool schemas and generated playbooks.
     pub(crate) loaded_capability_skills: BTreeSet<String>,
+    pub(crate) source_scope: Option<source_scope::SourceScope>,
     /// Exact MCP capability tokens selected from structured catalog-search
     /// results. Permission and argument policy still come from the MCP runtime.
     pub(crate) loaded_mcp_capabilities: BTreeSet<String>,

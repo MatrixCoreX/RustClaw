@@ -162,6 +162,11 @@ pub(crate) fn resolve_principal_memory_settings(
     )
 }
 
+pub(crate) fn isolated(task: &crate::ClaimedTask) -> bool {
+    serde_json::from_str::<serde_json::Value>(&task.payload_json)
+        .is_ok_and(|p| p["memory_mode"] == "isolated")
+}
+
 pub(crate) fn resolve_task_memory_settings(
     state: &crate::AppState,
     task: &crate::ClaimedTask,
@@ -197,7 +202,13 @@ pub(crate) fn resolve_task_memory_settings(
         conversation_id.as_deref(),
         state.policy.memory.long_term_enabled,
     )
-    .map(Some)
+    .map(|mut settings| {
+        if isolated(task) {
+            settings.use_memory = false;
+            settings.generate_memory = false;
+        }
+        Some(settings)
+    })
 }
 
 pub(crate) fn task_memory_generation_enabled(

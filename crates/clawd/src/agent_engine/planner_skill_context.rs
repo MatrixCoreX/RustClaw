@@ -406,6 +406,19 @@ pub(super) fn build_planner_skill_context(
     task: &ClaimedTask,
     loop_state: &super::LoopState,
 ) -> PlannerSkillContext {
+    if let Some(lock) = &loop_state.source_scope {
+        let text = serde_json::json!({"source_only":lock,"disclosure_mode":"exclusive_namespace"})
+            .to_string();
+        return PlannerSkillContext {
+            quick_index_chars: text.chars().count(),
+            quick_index_text: text.clone(),
+            text,
+            playbook_text: String::new(),
+            disclosure_mode: "exclusive_namespace",
+            selected_skills: vec![lock.skill.clone()],
+            playbook_chars: 0,
+        };
+    }
     let canonical_quick_index = build_skill_quick_index_text_scoped(state, task, None);
     let catalog_entries = super::capability_catalog::catalog_entries_for_task(state, task);
     let fitted = fit_catalog_to_provider_window(state, &canonical_quick_index, &catalog_entries);

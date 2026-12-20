@@ -168,6 +168,8 @@ export interface ChatPageProps {
   onStopVoiceRecording: () => unknown | Promise<unknown>;
   onCancelVoiceRecording: () => unknown | Promise<unknown>;
   onAudioInputDeviceChange: (deviceId: string) => void;
+  isolatedChat?: boolean;
+  onIsolatedChatChange?: (checked: boolean) => void;
   onSendMessage: () => unknown | Promise<unknown>;
   onStopActiveTask?: () => unknown | Promise<unknown>;
   onCompactContext: (focus?: string) => boolean | Promise<boolean>;
@@ -239,6 +241,8 @@ export function ChatPage({
   onStopVoiceRecording,
   onCancelVoiceRecording,
   onAudioInputDeviceChange,
+  isolatedChat = false,
+  onIsolatedChatChange,
   onSendMessage,
   onStopActiveTask = () => undefined,
   onCompactContext,
@@ -1144,6 +1148,14 @@ export function ChatPage({
               </span>
             ) : null}
           </div>
+          {onIsolatedChatChange && <label className="flex flex-wrap items-center gap-2 text-xs">
+            <input type="checkbox" checked={isolatedChat} disabled={chatSending || chatWorking}
+              onChange={event => onIsolatedChatChange(event.currentTarget.checked)} />
+            {t("隔离测试", "Isolated test")}
+            {isolatedChat && <span className="text-[var(--theme-text-muted)]">
+              {t("本窗口保留任务记录，暂停读写长期记忆。刷新后需重新勾选。", "Keeps task history and pauses long-term memory in this chat until reload.")}
+            </span>}
+          </label>}
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-stretch gap-2 sm:gap-3">
             <textarea
               className="theme-input h-12 min-h-12 max-h-60 w-full resize-y sm:h-[72px] sm:min-h-[72px]"

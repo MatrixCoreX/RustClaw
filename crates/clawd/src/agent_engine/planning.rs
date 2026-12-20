@@ -217,6 +217,9 @@ impl<'a> PlannerToolLibrary<'a> {
     }
 
     fn tool_spec(&self, loop_state: &LoopState) -> Result<String, String> {
+        if let Some(scope) = &loop_state.source_scope {
+            return Ok(json!({"source_only":scope, "dispatch":"resolver_verifier"}).to_string());
+        }
         let disclosed = self
             .disclosed_native_capability_groups(loop_state)
             .into_iter()
@@ -315,14 +318,19 @@ pub(super) async fn plan_round_actions(
     let runtime_shell = runtime_shell_label();
     let workspace_root = state.skill_rt.files_root().display().to_string();
     let agent_runtime_identity = state.agent_runtime_identity_label().to_string();
-    let recent_assistant_replies = crate::memory::build_recent_assistant_replies_context(
-        state,
-        task.user_key.as_deref(),
-        task.user_id,
-        task.chat_id,
-        3,
-        220,
-    );
+    let recent_assistant_replies =
+        if crate::memory::settings::isolated(task) || loop_state.source_scope.is_some() {
+            String::new()
+        } else {
+            crate::memory::build_recent_assistant_replies_context(
+                state,
+                task.user_key.as_deref(),
+                task.user_id,
+                task.chat_id,
+                3,
+                220,
+            )
+        };
     let planner_tool_library = PlannerToolLibrary::new(state, task);
     let skill_context = planner_tool_library.skill_context(loop_state);
     let skill_playbooks = &skill_context.text;
@@ -366,7 +374,7 @@ pub(super) async fn plan_round_actions(
             ("__WORKSPACE_ROOT__", &workspace_root),
         ],
     );
-    let native_history = if loop_state.round_no > 1 {
+    let native_history = if loop_state.round_no > 1 && loop_state.source_scope.is_none() {
         build_loop_history_compact(loop_state)
     } else {
         String::new()
@@ -492,7 +500,7 @@ pub(super) async fn plan_round_actions(
         .task_budget_slice
         .as_ref()
         .map(crate::task_budget_contract::TaskBudgetSlice::provider_call_timeout_seconds);
-    let callable_capability_names = planner_tool_library.callable_capability_names(loop_state);
+    let mut callable_capability_names = planner_tool_library.callable_capability_names(loop_state);
     let mut mcp_capability_argument_schemas =
         planner_tool_library.mcp_capability_argument_schemas(loop_state);
     let all_native_capability_groups = planner_tool_library.all_native_capability_groups();
@@ -504,12 +512,24 @@ pub(super) async fn plan_round_actions(
         &mut mcp_capability_argument_schemas,
         &mut native_capability_groups,
     );
+    if let Some(lock) = &loop_state.source_scope {
+        lock.filter_groups(state, task, &mut native_capability_groups);
+        callable_capability_names.retain(|n| {
+            native_capability_groups
+                .iter()
+                .any(|g| g.capability_names.contains(n))
+        });
+        mcp_capability_argument_schemas.clear();
+    }
     let mut native_capability_argument_schemas = mcp_capability_argument_schemas.clone();
     for group in &native_capability_groups {
         native_capability_argument_schemas.extend(group.capability_argument_schemas.clone());
     }
-    let loadable_capability_group_names =
-        planner_tool_library.loadable_capability_group_names(loop_state);
+    let loadable_capability_group_names = if loop_state.source_scope.is_some() {
+        Vec::new()
+    } else {
+        planner_tool_library.loadable_capability_group_names(loop_state)
+    };
     let native_capability_group_map = native_capability_tool_map(&native_capability_groups);
     let native_callable_capability_names = disclosed_callable_capability_names(
         &callable_capability_names,
@@ -691,7 +711,8 @@ pub(super) async fn plan_round_actions(
                     let mut repair_request =
                         native_contract_retry_request(&native_request, &repair_signal);
                     let repair_signal = native_ledger_projection::compact_repair_schema(
-                        &mut repair_request, &repair_signal,
+                        &mut repair_request,
+                        &repair_signal,
                     );
                     let repair_prompt = format!("{native_prompt}\n\n{repair_signal}");
                     let repair_source =
@@ -1630,7 +1651,7 @@ fn actions_from_native_turn_with_schemas(
         {
             return Err("native_plan_required_companion_capability_missing".to_string());
         }
-        return Ok(actions);
+        return Ok(super::source_scope::coalesce_searches(actions));
     }
     let content = turn.text.trim();
     if content.is_empty() {
@@ -1712,55 +1733,9 @@ fn action_from_native_tool_call_with_schemas(
     }
 }
 
-fn action_from_native_capability_group_load(call: &ModelToolCall) -> Result<AgentAction, String> {
-    let arguments = call
-        .arguments
-        .as_object()
-        .ok_or_else(|| "native_capability_group_load_arguments_not_object".to_string())?;
-    let operation = arguments.get("op").and_then(Value::as_str);
-    if operation == Some("search") {
-        let query = arguments
-            .get("query")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|query| !query.is_empty())
-            .ok_or_else(|| "native_capability_catalog_search_query_invalid".to_string())?;
-        return Ok(AgentAction::CallTool {
-            tool: super::capability_discovery::RUNTIME_CAPABILITY_LOADER_TOOL.to_string(),
-            args: json!({"op": "search", "query": query}),
-        });
-    }
-    if operation == Some("expand") {
-        let references = normalized_native_array_argument(arguments.get("capability_refs"))
-            .filter(|references| !references.is_empty())
-            .ok_or_else(|| "native_capability_catalog_expand_refs_invalid".to_string())?;
-        if references.iter().any(|reference| {
-            reference
-                .as_str()
-                .is_none_or(|value| value.trim().is_empty())
-        }) {
-            return Err("native_capability_catalog_expand_ref_invalid".to_string());
-        }
-        return Ok(AgentAction::CallTool {
-            tool: super::capability_discovery::RUNTIME_CAPABILITY_LOADER_TOOL.to_string(),
-            args: json!({"op": "expand", "capability_refs": references}),
-        });
-    }
-    let groups = normalized_native_array_argument(arguments.get("groups"))
-        .filter(|groups| !groups.is_empty())
-        .ok_or_else(|| "native_capability_group_load_groups_invalid".to_string())?;
-    if groups.iter().any(|group| {
-        group
-            .as_str()
-            .is_none_or(|token| !super::capability_discovery::is_capability_group_token(token))
-    }) {
-        return Err("native_capability_group_load_token_invalid".to_string());
-    }
-    Ok(AgentAction::CallTool {
-        tool: super::capability_discovery::RUNTIME_CAPABILITY_LOADER_TOOL.to_string(),
-        args: json!({"op": "load_groups", "groups": groups}),
-    })
-}
+#[path = "planning/group_load.rs"]
+mod group_load;
+use group_load::action_from_native_capability_group_load;
 
 fn action_from_native_capability_call(
     call: &ModelToolCall,

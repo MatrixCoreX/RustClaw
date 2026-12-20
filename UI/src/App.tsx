@@ -887,6 +887,8 @@ export default function App() {
     chatMessages,
     chatThreads,
     activeChatThreadId,
+    isolatedChat,
+    setIsolatedChat,
     chatInput,
     chatAttachments,
     chatTeachingMode,
@@ -2236,6 +2238,8 @@ export default function App() {
               onStopVoiceRecording={stopChatVoiceRecording}
               onCancelVoiceRecording={cancelChatVoiceRecording}
               onAudioInputDeviceChange={setChatAudioInputDeviceId}
+              isolatedChat={isolatedChat}
+              onIsolatedChatChange={setIsolatedChat}
               onSendMessage={sendChatMessage}
               onStopActiveTask={stopActiveChatTask}
               onCompactContext={compactChatContext}

@@ -9,6 +9,8 @@ fn load_groups_schema(group_names: &[String]) -> Value {
         "required": ["groups"],
         "properties": {
             "op": {"type": "string", "enum": ["load_groups"]},
+            "exclusive_namespace":{"type":"string","minLength":1,"maxLength":256,
+                "description":"When the user restricts retrieval to a named namespace, load just the one owning skill with this exact namespace. This locks subsequent calls to its read-only namespace operations."},
             "groups": {"type": "array", "minItems": 1,
                 "items": {"type": "string", "enum": group_names}}
         },

@@ -21,6 +21,7 @@ pub enum ChannelProviderFailureClass {
     RateLimited,
     QuotaExhausted,
     PayloadRejected,
+    NotAccepted,
     ProviderUnavailable,
     Transport,
     InvalidResponse,
@@ -37,6 +38,7 @@ impl ChannelProviderFailureClass {
             Self::RateLimited => "rate_limited",
             Self::QuotaExhausted => "quota_exhausted",
             Self::PayloadRejected => "payload_rejected",
+            Self::NotAccepted => "not_accepted",
             Self::ProviderUnavailable => "provider_unavailable",
             Self::Transport => "transport",
             Self::InvalidResponse => "invalid_response",
@@ -53,6 +55,7 @@ impl ChannelProviderFailureClass {
             Self::RateLimited => "channel.provider.rate_limited",
             Self::QuotaExhausted => "channel.provider.quota_exhausted",
             Self::PayloadRejected => "channel.provider.payload_rejected",
+            Self::NotAccepted => "channel.provider.not_accepted",
             Self::ProviderUnavailable => "channel.provider.unavailable",
             Self::Transport => "channel.provider.transport",
             Self::InvalidResponse => "channel.provider.invalid_response",
@@ -69,6 +72,7 @@ impl ChannelProviderFailureClass {
             Self::RateLimited => "channel.error.provider_rate_limited",
             Self::QuotaExhausted => "channel.error.provider_quota_exhausted",
             Self::PayloadRejected => "channel.error.provider_payload_rejected",
+            Self::NotAccepted => "channel.error.provider_not_accepted",
             Self::ProviderUnavailable | Self::Transport | Self::Unknown => {
                 "channel.error.provider_unavailable"
             }

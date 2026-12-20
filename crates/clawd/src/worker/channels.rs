@@ -61,6 +61,13 @@ fn latest_wechat_inbound_context_token(
              FROM tasks
              WHERE channel = 'wechat'
                AND kind = 'ask'
+               AND CASE WHEN json_valid(payload_json) THEN
+                 json_extract(payload_json,'$.schedule_triggered') IS NOT 1
+                 AND coalesce(nullif(trim(external_user_id),''),
+                      trim(json_extract(payload_json,'$.channel_ingress.reply_target.external_id'))) = ?3
+                 AND coalesce(nullif(trim(json_extract(payload_json,'$.channel_ingress.context_token')),''),
+                      nullif(trim(json_extract(payload_json,'$.context_token')),'')) IS NOT NULL
+                 ELSE 0 END
                AND (
                     (?1 IS NOT NULL AND principal_id = ?1)
                     OR (
@@ -74,7 +81,7 @@ fn latest_wechat_inbound_context_token(
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map(
-            rusqlite::params![principal_id.as_deref(), task.user_id],
+            rusqlite::params![principal_id.as_deref(), task.user_id, to_user_id],
             |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?)),
         )
         .map_err(|error| error.to_string())?;

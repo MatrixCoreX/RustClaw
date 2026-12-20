@@ -526,6 +526,25 @@ fn bounded_aipp_visible_text(value: Option<&Value>, max_chars: usize) -> String 
         .collect()
 }
 
+// Never forward the journal, raw models, prices or provider metadata to the activity renderer.
+fn activity_metrics(result: &Value, created: &str, updated: &str, status: &str) -> Value {
+    let m = result
+        .pointer("/task_journal/summary/task_metrics")
+        .or_else(|| result.pointer("/task_journal/trace/task_metrics"));
+    let elapsed = if matches!(status, "succeeded" | "failed" | "timeout" | "canceled") {
+        updated
+            .parse::<u64>()
+            .ok()
+            .zip(created.parse::<u64>().ok())
+            .and_then(|(end, start)| end.checked_sub(start))
+    } else {
+        None
+    };
+    let count = |key: &str| m.and_then(|v| v.pointer(key)).and_then(Value::as_u64);
+    json!({"elapsed_seconds":elapsed,"calls":count("/llm_calls_per_task"),"model_ms":count("/llm_elapsed_ms_per_task"),
+      "input_tokens":count("/llm_cost/input_tokens"),"output_tokens":count("/llm_cost/output_tokens"),"cached_input_tokens":count("/llm_cost/cached_input_tokens")})
+}
+
 fn task_activity_item(
     sequence: u64,
     task_id: &str,
@@ -581,6 +600,7 @@ fn task_activity_item(
         "source_urls": task_activity_urls(&input_text),
         "artifacts": task_activity_artifacts(task_id, &result, if collection.is_some() { 128 } else { AIPP_TASK_ACTIVITY_ARTIFACT_LIMIT }),
         "collection_download": collection,
+        "metrics":activity_metrics(&result,created_at,updated_at,status),
         "account_use": task_account_use(&result),
         "created_at": created_at,
         "updated_at": updated_at,

@@ -159,6 +159,7 @@ export function useChatRuntime({
 }: UseChatRuntimeParams) {
   const isCurrent = useRequestOwner(conversationHistoryScope, JSON.stringify([activeUserKey, requestEpoch]));
   const { confirm: showConfirm } = useUiDialog();
+  const [isolatedThreads, setIsolatedThreads] = useState<ReadonlySet<string>>(() => new Set());
   const [chatThreadState, setChatThreadState] = useState<ChatThreadState>(() =>
     emptyChatThreadState(t, defaultAgentId),
   );
@@ -1328,6 +1329,7 @@ export function useChatRuntime({
         external_chat_id: threadAtSubmit.id,
         payload: {
           text: requestText,
+          ...(isolatedThreads.has(threadAtSubmit.id) ? { memory_mode: "isolated" } : {}),
           conversation_id: threadAtSubmit.id,
           agent_id: threadAtSubmit.agentId,
           ...(audioOnly ? { source: "voice" } : {}),
@@ -1631,6 +1633,7 @@ export function useChatRuntime({
         external_chat_id: submitThreadId,
         payload: {
           text: requestText,
+          ...(isolatedThreads.has(threadAtSubmit.id) ? { memory_mode: "isolated" } : {}),
           conversation_id: threadAtSubmit.id,
           agent_id: threadAtSubmit.agentId,
           ...(audioOnly ? { source: "voice" } : {}),
@@ -2080,6 +2083,13 @@ export function useChatRuntime({
     queryChatTeachingLlmDebug,
     chatThreads: chatThreadSummaries,
     activeChatThreadId: chatThreadState.activeThreadId,
+    isolatedChat: isolatedThreads.has(chatThreadState.activeThreadId),
+    setIsolatedChat: (checked: boolean) => setIsolatedThreads(previous => {
+      const next = new Set(previous);
+      if (checked) next.add(chatThreadState.activeThreadId);
+      else next.delete(chatThreadState.activeThreadId);
+      return next;
+    }),
     createNewChatThread,
     selectChatThread,
     setActiveChatAgentId,

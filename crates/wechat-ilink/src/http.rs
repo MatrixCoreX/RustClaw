@@ -170,7 +170,9 @@ async fn post_ilink_json_once<T: Serialize>(
 
 fn is_explicit_unaccepted_sendmessage(error: &str) -> bool {
     ChannelProviderError::decode(error).is_some_and(|error| {
-        error.operation == "sendmessage" && error.provider_error_code.as_deref() == Some("-2")
+        error.operation == "sendmessage"
+            && error.failure_class == ChannelProviderFailureClass::NotAccepted
+            && error.provider_error_code.as_deref() == Some("-2")
     })
 }
 
@@ -190,6 +192,10 @@ pub fn decode_ilink_provider_failure(
         })?;
     let failure_class = if code == -14 {
         ChannelProviderFailureClass::Authentication
+    } else if operation == "sendmessage" && code == -2 {
+        // Only this explicit rejection is retried here with an identical part id.
+        // After the local budget is spent the outer outbox must not replay it.
+        ChannelProviderFailureClass::NotAccepted
     } else {
         ChannelProviderFailureClass::Unknown
     };

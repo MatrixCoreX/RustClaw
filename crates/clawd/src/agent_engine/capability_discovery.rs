@@ -61,6 +61,7 @@ pub(super) fn handle_capability_group_load(
             );
         };
         let mut output = super::capability_catalog::search_catalog(state, task, query);
+        super::source_scope::bound_search(&mut output);
         if let Some(top) = args.get("expand_top") {
             let Some(limit) = top.as_u64().filter(|limit| (1..=3).contains(limit)) else {
                 return record_loader_failure(
@@ -218,12 +219,27 @@ pub(super) fn handle_capability_group_load(
         .into_iter()
         .collect::<Vec<_>>();
 
+    if let Some(namespace) = args.get("exclusive_namespace") {
+        let scope =
+            super::source_scope::SourceScope::new(state, task, &resolved_skills, namespace)?;
+        if loop_state
+            .source_scope
+            .as_ref()
+            .is_some_and(|s| *s != scope)
+        {
+            return Err("source_scope_change_denied".to_string());
+        }
+        loop_state.source_scope = Some(scope);
+    }
     let evicted_scopes = activate_registry_groups(loop_state, &resolved_skills);
-    let expanded = crate::capability_map::planner_disclosed_native_capability_groups_for_task(
+    let mut expanded = crate::capability_map::planner_disclosed_native_capability_groups_for_task(
         state,
         task,
         &loop_state.loaded_capability_skills,
     );
+    if let Some(scope) = &loop_state.source_scope {
+        scope.filter_groups(state, task, &mut expanded);
+    }
     let loaded_capabilities = expanded
         .iter()
         .filter(|group| resolved_skills.contains(&group.skill_name))
@@ -233,6 +249,7 @@ pub(super) fn handle_capability_group_load(
         "schema_version": 1,
         "status": "ok",
         "requested_groups": groups,
+        "source_scope":loop_state.source_scope,
         "loaded_groups": resolved_skills,
         "loaded_capabilities": loaded_capabilities,
         "evicted_scopes": evicted_scopes,

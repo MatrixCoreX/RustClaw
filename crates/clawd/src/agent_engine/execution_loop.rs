@@ -956,6 +956,9 @@ pub(super) async fn execute_actions_once(
     } else {
         actions
     };
+    if let Some(scope) = &loop_state.source_scope {
+        scope.check_actions(state, task, actions)?;
+    }
     let mut executed_actions = 0usize;
     let mut stop_signal: Option<String> = None;
     let actionable_count = actions
@@ -1167,6 +1170,15 @@ pub(super) async fn execute_actions_once(
             );
             stop_signal = Some("terminal_synthesis_ready".to_string());
             break;
+        }
+        if matches!(&decision,ActionLoopDecision::StopRound(reason) if reason=="capability_catalog_searched")
+            && loop_state.source_scope.is_none()
+            && loop_state.checkpoint_action_replay.is_none()
+            && !loop_state.execution_recipe.is_active()
+            && super::source_scope::can_continue_search(action, remaining_actions.first())
+        {
+            // Each discovery still runs its own budget, cancellation, resolver and permission guards.
+            continue;
         }
         match decision {
             ActionLoopDecision::NextAction => {}

@@ -116,7 +116,20 @@ fn outbox_reconciliation_uses_the_canonical_task_schema_and_terminal_status() {
     );
     db.execute("INSERT INTO memory_turn_evidence_deferrals VALUES ('task-reconcile','principal-fixture',2,100,'memory_job_source_binding_unverified')", []).unwrap();
     assert!(missing_turn_task_ids(&db).unwrap().is_empty());
-    db.execute("UPDATE memories SET content='new evidence' WHERE memory_id='memory-reconcile'", []).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT reason_code FROM memory_turn_evidence_deferrals",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "memory_pair_missing_user"
+    );
+    db.execute(
+        "UPDATE memories SET content='new evidence' WHERE memory_id='memory-reconcile'",
+        [],
+    )
+    .unwrap();
     assert_eq!(missing_turn_task_ids(&db).unwrap(), vec!["task-reconcile"]);
     db.execute(
         "UPDATE tasks SET status = 'failed' WHERE task_id = 'task-reconcile'",

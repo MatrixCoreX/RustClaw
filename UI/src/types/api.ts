@@ -2366,6 +2366,7 @@ export interface AippTaskActivityArtifact {
 }
 
 export interface AippTaskActivityItem {
+  metrics?: Partial<Record<"elapsed_seconds" | "calls" | "model_ms" | "input_tokens" | "output_tokens" | "cached_input_tokens", number | null>>;
   account_use?: AippAccountUse[];
   collection_download?: {
     schema_version: number;

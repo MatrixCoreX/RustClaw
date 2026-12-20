@@ -1239,3 +1239,19 @@ fn unrelated_recent_kb_rows_do_not_enter_context_without_relevance_evidence() {
             .expect("unrelated KB recall");
     assert!(recall.knowledge_docs.is_empty());
 }
+
+#[test]
+fn project_facts_require_both_binding_and_real_relevance() {
+    let label = Some("project_facts");
+    let bound = r#"{"scope_kind":"project","scope_ref":"p"}"#;
+    assert!(!super::project_recall_allowed(label, "{}", true));
+    assert!(!super::project_recall_allowed(label, bound, false));
+    assert!(super::project_recall_allowed(label, bound, true));
+    assert!(super::project_recall_allowed(
+        Some("user_profile"),
+        "{}",
+        false
+    ));
+    assert!(!super::has_term_overlap("文档", &["文".to_string()]));
+    assert!(super::has_term_overlap("Doc 文档", &["DOC".to_string()]));
+}

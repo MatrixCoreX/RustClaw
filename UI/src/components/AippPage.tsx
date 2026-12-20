@@ -643,6 +643,25 @@ function ActivityArtifactIcon({ artifact }: { artifact: AippTaskActivityArtifact
   return <FileText className="h-4 w-4" />;
 }
 
+function ActivityMetrics({ metrics, t }: { metrics: NonNullable<AippTaskActivityItem["metrics"]>; t: Translate }) {
+  if (!Object.values(metrics).some(value => value != null)) return null;
+  return <details className="px-3 pt-2 text-xs text-[var(--theme-text-muted)] sm:px-4">
+    <summary className="cursor-pointer">
+      {t("任务用量", "Task usage")}
+      {metrics.elapsed_seconds != null && <span> · {metrics.elapsed_seconds} {t("秒", "s")}</span>}
+      {metrics.calls != null && <span> · {t("模型调用", "Model calls")} {metrics.calls}</span>}
+    </summary>
+    <div className="flex flex-wrap gap-x-3 gap-y-1 py-2">
+      {metrics.model_ms != null && <span>{t("模型耗时", "Model time")} {(metrics.model_ms / 1000).toFixed(1)} {t("秒", "s")}</span>}
+      {metrics.input_tokens != null && <span>{t("输入", "Input")} {metrics.input_tokens} tokens</span>}
+      {metrics.output_tokens != null && <span>{t("输出", "Output")} {metrics.output_tokens} tokens</span>}
+      {metrics.cached_input_tokens != null && <span>{t("缓存命中", "Cached input")} {metrics.cached_input_tokens} tokens</span>}
+      {metrics.model_ms == null && metrics.input_tokens == null && metrics.output_tokens == null &&
+        <span>{t("没有详细用量记录。", "No detailed usage recorded.")}</span>}
+    </div>
+  </details>;
+}
+
 export function AippTaskActivityCard({
   item,
   apiFetch,
@@ -759,6 +778,7 @@ export function AippTaskActivityCard({
   ) : null;
   return (
     <article className="theme-panel min-w-0 overflow-hidden">
+      {item.metrics && <ActivityMetrics metrics={item.metrics} t={t} />}
       {showAccountUse && accountPlatforms.length > 0 ? (
         <header className="flex flex-wrap gap-x-3 gap-y-1 px-3 pb-2 pt-2 text-xs font-medium text-[var(--theme-text-muted)] sm:px-4">
           {accountPlatforms.map((platform) => <span key={platform}>{platformLabel(platform, t)}</span>)}
@@ -1644,6 +1664,7 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, or
     [page?.platform_states],
   );
   const activityItems = activityPage?.items || [];
+  const measured = activityItems.filter(item => item.metrics?.calls != null);
   const pageSelectedCount = activityItems.filter((item) => selectedTaskIds.includes(item.task_id)).length;
   const allPageSelected = activityItems.length > 0 && pageSelectedCount === activityItems.length;
   const collectionGroups = groupCollectionItems(page?.items || []);
@@ -1914,6 +1935,10 @@ export function AippPage({ canManage = true, lang, t, apiFetch, requestScope, or
         </div> : null}
 
         <div className={AIPP_RESULT_GRID_CLASS} aria-busy={loading}>
+          {measured.length > 0 && <p className="col-span-full text-xs text-[var(--theme-text-muted)]">
+            {t("本页有用量记录的任务", "Tasks with usage on this page")} {measured.length}/{activityItems.length}
+            {" · "}{t("模型调用合计", "Total model calls")} {measured.reduce((sum, item) => sum + (item.metrics?.calls ?? 0), 0)}
+          </p>}
           {activityItems.map((item) => (
             <AippTaskActivityCard
               key={item.task_id}

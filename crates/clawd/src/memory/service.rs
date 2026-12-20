@@ -818,12 +818,7 @@ pub(super) async fn maybe_refresh_long_term_summary_for_range(
         &summary_prompt,
         &summary_prompt_source,
         generation,
-        |raw| {
-            parse_long_term_refresh_llm_out(
-                raw,
-                summary_char_limit,
-            )
-        },
+        |raw| parse_long_term_refresh_llm_out(raw, summary_char_limit),
     )
     .await?;
     let db = state
@@ -845,6 +840,7 @@ pub(super) async fn maybe_refresh_long_term_summary_for_range(
     .map_err(|err| anyhow::anyhow!(err))?;
     persist_valid_knowledge_candidates(
         &tx,
+        &state.skill_rt.workspace_root,
         task,
         latest_id,
         &parsed.fact_candidates,
@@ -901,6 +897,7 @@ fn parse_long_term_refresh_llm_out(
 
 fn persist_valid_knowledge_candidates(
     db: &rusqlite::Connection,
+    workspace: &std::path::Path,
     task: &ClaimedTask,
     latest_id: i64,
     fact_candidates: &[KnowledgeCandidateLlmOut],
@@ -1005,6 +1002,11 @@ fn persist_valid_knowledge_candidates(
             &valid.reason,
             valid.conflict_group.as_deref(),
         );
+        if valid.namespace == KNOWLEDGE_NAMESPACE_PROJECT_FACTS {
+            fact.scope_kind = "project";
+            fact.project_ref =
+                Some(super::project_identity::resolve_project_identity(db, workspace)?.project_ref);
+        }
         fact.expires_at_ts = valid.expires_at_ts;
         let fact_id = crate::memory::facts::upsert_memory_fact_card(
             &db,

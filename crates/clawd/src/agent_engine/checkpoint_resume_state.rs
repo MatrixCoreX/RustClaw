@@ -74,6 +74,7 @@ pub(crate) fn build_checkpoint_resume_state(
             .cloned()
             .collect::<Vec<_>>(),
         "active_capability_scopes": loop_state.active_capability_scopes,
+        "source_scope": loop_state.source_scope,
         "output_contract": loop_state.output_contract,
         "round_traces": loop_state.round_traces,
         "last_output": loop_state.last_output,
@@ -138,6 +139,9 @@ pub(crate) fn restore_checkpoint_resume_state(
         "agent_loop.resume_stage".to_string(),
         stage.as_str().to_string(),
     );
+    if let Some(value) = resume_state.get("source_scope").filter(|v| !v.is_null()) {
+        loop_state.source_scope = Some(serde_json::from_value(value.clone()).unwrap_or_default());
+    }
     super::capability_discovery::restore_capability_scope_state(
         loop_state,
         string_array(resume_state, "active_capability_scopes"),

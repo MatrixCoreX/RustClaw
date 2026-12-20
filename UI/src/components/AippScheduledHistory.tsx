@@ -73,6 +73,9 @@ export function AippScheduledHistory({ skill, apiFetch, t }: {
           {reason && <div className="text-sm">{t("失败原因", "Failure reason")} · <code>{reason}</code></div>}
           {run.preview ? <p className="text-sm">{t("结果可在任务管理查看。", "The result is available in Task management.")}</p>
             : delivery && <div className="text-sm">{t("消息投递", "Message delivery")} · {label(delivery)}</div>}
+          {deliveryError === "channel.provider.not_accepted" && <p className="text-sm" role="status">
+            {t("渠道未接收消息，已停止自动重发。可在任务管理查看结果，向机器人发一条消息后再试。", "The channel rejected delivery. Automatic retries stopped. Check the result in Tasks and message the bot before retrying.")}
+          </p>}
           {bindingMismatch && <p className="text-sm" role="status">{run.task_status === "succeeded"
             ? t("任务已完成，消息未发送。请核对渠道绑定。", "The task completed. Check the channel binding before sending its result.")
             : t("消息未发送。请核对渠道绑定。", "The message could not be sent. Check the channel binding.")}</p>}

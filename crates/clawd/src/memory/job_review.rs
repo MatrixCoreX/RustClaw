@@ -36,7 +36,17 @@ pub(crate) fn list(db: &Connection, principal: &str) -> anyhow::Result<Value> {
         [principal],
         |r| r.get(0),
     )?;
-    Ok(json!({"schema_version":1,"jobs":jobs,"total_failed":total,"limit":100}))
+    let mut deferred = serde_json::Map::new();
+    if db.table_exists(None, "memory_turn_evidence_deferrals")? {
+        let mut reasons=db.prepare("SELECT reason_code, count(*) FROM memory_turn_evidence_deferrals WHERE principal_id=?1 GROUP BY reason_code")?;
+        for row in reasons.query_map([principal], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?))
+        })? {
+            let (key, count) = row?;
+            deferred.insert(key, json!(count));
+        }
+    }
+    Ok(json!({"schema_version":1,"jobs":jobs,"total_failed":total,"limit":100,"deferred":deferred}))
 }
 
 pub(crate) fn disposition(

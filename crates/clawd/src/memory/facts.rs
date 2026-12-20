@@ -11,6 +11,7 @@ const SOURCE_KIND_LONG_TERM_SUMMARY: &str = "long_term_summary";
 #[derive(Debug, Clone)]
 pub(crate) struct MemoryFactUpsert<'a> {
     pub(crate) scope_kind: &'a str,
+    pub(crate) project_ref: Option<String>,
     pub(crate) namespace: &'a str,
     pub(crate) fact_key: &'a str,
     pub(crate) fact_value: &'a str,
@@ -39,6 +40,7 @@ impl<'a> MemoryFactUpsert<'a> {
     ) -> Self {
         Self {
             scope_kind: MEMORY_SCOPE_PRINCIPAL,
+            project_ref: None,
             namespace,
             fact_key,
             fact_value,
@@ -121,6 +123,11 @@ pub(crate) fn upsert_memory_fact_card(
         .ok_or_else(|| anyhow::anyhow!("memory_principal_not_found"))?;
     let scope_ref = match scope_kind {
         "principal" => principal_id.as_str(),
+        "project" => fact
+            .project_ref
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .ok_or_else(|| anyhow::anyhow!("memory_scope_ref_required"))?,
         _ => anyhow::bail!("memory_scope_ref_required"),
     };
     let fact_key = fact.fact_key.trim();
@@ -135,7 +142,8 @@ pub(crate) fn upsert_memory_fact_card(
 
     if let Some(conflict) = conflict_group.as_deref() {
         if let Some(existing_id) = find_active_same_fact(
-            db, user_id, user_key, namespace, conflict, fact_text, fact_value,
+            db, user_id, user_key, namespace, conflict, fact_text, fact_value, scope_kind,
+            scope_ref,
         )? {
             db.execute(
                 "UPDATE memory_facts
@@ -175,7 +183,9 @@ pub(crate) fn upsert_memory_fact_card(
     }
 
     let superseded_ids = match conflict_group.as_deref() {
-        Some(conflict) => active_fact_ids_for_conflict(db, user_id, user_key, namespace, conflict)?,
+        Some(conflict) => active_fact_ids_for_conflict(
+            db, user_id, user_key, namespace, conflict, scope_kind, scope_ref,
+        )?,
         None => Vec::new(),
     };
     let supersedes_fact_id = superseded_ids.first().copied();
@@ -338,6 +348,8 @@ fn find_active_same_fact(
     conflict_group: &str,
     fact_text: &str,
     fact_value: &str,
+    scope_kind: &str,
+    scope_ref: &str,
 ) -> anyhow::Result<Option<i64>> {
     db.query_row(
         "SELECT id
@@ -348,7 +360,7 @@ fn find_active_same_fact(
            AND conflict_group = ?4
            AND fact_text = ?5
            AND fact_value = ?6
-           AND status = ?7
+           AND status = ?7 AND scope_kind = ?8 AND scope_ref = ?9
          ORDER BY updated_at_ts DESC, id DESC
          LIMIT 1",
         params![
@@ -359,6 +371,8 @@ fn find_active_same_fact(
             fact_text,
             fact_value,
             MEMORY_FACT_STATUS_ACTIVE,
+            scope_kind,
+            scope_ref,
         ],
         |row| row.get::<_, i64>(0),
     )
@@ -372,6 +386,8 @@ fn active_fact_ids_for_conflict(
     user_key: &str,
     namespace: &str,
     conflict_group: &str,
+    scope_kind: &str,
+    scope_ref: &str,
 ) -> anyhow::Result<Vec<i64>> {
     let mut stmt = db.prepare(
         "SELECT id
@@ -380,7 +396,7 @@ fn active_fact_ids_for_conflict(
            AND user_key = ?2
            AND namespace = ?3
            AND conflict_group = ?4
-           AND status = ?5
+           AND status = ?5 AND scope_kind = ?6 AND scope_ref = ?7
          ORDER BY updated_at_ts DESC, id DESC",
     )?;
     let rows = stmt.query_map(
@@ -390,6 +406,8 @@ fn active_fact_ids_for_conflict(
             namespace,
             conflict_group,
             MEMORY_FACT_STATUS_ACTIVE,
+            scope_kind,
+            scope_ref,
         ],
         |row| row.get::<_, i64>(0),
     )?;

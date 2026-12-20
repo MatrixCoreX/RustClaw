@@ -135,6 +135,8 @@ __CANDIDATE_ANSWER__
 Return only the schema-valid JSON verdict.
 
 
+Evaluate each requested outcome against its own available evidence. A faithful paraphrase, exact computation from supplied values, or accurate report of a documented failure needs no independent lookup. A restricted source must support each factual claim within the requested scope. Keep supported content, remove unsupported extras, and identify only missing required evidence. Distinguish completion of a task from acceptance of its notification. A catalog lookup never proves a business action.
+
 ## Multilingual Reinforcement
 <!-- Reserved for language-specific reinforcement.
 Use these optional subheading labels when needed:

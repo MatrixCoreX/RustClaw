@@ -368,15 +368,8 @@ fn record_nni_heartbeat_error_event(
     created_at_ts: Option<u64>,
     network: bool,
 ) {
-    let next_id = read_nni_heartbeat_error_records(state)
-        .unwrap_or_default()
-        .iter()
-        .map(|record| record.id)
-        .max()
-        .unwrap_or(0)
-        .saturating_add(1);
     let record = NniHeartbeatErrorRecord {
-        id: next_id,
+        id: 0,
         created_at_ts,
         error: error.to_string(),
         network,

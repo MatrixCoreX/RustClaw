@@ -23,6 +23,7 @@ fn delivery_attention_action(code: Option<&str>, status: &str) -> &'static str {
             | "channel.provider.invalid_response"
             | "channel_delivery_part_query_required",
         ) => "verify_receipt",
+        Some("channel.provider.not_accepted") => "review_result",
         _ if status == "query_required" => "verify_receipt",
         _ => "review_result",
     }

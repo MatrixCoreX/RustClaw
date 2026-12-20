@@ -442,7 +442,13 @@ fn retrieve_indexed_memories_with_project_ref(
                 + recency
                 + success_bonus
                 + trigger_bonus;
-            let has_relevance_evidence = lexical > 0.0 || vector >= KNOWLEDGE_DOC_VECTOR_MIN_SCORE;
+            let has_relevance_evidence = has_term_overlap(&row.search_text, &keywords)
+                || vector >= KNOWLEDGE_DOC_VECTOR_MIN_SCORE;
+            let project_eligible = project_recall_allowed(
+                source_label.as_deref(),
+                &row.metadata_json,
+                has_relevance_evidence,
+            );
             let authority = retrieval_authority_score(&row.source_kind);
             let retrieval_hit =
                 retrieval_hit_for_row(&row, lexical, vector, recency, authority, score);
@@ -456,6 +462,7 @@ fn retrieve_indexed_memories_with_project_ref(
                     retrieval_hit: Some(retrieval_hit),
                 },
                 has_relevance_evidence,
+                project_eligible,
             )
         })
         .collect::<Vec<_>>();
@@ -474,7 +481,10 @@ fn retrieve_indexed_memories_with_project_ref(
     let mut unfinished_goals = Vec::new();
     let mut knowledge_candidates = Vec::new();
 
-    for (kind, item, has_relevance_evidence) in scored {
+    for (kind, item, has_relevance_evidence, project_eligible) in scored {
+        if !project_eligible {
+            continue;
+        }
         let dedup_key = normalize_dedup_key(&item.text);
         if !seen.insert(format!("{kind}:{dedup_key}")) {
             continue;
@@ -630,6 +640,13 @@ pub(crate) fn materialize_scoped_vector_neighbors(
             continue;
         };
         let source_label = source_label_for_row(&row);
+        if !project_recall_allowed(
+            source_label.as_deref(),
+            &row.metadata_json,
+            neighbor.score >= KNOWLEDGE_DOC_VECTOR_MIN_SCORE,
+        ) {
+            continue;
+        }
         let score = neighbor.score * 0.75 + row.salience.clamp(0.0, 1.0) * 0.25;
         let retrieval_hit = retrieval_hit_for_row(
             &row,
@@ -1687,6 +1704,28 @@ fn map_kb_retrieval_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RetrievalRo
         .get::<_, Option<i64>>(13)?
         .map(|revision| revision.max(0) as u64);
     Ok(retrieval)
+}
+
+// A role bonus, freshness, and a generated prefix do not establish relevance.
+fn has_term_overlap(text: &str, terms: &[String]) -> bool {
+    let lower = text.to_ascii_lowercase();
+    terms
+        .iter()
+        .any(|term| term.chars().count() > 1 && lower.contains(&term.to_ascii_lowercase()))
+}
+
+// Legacy project facts with no reliable workspace binding remain available for review only.
+fn project_recall_allowed(label: Option<&str>, metadata: &str, relevant: bool) -> bool {
+    if label != Some("project_facts") {
+        return true;
+    }
+    relevant
+        && serde_json::from_str::<serde_json::Value>(metadata).is_ok_and(|value| {
+            value["scope_kind"] == "project"
+                && value["scope_ref"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty())
+        })
 }
 
 fn source_label_for_row(row: &RetrievalRow) -> Option<String> {

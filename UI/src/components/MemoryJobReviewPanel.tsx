@@ -6,8 +6,12 @@ import type { ApiResponse } from "../types/api";
 
 type T = (zh: string, en: string) => string;
 type Job = { job_id: string; job_kind: string; attempt: number; error_code: string | null; archived: boolean; review_token: string };
-type Report = { jobs: Job[]; total_failed: number; limit: number };
+type Report = { deferred?: Record<string, number>; jobs: Job[]; total_failed: number; limit: number };
 function reason(code: string | null, t: T) {
+  if (code === "memory_pair_missing_assistant") return t("缺少原始回复", "Original reply missing");
+  if (code === "memory_pair_missing_user") return t("缺少原始提问", "Original request missing");
+  if (code === "memory_pair_missing_both") return t("缺少原始对话", "Original conversation missing");
+  if (code === "memory_pair_not_unique_or_mismatch") return t("对话记录无法唯一匹配", "Conversation cannot be uniquely matched");
   if (code === "memory_job_source_binding_unverified") return t("原始对话证据不足，暂时无法恢复。", "Original conversation evidence is insufficient for recovery.");
   if (code === "memory_job_source_binding_mismatch" || code === "memory_job_source_digest_mismatch") return t("原始记录与任务不一致，需要保留核查。", "Original records do not match this job and need review.");
   if (code === "memory_job_extract_schema_invalid") return t("这次未保存新的记忆条目。模型未能返回有效的记忆格式。", "No new memory entries were saved. The model returned an invalid memory format.");
@@ -75,6 +79,10 @@ export function MemoryJobReviewPanel({ t, apiFetch, requestScope }: { t: T; apiF
           {!job.archived && <button disabled={view.busy} className="theme-secondary-btn px-3 py-2 text-xs" onClick={() => void act(job, "retry")}>{t("核验并恢复", "Check and recover")}</button>}</div>
         <details className="mt-2 text-xs opacity-60"><summary>{t("诊断信息", "Diagnostics")}</summary><p>{job.error_code ?? "unknown"} · {job.attempt}</p></details>
       </div>)}
+      {Object.keys(view.report.deferred ?? {}).length > 0 && <div className="my-3 text-sm">
+        <p>{t("以下历史对话已保留，待原始记录补齐后自动核对。", "These conversations are retained and will be checked when their sources change.")}</p>
+        {Object.entries(view.report.deferred ?? {}).map(([code, count]) => <p key={code}>{reason(code,t)} · {count}</p>)}
+      </div>}
       {view.report.total_failed === 0 && <p className="mt-3 text-sm">{t("目前没有失败的后台记忆任务。", "There are no failed memory background jobs.")}</p>}
       {view.report.total_failed > 0 && !showArchived && view.report.jobs.every(job => job.archived) && <p className="mt-3 text-sm">{t("本页失败记录均已归档，勾选上方选项可查看。", "All failed records on this page are archived. Select the option above to view them.")}</p>}
     </>}
