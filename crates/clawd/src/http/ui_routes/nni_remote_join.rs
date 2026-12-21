@@ -261,6 +261,8 @@ struct NniRemoteHeartbeatRequest {
 struct NniRemoteHeartbeatVerifyRequest {
     task_id: String,
     signature: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runtime_proof: Option<NniRuntimeProof>,
 }
 
 #[derive(Debug, Clone)]
@@ -484,7 +486,7 @@ async fn nni_join_request(
         configured_owner.or(requested_owner)
     };
 
-    let device_pubkey = match nni_device_pubkey(&state).await {
+    let (device_pubkey, simulated) = match nni_device_identity(&state).await {
         Ok(pubkey) => pubkey,
         Err((status, error, data)) => {
             let mut record = nni_request_record("nni_join", "failed");
@@ -497,7 +499,9 @@ async fn nni_join_request(
     };
 
     let mut attempts = Vec::new();
-    for node_url in std::iter::once(node_url) {
+    // Retry once only after a confirmed automatic enrollment. Existing devices
+    // and owner conflicts keep the original join flow.
+    for retry in [false, true] {
         let endpoint = nni_remote_api_endpoint(&node_url, "join/request");
         let response = state
             .core
@@ -550,6 +554,25 @@ async fn nni_join_request(
                         let data_ref = body.data.as_ref();
                         let remote_error_code =
                             nni_remote_api_error_code(&body, "nni_remote_join_failed");
+                        if !retry && simulated && matches!(
+                            remote_error_code.as_str(),
+                            "nni_pubkey_not_allowlisted" | "nni_public_key_whitelist_empty"
+                        ) {
+                            match nni_enroll_simulator(&state, &node_url, &device_pubkey).await {
+                                Ok(()) => continue,
+                                Err(code) => {
+                                    let mut record = nni_request_record("nni_join", "failed");
+                                    record.error_code = Some(code.to_string());
+                                    record.device_pubkey = Some(device_pubkey.clone());
+                                    record.node_url = Some(node_url.clone());
+                                    record_nni_request_event(&state, record);
+                                    return nni_join_error(StatusCode::FORBIDDEN, code, json!({
+                                        "status": "simulated_enrollment_failed",
+                                        "error_code": code,
+                                    }));
+                                }
+                            }
+                        }
                         let mut record = nni_request_record(
                             "nni_join",
                             data_ref
@@ -650,6 +673,7 @@ async fn nni_join_request(
                 }));
             }
         }
+        break;
     }
 
     nni_join_error(
@@ -1516,6 +1540,12 @@ async fn nni_clear_heartbeat_errors(
 }
 
 async fn nni_device_pubkey(state: &AppState) -> Result<String, (StatusCode, &'static str, Value)> {
+    nni_device_identity(state).await.map(|identity| identity.0)
+}
+
+async fn nni_device_identity(
+    state: &AppState,
+) -> Result<(String, bool), (StatusCode, &'static str, Value)> {
     let pubkey_output = match run_nni_signature_helper(state, &[String::from("pubkey")]).await {
         Ok(output) if output.ok => output,
         Ok(output) => {
@@ -1561,7 +1591,7 @@ async fn nni_device_pubkey(state: &AppState) -> Result<String, (StatusCode, &'st
             json!({"status": "device_pubkey_invalid"}),
         ));
     }
-    Ok(device_pubkey)
+    Ok((device_pubkey, nni_helper_payload_simulated(&pubkey_output.payload)))
 }
 
 fn is_nni_pubkey_hex(pubkey_hex: &str) -> bool {
@@ -1614,6 +1644,7 @@ include!("nni_runtime_state.rs");
 include!("nni_distributed_work.rs");
 include!("nni_work_delivery.rs");
 
+include!("nni_simulated_enrollment.rs");
 include!("nni_signed_exchange.rs");
 include!("nni_work_poll.rs");
 include!("nni_heartbeat_worker.rs");

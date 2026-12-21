@@ -44,6 +44,11 @@ async fn nni_signed_exchange(
             format!("{operation}_request_missing_data"),
         )
     })?;
+    if operation == NNI_SIMULATED_ENROLL
+        && request_data.get("status").and_then(Value::as_str) == Some("already_allowlisted")
+    {
+        return Ok(request_data);
+    }
     let task_id = request_data
         .get("task_id")
         .and_then(|value| value.as_str())
@@ -77,6 +82,23 @@ async fn nni_signed_exchange(
         .map_err(|code| NniHeartbeatError::non_network(code, code))?;
     }
 
+    let proof_message = if operation == NNI_SIMULATED_ENROLL
+        || (operation == "heartbeat"
+            && request_data.get("runtime_proof_required") == Some(&Value::Bool(true)))
+    {
+        Some(
+            nni_proof_message(
+                node_url,
+                operation,
+                &heartbeat_request.device_pubkey,
+                &task_id,
+                &challenge,
+            )
+            .map_err(|code| NniHeartbeatError::non_network(code, code))?,
+        )
+    } else {
+        None
+    };
     let sign_output = run_nni_signature_helper(state, &[String::from("sign_challenge"), challenge])
         .await
         .map_err(|err| {
@@ -105,13 +127,32 @@ async fn nni_signed_exchange(
             )
         })?;
 
+    let runtime_proof = if let Some(message) = proof_message {
+        if !nni_helper_payload_simulated(&sign_output.payload) {
+            return Err(NniHeartbeatError::non_network(
+                "nni_simulator_required",
+                "nni_simulator_required",
+            ));
+        }
+        Some(
+            nni_runtime_proof(&message)
+                .await
+                .map_err(|code| NniHeartbeatError::non_network(code, code))?,
+        )
+    } else {
+        None
+    };
     let verify_endpoint = nni_remote_api_endpoint(node_url, &format!("{operation}/verify"));
     let verify_resp = state
         .core
         .public_http_client
         .post(&verify_endpoint)
         .timeout(nni_remote_api_timeout())
-        .json(&NniRemoteHeartbeatVerifyRequest { task_id, signature })
+        .json(&NniRemoteHeartbeatVerifyRequest {
+            task_id,
+            signature,
+            runtime_proof,
+        })
         .send()
         .await
         .map_err(|err| {

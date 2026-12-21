@@ -310,3 +310,17 @@ test("builds deterministic runtime tiles", () => {
   assert.equal(NNI_RUNTIME_TILES.length, 32);
   assert.ok(NNI_RUNTIME_TILES.every((tile) => tile.duration >= 1.1 && tile.duration <= 3.0));
 });
+
+test("simulated enrollment separates device creation, pending verification and admission", () => {
+  const status = (key: string) => nniDeviceMessage({
+    action: "simulation_enable", signature_chip_present: true, simulated: true,
+    message_key: "nni.device_action.simulation_" + key,
+  }, "zh") ?? "";
+  assert.match(status("allowlisted"), /已加入白名单/);
+  assert.match(status("pending"), /自动重试/);
+  assert.match(status("no_node"), /设置远程节点/);
+  assert.equal(status("unverified"), nniJoinErrorMessage("nni_agent_proof_unavailable", null, "", "zh"));
+  assert.match(status("unverified"), /尚未加入白名单/);
+  assert.match(status("blocked"), /已停用/);
+  assert.match(nniJoinErrorMessage("nni_simulated_device_blocked", null, "", "en"), /retired/);
+});

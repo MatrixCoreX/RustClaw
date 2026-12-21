@@ -1000,3 +1000,75 @@ fn nni_history_clear_operations_do_not_mutate_config() {
     assert_eq!(runtime_state.last_heartbeat_error_at_ts, None);
     assert_eq!(runtime_state.last_heartbeat_network_failures, 0);
 }
+
+#[test]
+fn nni_runtime_proof_is_bound_to_origin_operation_device_and_task() {
+    let origin = "https://node.example.test";
+    let key = "a1".repeat(64);
+    let task = format!("nni-sim-{}", "b2".repeat(16));
+    let nonce = "c3".repeat(32);
+    let challenge = format!("nni-simulated-enrollment-v1:{nonce}");
+    let msg = nni_proof_message(origin, NNI_SIMULATED_ENROLL, &key, &task, &challenge).unwrap();
+    assert_eq!(
+        msg,
+        format!("nni-runtime-v1\n{origin}\njoin/simulated\n{key}\n{task}\n{challenge}\n")
+    );
+    assert!(nni_proof_message(origin, "heartbeat", &key, &task, &challenge).is_err());
+    assert!(nni_proof_message(origin, "work", &key, &task, &challenge).is_err());
+    assert!(nni_proof_message(origin, NNI_SIMULATED_ENROLL, &key, &task, &nonce).is_err());
+    assert!(nni_proof_message(
+        "http://node.example.test",
+        NNI_SIMULATED_ENROLL,
+        &key,
+        &task,
+        &challenge
+    )
+    .is_err());
+    let heartbeat = format!("nni-heartbeat-{}", "d4".repeat(16));
+    assert!(nni_proof_message(origin, "heartbeat", &key, &heartbeat, &nonce).is_ok());
+    assert!(
+        nni_proof_message(origin, "heartbeat", &key, &heartbeat, &format!("{nonce}\n")).is_err()
+    );
+}
+
+#[test]
+fn nni_existing_signers_have_no_runtime_proof_on_wire() {
+    let payload = NniRemoteHeartbeatVerifyRequest {
+        task_id: "id".to_owned(),
+        signature: "sig".to_owned(),
+        runtime_proof: None,
+    };
+    assert_eq!(
+        serde_json::to_value(payload).unwrap(),
+        json!({"task_id":"id","signature":"sig"})
+    );
+    assert!(serde_json::from_value::<NniLocalJoinRequest>(json!({
+        "node_url":"https://node.example.test", "runtime_proof":{}, "simulated":true,
+    }))
+    .is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn nni_witness_socket_reads_only_bounded_proofs() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let path = std::env::temp_dir().join(format!("witness-{}.sock", uuid::Uuid::new_v4()));
+    let listener = tokio::net::UnixListener::bind(&path).unwrap();
+    let responder = tokio::spawn(async move {
+        let valid = json!({"witness": "aa".repeat(32), "signature": "bb".repeat(64)}).to_string();
+        for reply in [valid, "{}".to_owned(), "x".repeat(513)] {
+            let (mut peer, _) = listener.accept().await.unwrap();
+            let mut msg = String::new();
+            peer.read_to_string(&mut msg).await.unwrap();
+            assert_eq!(msg, "request\n");
+            peer.write_all(reply.as_bytes()).await.unwrap();
+        }
+    });
+    assert!(nni_read_runtime_proof(&path, "request\n").await.is_ok());
+    for _ in 0..2 {
+        assert!(nni_read_runtime_proof(&path, "request\n").await.is_err());
+    }
+    responder.await.unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert!(nni_read_runtime_proof(&path, "request\n").await.is_err());
+}

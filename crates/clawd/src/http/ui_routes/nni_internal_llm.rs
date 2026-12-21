@@ -673,6 +673,11 @@ async fn nni_device_action(
     match run_nni_signature_helper(&state, &args).await {
         Ok(output) if output.ok => {
             let simulated = nni_helper_payload_simulated(&output.payload);
+            let message_key = if simulated && action == NNI_SIMULATION_ENABLE_ACTION {
+                nni_enroll_new_simulator(&state, &output.payload).await
+            } else {
+                nni_action_message_key(&action)
+            };
             let signature_chip_present = output
                 .payload
                 .get("signature_chip_present")
@@ -699,7 +704,7 @@ async fn nni_device_action(
                         "signature_chip_present": signature_chip_present,
                         "simulated": simulated,
                         "device_kind": output.payload.get("device_kind").cloned().unwrap_or(Value::Null),
-                        "message_key": nni_action_message_key(&action),
+                        "message_key": message_key,
                         "payload": output.payload,
                         "meta": nni_helper_payload_meta(&output.payload),
                         "exit_code": output.exit_code,

@@ -709,6 +709,10 @@ export function NniPage({
               <>
                 <p className="font-medium">{nniStatusMessage}</p>
                 {nniStatusNextStep ? <p className="mt-1 text-sm opacity-80">{nniStatusNextStep}</p> : null}
+                {nniSimulated && !nniJoined && nniActionResult?.action === "simulation_enable"
+                  && nniActionResult.payload?.pubkey && nniActionResult.payload.pubkey === nniStatus?.pubkey ? (
+                    <p className="mt-2 text-sm">{nniDeviceMessage(nniActionResult, lang)}</p>
+                  ) : null}
               </>
             )}
           </div>
