@@ -204,6 +204,8 @@ struct NniHeartbeatErrorRecord {
 
 #[derive(Debug, Serialize)]
 struct NniRemoteJoinRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    simulated_fingerprint: Option<String>,
     device_pubkey: String,
     client_user_key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -249,6 +251,10 @@ struct NniRemoteOwnerRecoveryVerifyRequest {
 
 #[derive(Debug, Serialize)]
 struct NniRemoteHeartbeatRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    simulated_fingerprint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_session_pubkey: Option<String>,
     device_pubkey: String,
     client_user_key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -262,7 +268,7 @@ struct NniRemoteHeartbeatVerifyRequest {
     task_id: String,
     signature: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    runtime_proof: Option<NniRuntimeProof>,
+    agent_session_signature: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -498,10 +504,13 @@ async fn nni_join_request(
         }
     };
 
+    let simulated_fingerprint = if simulated {
+        nni_simulated_fingerprint().await
+    } else {
+        None
+    };
     let mut attempts = Vec::new();
-    // Retry once only after a confirmed automatic enrollment. Existing devices
-    // and owner conflicts keep the original join flow.
-    for retry in [false, true] {
+    for node_url in std::iter::once(node_url) {
         let endpoint = nni_remote_api_endpoint(&node_url, "join/request");
         let response = state
             .core
@@ -509,6 +518,7 @@ async fn nni_join_request(
             .post(&endpoint)
             .timeout(nni_remote_api_timeout())
             .json(&NniRemoteJoinRequest {
+                simulated_fingerprint: simulated_fingerprint.clone(),
                 device_pubkey: device_pubkey.clone(),
                 client_user_key: NNI_CONTROL_CLIENT_ID.to_string(),
                 asset_owner_pubkey: asset_owner_pubkey.clone(),
@@ -554,25 +564,6 @@ async fn nni_join_request(
                         let data_ref = body.data.as_ref();
                         let remote_error_code =
                             nni_remote_api_error_code(&body, "nni_remote_join_failed");
-                        if !retry && simulated && matches!(
-                            remote_error_code.as_str(),
-                            "nni_pubkey_not_allowlisted" | "nni_public_key_whitelist_empty"
-                        ) {
-                            match nni_enroll_simulator(&state, &node_url, &device_pubkey).await {
-                                Ok(()) => continue,
-                                Err(code) => {
-                                    let mut record = nni_request_record("nni_join", "failed");
-                                    record.error_code = Some(code.to_string());
-                                    record.device_pubkey = Some(device_pubkey.clone());
-                                    record.node_url = Some(node_url.clone());
-                                    record_nni_request_event(&state, record);
-                                    return nni_join_error(StatusCode::FORBIDDEN, code, json!({
-                                        "status": "simulated_enrollment_failed",
-                                        "error_code": code,
-                                    }));
-                                }
-                            }
-                        }
                         let mut record = nni_request_record(
                             "nni_join",
                             data_ref
@@ -591,6 +582,14 @@ async fn nni_join_request(
                         record.created_at_ts =
                             Some(u64::try_from(current_unix_ts()).unwrap_or_default());
                         record_nni_request_event(&state, record);
+                        if simulated && remote_error_code.starts_with("nni_simulated_") {
+                            return (StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::FORBIDDEN), Json(body));
+                        }
+                        if simulated && simulated_fingerprint.is_none()
+                            && matches!(remote_error_code.as_str(), "nni_pubkey_not_allowlisted" | "nni_public_key_whitelist_empty")
+                        {
+                            return nni_join_error(StatusCode::CONFLICT, "nni_simulated_fingerprint_unavailable", json!({}));
+                        }
                         if remote_error_code == "nni_asset_device_already_bound" {
                             let existing_owner = body
                                 .data
@@ -673,7 +672,6 @@ async fn nni_join_request(
                 }));
             }
         }
-        break;
     }
 
     nni_join_error(

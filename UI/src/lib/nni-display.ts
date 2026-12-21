@@ -258,17 +258,7 @@ function messageForNniKey(key: string | null | undefined, lang: UiLanguage): str
     case "nni.device_action.completed":
       return copy(lang, "NNI 设备签名操作完成。", "NNI device signing action completed.");
     case "nni.device_action.simulation_enabled":
-      return copy(lang, "模拟芯片已启动。", "The simulated chip is now running.");
-    case "nni.device_action.simulation_allowlisted":
-      return copy(lang, "模拟芯片已加入白名单。加入网络后，保持 Agent 运行即可参与心跳奖励。", "Your simulated chip is allowlisted. Join the network and keep the agent running to earn heartbeat rewards.");
-    case "nni.device_action.simulation_no_node":
-      return copy(lang, "模拟芯片已生成。请先设置远程节点，加入网络时会自动申请白名单。", "Your simulated chip is ready. Set a remote node to apply automatically when you join.");
-    case "nni.device_action.simulation_unverified":
-      return copy(lang, "暂时无法验证 Agent 正在运行，尚未加入白名单。请检查运行验证服务后重新加入网络。", "Agent verification is unavailable. Check the runtime verification service and rejoin to apply again.");
-    case "nni.device_action.simulation_pending":
-      return copy(lang, "模拟芯片已生成，尚未确认加入白名单。加入网络时会自动重试。", "Your simulated chip is ready. Enrollment is unconfirmed and will retry when you join.");
-    case "nni.device_action.simulation_blocked":
-      return copy(lang, "设备已停用或已绑定其他模拟芯片。请联系管理员核对。", "This device was retired or is bound to another simulated chip. Contact the administrator.");
+      return copy(lang, "模拟芯片已生成。绑定资产账户后会自动申请白名单并开启心跳。", "Your simulated chip is ready. Binding an asset account will automatically enroll this device and start heartbeats.");
     case "nni.device_action.simulation_disabled":
       return copy(lang, "模拟芯片已停止。", "The simulated chip has stopped.");
     case "nni.device_action.simulation_failed":
@@ -350,14 +340,18 @@ export function nniJoinErrorMessage(
     [error, detailCode].find(isNniAssetDeviceAlreadyBoundCode) ??
     error ??
     detailCode;
-  if (code === "nni_agent_proof_unavailable" || code === "nni_agent_proof_rejected") {
-    return messageForNniKey("nni.device_action.simulation_unverified", lang) ?? fallback;
+  const simulationCode = [error, detailCode].find((value) => value?.startsWith("nni_simulated_"));
+  if (simulationCode === "nni_simulated_fingerprint_bound") {
+    return copy(lang, "这台设备已有模拟芯片参与奖励。请使用原来的模拟芯片。", "This device already has a simulated chip enrolled. Use the original chip.");
   }
-  if (code === "nni_simulated_device_blocked") {
-    return messageForNniKey("nni.device_action.simulation_blocked", lang) ?? fallback;
+  if (simulationCode === "nni_simulated_fingerprint_unavailable") {
+    return copy(lang, "无法读取设备标识，暂时无法申请心跳奖励。请检查系统设备标识后重试。", "Cannot read the system identifier. Check it and retry enrollment.");
   }
-  if (code === "nni_simulated_enrollment_pending") {
-    return messageForNniKey("nni.device_action.simulation_pending", lang) ?? fallback;
+  if (simulationCode === "nni_simulated_device_blocked") {
+    return copy(lang, "模拟芯片已停用或与本机不匹配。请检查原设备和账户。", "The simulated chip is retired or belongs to another device. Check the original device and account.");
+  }
+  if (simulationCode === "nni_simulated_challenge_expired") {
+    return copy(lang, "本次绑定已过期，请重新绑定。", "The binding request expired. Start again.");
   }
   if (isNniPublicKeyNotAllowlistedCode(code)) {
     return copy(

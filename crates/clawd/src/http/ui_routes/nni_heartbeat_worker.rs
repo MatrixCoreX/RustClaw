@@ -312,13 +312,14 @@ async fn run_nni_heartbeat_once(
     state: &AppState,
     node_urls: &[String],
 ) -> Result<Value, NniHeartbeatError> {
-    let device_pubkey = nni_device_pubkey(state)
+    let (device_pubkey, simulated) = nni_device_identity(state)
         .await
         .map_err(|(_, error, data)| NniHeartbeatError::non_network(error, data.to_string()))?;
+    let fingerprint = if simulated { nni_simulated_fingerprint().await } else { None };
     let mut attempts = Vec::new();
     let mut last_non_network_error = None;
     for node_url in node_urls {
-        match run_nni_heartbeat_once_for_node(state, node_url, &device_pubkey).await {
+        match run_nni_heartbeat_once_for_node(state, node_url, &device_pubkey, fingerprint.as_deref()).await {
             Ok(mut data) => {
                 if let Some(obj) = data.as_object_mut() {
                     obj.insert("node_url".to_string(), Value::String(node_url.clone()));
@@ -355,12 +356,15 @@ async fn run_nni_heartbeat_once_for_node(
     state: &AppState,
     node_url: &str,
     device_pubkey: &str,
+    fingerprint: Option<&str>,
 ) -> Result<Value, NniHeartbeatError> {
     nni_signed_exchange(
         state,
         node_url,
         "heartbeat",
         &NniRemoteHeartbeatRequest {
+            simulated_fingerprint: fingerprint.map(str::to_owned),
+            agent_session_pubkey: fingerprint.map(|_| nni_agent_session_public()),
             device_pubkey: device_pubkey.to_string(),
             client_user_key: NNI_HEARTBEAT_USER_KEY.to_string(),
             worker_capabilities: None,

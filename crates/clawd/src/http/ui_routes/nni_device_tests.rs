@@ -890,6 +890,7 @@ fn nni_device_signatures_are_normalized_without_accepting_partial_values() {
 #[test]
 fn nni_rebind_wire_contract_uses_device_and_target_owner_signatures() {
     let request = serde_json::to_value(NniRemoteJoinRequest {
+        simulated_fingerprint: None,
         device_pubkey: "ab".repeat(64),
         client_user_key: "ui-user".to_string(),
         asset_owner_pubkey: Some("target-owner".to_string()),
@@ -1002,73 +1003,64 @@ fn nni_history_clear_operations_do_not_mutate_config() {
 }
 
 #[test]
-fn nni_runtime_proof_is_bound_to_origin_operation_device_and_task() {
-    let origin = "https://node.example.test";
-    let key = "a1".repeat(64);
-    let task = format!("nni-sim-{}", "b2".repeat(16));
-    let nonce = "c3".repeat(32);
-    let challenge = format!("nni-simulated-enrollment-v1:{nonce}");
-    let msg = nni_proof_message(origin, NNI_SIMULATED_ENROLL, &key, &task, &challenge).unwrap();
+fn nni_fingerprint_is_stable_opaque_and_rejects_empty_ids() {
+    let raw = "A1B2C3D4-E5F6-4711-ABCD-123456781234";
+    let fp = nni_fingerprint_from_id(raw).unwrap();
+    assert_eq!(fp.len(), 64);
     assert_eq!(
-        msg,
-        format!("nni-runtime-v1\n{origin}\njoin/simulated\n{key}\n{task}\n{challenge}\n")
+        Some(fp.clone()),
+        nni_fingerprint_from_id("a1b2c3d4e5f64711abcd123456781234\n")
     );
-    assert!(nni_proof_message(origin, "heartbeat", &key, &task, &challenge).is_err());
-    assert!(nni_proof_message(origin, "work", &key, &task, &challenge).is_err());
-    assert!(nni_proof_message(origin, NNI_SIMULATED_ENROLL, &key, &task, &nonce).is_err());
-    assert!(nni_proof_message(
-        "http://node.example.test",
-        NNI_SIMULATED_ENROLL,
-        &key,
-        &task,
-        &challenge
-    )
-    .is_err());
-    let heartbeat = format!("nni-heartbeat-{}", "d4".repeat(16));
-    assert!(nni_proof_message(origin, "heartbeat", &key, &heartbeat, &nonce).is_ok());
-    assert!(
-        nni_proof_message(origin, "heartbeat", &key, &heartbeat, &format!("{nonce}\n")).is_err()
+    assert_ne!(
+        Some(fp.clone()),
+        nni_fingerprint_from_id("b1b2c3d4e5f64711abcd123456781234")
     );
+    assert!(!fp.contains("a1b2c3d4"));
+    for invalid in ["", "uninitialized", &"0".repeat(32), &"f".repeat(32)] {
+        assert!(nni_fingerprint_from_id(invalid).is_none());
+    }
 }
 
 #[test]
-fn nni_existing_signers_have_no_runtime_proof_on_wire() {
-    let payload = NniRemoteHeartbeatVerifyRequest {
-        task_id: "id".to_owned(),
-        signature: "sig".to_owned(),
-        runtime_proof: None,
+fn nni_simulated_heartbeat_binds_the_session_and_device() {
+    use k256::ecdsa::signature::Verifier;
+    let mut request = NniRemoteHeartbeatRequest {
+        simulated_fingerprint: Some("23".repeat(32)),
+        agent_session_pubkey: Some(nni_agent_session_public()),
+        device_pubkey: "ab".repeat(64),
+        client_user_key: NNI_HEARTBEAT_USER_KEY.to_owned(),
+        worker_capabilities: None,
+        work_report: None,
     };
-    assert_eq!(
-        serde_json::to_value(payload).unwrap(),
-        json!({"task_id":"id","signature":"sig"})
+    let tag = format!(
+        "{NNI_SIM_HEARTBEAT_PREFIX}{}:{}:{}:{}",
+        request.device_pubkey,
+        "23".repeat(32),
+        nni_agent_session_public(),
+        "cd".repeat(32)
     );
-    assert!(serde_json::from_value::<NniLocalJoinRequest>(json!({
-        "node_url":"https://node.example.test", "runtime_proof":{}, "simulated":true,
-    }))
-    .is_err());
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn nni_witness_socket_reads_only_bounded_proofs() {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let path = std::env::temp_dir().join(format!("witness-{}.sock", uuid::Uuid::new_v4()));
-    let listener = tokio::net::UnixListener::bind(&path).unwrap();
-    let responder = tokio::spawn(async move {
-        let valid = json!({"witness": "aa".repeat(32), "signature": "bb".repeat(64)}).to_string();
-        for reply in [valid, "{}".to_owned(), "x".repeat(513)] {
-            let (mut peer, _) = listener.accept().await.unwrap();
-            let mut msg = String::new();
-            peer.read_to_string(&mut msg).await.unwrap();
-            assert_eq!(msg, "request\n");
-            peer.write_all(reply.as_bytes()).await.unwrap();
-        }
-    });
-    assert!(nni_read_runtime_proof(&path, "request\n").await.is_ok());
-    for _ in 0..2 {
-        assert!(nni_read_runtime_proof(&path, "request\n").await.is_err());
-    }
-    responder.await.unwrap();
-    std::fs::remove_file(&path).unwrap();
-    assert!(nni_read_runtime_proof(&path, "request\n").await.is_err());
+    let sig = nni_session_signature("heartbeat", &request, &tag)
+        .unwrap()
+        .unwrap();
+    let sig = k256::ecdsa::Signature::from_slice(&hex::decode(sig).unwrap()).unwrap();
+    nni_agent_session_key()
+        .verifying_key()
+        .verify(tag.as_bytes(), &sig)
+        .unwrap();
+    assert!(nni_session_signature("work", &request, &tag).is_err());
+    assert!(nni_session_signature("heartbeat", &request, &format!("{tag}0")).is_err());
+    request.device_pubkey = "bc".repeat(64);
+    assert!(nni_session_signature("heartbeat", &request, &tag).is_err());
+    assert!(
+        nni_session_signature("heartbeat", &request, &"a".repeat(64))
+            .unwrap()
+            .is_none()
+    );
+    let wire = serde_json::to_value(NniRemoteHeartbeatVerifyRequest {
+        task_id: "id".to_string(),
+        signature: "sig".to_string(),
+        agent_session_signature: None,
+    })
+    .unwrap();
+    assert_eq!(wire, json!({"task_id":"id","signature":"sig"}));
 }

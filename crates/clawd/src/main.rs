@@ -591,6 +591,8 @@ fn tokio_worker_stack_bytes(raw: Option<&str>) -> usize {
         .unwrap_or(DEFAULT_TOKIO_WORKER_STACK_BYTES)
 }
 
+mod agent_instance;
+
 fn main() -> anyhow::Result<()> {
     if let Some(result) = local_process_owner::run_if_requested() {
         return result.map_err(|failure| anyhow::anyhow!("{failure}"));
@@ -624,6 +626,30 @@ async fn run(allocator_tuning: runtime_memory::AllocatorTuning) -> anyhow::Resul
         "runtime_allocator_tuning"
     );
     runtime_memory::spawn_allocator_reclaimer(&allocator_tuning);
+    let repair_skill = resolve_offline_bundled_repair_skill()?;
+    let bootstrap_bundled_skills = resolve_offline_bundled_bootstrap();
+    let bootstrap_resource_skips = resolve_offline_bundled_resource_skips()?;
+    let prepare_bundled_runtime_assets = resolve_offline_bundled_runtime_asset_prepare();
+    if !bootstrap_resource_skips.is_empty() && !bootstrap_bundled_skills {
+        anyhow::bail!("--skip-bundled-skill requires --bootstrap-bundled-skills");
+    }
+    let offline_mode_count = usize::from(repair_skill.is_some())
+        + usize::from(bootstrap_bundled_skills)
+        + usize::from(prepare_bundled_runtime_assets);
+    if offline_mode_count > 1 {
+        anyhow::bail!("bundled skill offline modes are mutually exclusive");
+    }
+    let _agent_instance = if offline_mode_count == 0 {
+        Some(agent_instance::acquire().map_err(|err| {
+            if err.kind() == std::io::ErrorKind::AddrInUse {
+                anyhow::anyhow!("agent_instance_already_running: stop the existing agent before starting another")
+            } else {
+                anyhow::anyhow!("agent_instance_lock_failed: {err}")
+            }
+        })?)
+    } else {
+        None
+    };
     let config_path = resolve_startup_config_path()?;
     let config = AppConfig::load(&config_path)?;
     providers::error_rules::initialize(&config_path)?;
@@ -665,19 +691,6 @@ async fn run(allocator_tuning: runtime_memory::AllocatorTuning) -> anyhow::Resul
     )))
     .map_err(|_| anyhow::anyhow!("credential_broker_already_installed"))?;
     info!("startup config_path={}", config_path);
-    let repair_skill = resolve_offline_bundled_repair_skill()?;
-    let bootstrap_bundled_skills = resolve_offline_bundled_bootstrap();
-    let bootstrap_resource_skips = resolve_offline_bundled_resource_skips()?;
-    let prepare_bundled_runtime_assets = resolve_offline_bundled_runtime_asset_prepare();
-    if !bootstrap_resource_skips.is_empty() && !bootstrap_bundled_skills {
-        anyhow::bail!("--skip-bundled-skill requires --bootstrap-bundled-skills");
-    }
-    let offline_mode_count = usize::from(repair_skill.is_some())
-        + usize::from(bootstrap_bundled_skills)
-        + usize::from(prepare_bundled_runtime_assets);
-    if offline_mode_count > 1 {
-        anyhow::bail!("bundled skill offline modes are mutually exclusive");
-    }
     if prepare_bundled_runtime_assets {
         let package_root = std::env::var("APP_BUNDLED_PACKAGE_ROOT")
             .map(PathBuf::from)

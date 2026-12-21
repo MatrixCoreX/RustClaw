@@ -35,6 +35,7 @@ export interface NniAssetAccountDialogProps {
   mode: NniAssetAccountDialogMode;
   t: Translate;
   chipReady: boolean;
+  simulated?: boolean;
   remoteNodeReady: boolean;
   loading: boolean;
   actionError: string | null;
@@ -58,6 +59,7 @@ export function NniAssetAccountDialog({
   mode,
   t,
   chipReady,
+  simulated = false,
   remoteNodeReady,
   loading,
   actionError,
@@ -186,11 +188,14 @@ export function NniAssetAccountDialog({
     if (!generatedKeyPair) return;
     const saved = await confirm({
       title: t("确认已保存私钥", "Confirm private-key backup"),
-      message: t(
+      message: simulated ? t(
+        "请先离线保存私钥。绑定后将不再显示私钥。系统会提交设备标识摘要，自动申请白名单并开启心跳。每台设备只能有一个模拟芯片参与奖励。",
+        "Save your private key offline. It will be hidden after binding. A device identifier digest will be sent for automatic enrollment and heartbeats. Only one simulated chip per device can earn rewards.",
+      ) : t(
         "请确认你已经把私钥安全地离线保存。绑定后页面将不再显示这把私钥；私钥丢失会影响换机恢复和资产控制。绑定不会开启心跳，你仍需在 NNI 页面点击加入。",
         "Confirm that you saved the private key securely offline. It will no longer be shown after binding. Losing it affects device recovery and asset control. Binding does not start heartbeats; you must still select Join on the NNI page.",
       ),
-      confirmLabel: t("已保存，绑定", "Saved, bind account"),
+      confirmLabel: simulated ? t("已保存，绑定并开启心跳", "Saved, bind and start heartbeats") : t("已保存，绑定", "Saved, bind account"),
     });
     if (!saved) return;
     const result = await Promise.resolve(onAuthorizeWithPrivateKey(generatedKeyPair.private_key));
@@ -308,7 +313,10 @@ export function NniAssetAccountDialog({
               <>
                 <div className="flex items-start gap-2 rounded-md border border-amber-400/30 bg-amber-500/10 px-3 py-2.5 text-sm leading-6 text-amber-100">
                   <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{t(
+                  <span>{simulated ? t(
+                    "请离线保存私钥。JSON 备份包含明文私钥。确认备份并绑定后，会自动申请白名单并开启心跳。",
+                    "Save the private key offline. The JSON backup contains it in plain text. Confirm the backup and bind to enroll and start heartbeats automatically.",
+                  ) : t(
                     "系统不会保存私钥。JSON 备份包含明文私钥；下载后请转移到安全的离线位置，确认备份后再绑定资产账户。绑定不会开启心跳。",
                     "The system does not save the private key. The JSON backup contains it in plain text; move the file to a secure offline location before binding the asset account. Binding does not start heartbeats.",
                   )}</span>
@@ -345,7 +353,7 @@ export function NniAssetAccountDialog({
                     data-nni-created-owner-bind="true"
                   >
                     {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-                    {t("绑定资产账户", "Bind asset account")}
+                    {simulated ? t("绑定并开启心跳", "Bind and start heartbeats") : t("绑定资产账户", "Bind asset account")}
                   </button>
                 </div>
               </>
@@ -447,7 +455,7 @@ export function NniAssetAccountDialog({
                     <button type="button" className="theme-secondary-btn px-3 py-2 text-sm" disabled={loading} onClick={close}>{t("取消", "Cancel")}</button>
                     <button type="button" className="theme-accent-btn px-4 py-2 text-sm" disabled={!privateKeyValidation.ok || !chipReady || !remoteNodeReady || loading} onClick={() => void submitPrivateKeyAuthorization()}>
                       {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-                      {mode === "replace" ? t("确认更换", "Replace") : t("重新绑定", "Rebind")}
+                      {mode === "replace" ? t("确认更换", "Replace") : simulated ? t("绑定并开启心跳", "Bind and start heartbeats") : t("重新绑定", "Rebind")}
                     </button>
                   </div>
                 </>

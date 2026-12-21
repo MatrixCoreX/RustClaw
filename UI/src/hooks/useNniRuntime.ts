@@ -70,6 +70,7 @@ function nniPrivateKeyErrorMessage(cause: unknown, t: Translate): string {
 
 export interface NniOwnerAuthorizationChallenge {
   mode: "bind";
+  startSimulatedHeartbeat?: boolean;
   taskId: string;
   nodeUrl: string;
   signingPayload: string;
@@ -354,7 +355,7 @@ export function useNniRuntime({ apiFetch: fetchApi, t, lang, requestScope = "loc
         joined,
       };
       const saved = await postNniConfig(payload, "nni_config_update_http", ownsOperation);
-      if (!ownsOperation() || !saved) return false;
+      if (!ownsOperation() || !saved || saved.joined !== joined) return false;
       setNniConfigError(null);
       return true;
     } catch (err) {
@@ -736,6 +737,7 @@ export function useNniRuntime({ apiFetch: fetchApi, t, lang, requestScope = "loc
       }
       const challenge: NniOwnerAuthorizationChallenge = {
         mode: "bind",
+        startSimulatedHeartbeat: status.simulated === true && !replaceExistingOwner,
         taskId: task.task_id,
         nodeUrl: task.node_url,
         signingPayload: task.challenge,
@@ -884,12 +886,26 @@ export function useNniRuntime({ apiFetch: fetchApi, t, lang, requestScope = "loc
       );
       if (!ownsOperation()) return null;
       if (!verified?.joined || !verified.compliant) throw new Error("nni_join_verify_rejected");
-      await setNniJoinedPersisted(false, { persistRemoteNodes: true, ownsOperation });
+      const autoStart = challenge.startSimulatedHeartbeat === true;
+      if (autoStart && (verified.asset_owner_pubkey !== challenge.targetOwnerPublicKey || verified.task_id !== challenge.taskId)) {
+        throw new Error("nni_simulated_binding_mismatch");
+      }
+      const persisted = await setNniJoinedPersisted(autoStart, { persistRemoteNodes: true, ownsOperation });
       if (!ownsOperation()) return null;
       setNniAssetOwnerPubkey(verified.asset_owner_pubkey ?? challenge.targetOwnerPublicKey);
       setNniOwnerKeyPair(null);
       ownerOperations.challenge = null;
       setNniOwnerAuthorizationChallenge(null);
+      if (autoStart) {
+        setNniDeviceAuthorizationDenied(false);
+        if (!persisted) {
+          setNniJoined(false);
+          setNniActionError(t("资产账户已绑定，心跳未能开启。请点击加入重试。", "Your account is bound. Select Join to retry starting heartbeats."));
+        } else {
+          setNniActionMessage(t("模拟芯片已加入白名单，心跳已开启。奖励按有效心跳结算。", "Your simulated chip is enrolled. Heartbeats have started. Rewards depend on accepted heartbeats."));
+        }
+        return verified;
+      }
       setNniActionMessage(t(
         challenge.replaceExistingOwner
           ? "目标资产签名已验证，资产公钥已更换。心跳尚未开启，请点击加入后启动。"

@@ -791,3 +791,44 @@ test("NNI owner replacement requires the hardware and target-owner signatures", 
   assert.equal(mounted.runtime().nniAssetOwnerPubkey, targetOwner);
   await mounted.unmount();
 });
+
+for (const outcome of ["accepted", "rejected", "save_failed"] as const) {
+  test(`simulated owner binding starts heartbeats only after acceptance (${outcome})`, async () => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    const owner = "5p78kHbL33Rn3JWkTWRE2B9uz6gy4r1KbfAKLNQGE3ovLY8E9M";
+    const writes: boolean[] = [];
+    const apiFetch = async (path: string, init?: RequestInit) => {
+      if (path === "/v1/nni/device/status?refresh=true") {
+        return apiResponse({ ...readyChipStatus(), simulated: true, status: "simulated", device_kind: "simulated" });
+      }
+      if (path === "/v1/nni/join/request") {
+        return apiResponse({ task_id: "join-sim", challenge: "challenge", device_pubkey: "ab".repeat(64),
+          node_url: "https://nni.example.test", asset_owner_pubkey: owner, owner_signature_required: true });
+      }
+      if (path === "/v1/nni/device/action") {
+        return apiResponse({ action: "sign_challenge", simulated: true, signature_chip_present: true, payload: { signature: "cd".repeat(64) } });
+      }
+      if (path === "/v1/nni/join/verify") {
+        const payload = JSON.parse(String(init?.body));
+        assert.equal(payload.signature, "cd".repeat(64));
+        assert.equal(payload.owner_signature, "de".repeat(64));
+        if (outcome === "rejected") return apiResponse({}, 403);
+        return apiResponse({ task_id: "join-sim", joined: true, compliant: true, asset_owner_pubkey: owner });
+      }
+      if (path === "/v1/nni/config" && init?.method === "POST") {
+        writes.push(JSON.parse(String(init.body)).joined);
+        if (outcome === "save_failed") return apiResponse({}, 500);
+        return apiResponse({ ...joinedConfig(), asset_owner_pubkey: owner });
+      }
+      throw new Error(`unexpected request: ${path}`);
+    };
+    const mounted = await mountRuntime(apiFetch);
+    await act(async () => mounted.runtime().updateNniRemoteNodes("https://nni.example.test"));
+    await act(async () => { await mounted.runtime().startNniCustomOwnerAuthorization(owner); });
+    await act(async () => { await mounted.runtime().completeNniOwnerAuthorization("de".repeat(64)); });
+    assert.deepEqual(writes, outcome === "rejected" ? [] : [true]);
+    assert.equal(mounted.runtime().nniJoined, outcome === "accepted");
+    if (outcome === "save_failed") assert.match(mounted.runtime().nniActionError ?? "", /心跳|heartbeat/);
+    await mounted.unmount();
+  });
+}

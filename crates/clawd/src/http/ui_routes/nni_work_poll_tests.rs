@@ -2,6 +2,8 @@ use super::*;
 
 fn request() -> NniRemoteHeartbeatRequest {
     NniRemoteHeartbeatRequest {
+        simulated_fingerprint: None,
+        agent_session_pubkey: None,
         device_pubkey: "a".repeat(128),
         client_user_key: "work-test".to_string(),
         worker_capabilities: Some(NniWorkerCapabilities {

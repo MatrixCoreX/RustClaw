@@ -311,16 +311,8 @@ test("builds deterministic runtime tiles", () => {
   assert.ok(NNI_RUNTIME_TILES.every((tile) => tile.duration >= 1.1 && tile.duration <= 3.0));
 });
 
-test("simulated enrollment separates device creation, pending verification and admission", () => {
-  const status = (key: string) => nniDeviceMessage({
-    action: "simulation_enable", signature_chip_present: true, simulated: true,
-    message_key: "nni.device_action.simulation_" + key,
-  }, "zh") ?? "";
-  assert.match(status("allowlisted"), /已加入白名单/);
-  assert.match(status("pending"), /自动重试/);
-  assert.match(status("no_node"), /设置远程节点/);
-  assert.equal(status("unverified"), nniJoinErrorMessage("nni_agent_proof_unavailable", null, "", "zh"));
-  assert.match(status("unverified"), /尚未加入白名单/);
-  assert.match(status("blocked"), /已停用/);
+test("simulated enrollment reports duplicate devices and missing identifiers", () => {
+  assert.match(nniJoinErrorMessage("nni_simulated_fingerprint_bound", null, "", "zh"), /原来的模拟芯片/);
+  assert.match(nniJoinErrorMessage("nni_remote_nodes_unavailable", { attempts: [{ error: "nni_simulated_fingerprint_unavailable" }] }, "", "en"), /system identifier/);
   assert.match(nniJoinErrorMessage("nni_simulated_device_blocked", null, "", "en"), /retired/);
 });

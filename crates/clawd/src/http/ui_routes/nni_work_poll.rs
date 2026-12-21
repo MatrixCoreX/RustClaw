@@ -128,6 +128,8 @@ async fn nni_work_poll_tick(state: &AppState) -> Result<bool, NniHeartbeatError>
         .await
         .map_err(|(_, code, _)| NniHeartbeatError::non_network(code, code))?;
     let request = NniRemoteHeartbeatRequest {
+        simulated_fingerprint: None,
+        agent_session_pubkey: None,
         device_pubkey: device.clone(),
         client_user_key: "clawd-nni-work".to_string(),
         worker_capabilities: nni_current_worker_capabilities(state),

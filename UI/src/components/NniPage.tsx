@@ -562,6 +562,7 @@ export function NniPage({
           mode={ownerDialogMode}
           t={t}
           chipReady={nniChipPresent}
+          simulated={nniSimulated}
           remoteNodeReady={nniRemoteNodeCount > 0}
           loading={Boolean(nniOwnerActionLoading) || ["join_nni", "sign_challenge"].includes(nniActionLoading || "")}
           actionError={nniActionError}
@@ -709,7 +710,7 @@ export function NniPage({
               <>
                 <p className="font-medium">{nniStatusMessage}</p>
                 {nniStatusNextStep ? <p className="mt-1 text-sm opacity-80">{nniStatusNextStep}</p> : null}
-                {nniSimulated && !nniJoined && nniActionResult?.action === "simulation_enable"
+                {nniSimulated && !nniJoined && !nniAssetOwnerPubkey && nniActionResult?.action === "simulation_enable"
                   && nniActionResult.payload?.pubkey && nniActionResult.payload.pubkey === nniStatus?.pubkey ? (
                     <p className="mt-2 text-sm">{nniDeviceMessage(nniActionResult, lang)}</p>
                   ) : null}
@@ -826,8 +827,8 @@ export function NniPage({
                 )
               : nniJoined
                 ? t(
-                    `服务端已验证设备签名，NNI 运行入口已开启。Agent 会每 ${nniHeartbeatIntervalZh} 向服务器发送一次硬件签名心跳。`,
-                    `The server verified the device signature, and the NNI runtime entry is active. The Agent will send a hardware-signed heartbeat to the server every ${nniHeartbeatIntervalEn}.`,
+                    `服务端已验证设备签名，NNI 运行入口已开启。Agent 会每 ${nniHeartbeatIntervalZh} 向服务器发送一次设备签名心跳。`,
+                    `The server verified the device signature, and the NNI runtime entry is active. The Agent will send a device-signed heartbeat to the server every ${nniHeartbeatIntervalEn}.`,
                   )
                 : t(
                     "点击加入会向远程服务端请求一次随机挑战，验签通过后开启运行入口。",
