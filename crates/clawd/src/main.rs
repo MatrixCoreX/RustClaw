@@ -639,17 +639,7 @@ async fn run(allocator_tuning: runtime_memory::AllocatorTuning) -> anyhow::Resul
     if offline_mode_count > 1 {
         anyhow::bail!("bundled skill offline modes are mutually exclusive");
     }
-    let _agent_instance = if offline_mode_count == 0 {
-        Some(agent_instance::acquire().map_err(|err| {
-            if err.kind() == std::io::ErrorKind::AddrInUse {
-                anyhow::anyhow!("agent_instance_already_running: stop the existing agent before starting another")
-            } else {
-                anyhow::anyhow!("agent_instance_lock_failed: {err}")
-            }
-        })?)
-    } else {
-        None
-    };
+    let _agent_instance = agent_instance::acquire_for_daemon(offline_mode_count == 0)?;
     let config_path = resolve_startup_config_path()?;
     let config = AppConfig::load(&config_path)?;
     providers::error_rules::initialize(&config_path)?;

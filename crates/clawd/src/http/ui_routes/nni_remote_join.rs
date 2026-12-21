@@ -533,6 +533,11 @@ async fn nni_join_request(
                 match resp.json::<ApiResponse<Value>>().await {
                     Ok(mut body) if status.is_success() && body.ok => {
                         let data_ref = body.data.as_ref();
+                        if simulated && !data_ref.is_some_and(|data| nni_simulated_join_matches(
+                            data, &device_pubkey, asset_owner_pubkey.as_deref(), simulated_fingerprint.as_deref(),
+                        )) {
+                            return nni_join_error(StatusCode::BAD_GATEWAY, "nni_simulated_challenge_invalid", json!({}));
+                        }
                         let mut record = nni_request_record(
                             "nni_join",
                             data_ref

@@ -120,3 +120,38 @@ fn nni_session_signature(
     let signature: k256::ecdsa::Signature = nni_agent_session_key().sign(challenge.as_bytes());
     Ok(Some(hex::encode(signature.to_bytes())))
 }
+
+// Validate the scope before the UI is asked to sign an enrollment challenge.
+fn nni_simulated_join_matches(
+    data: &Value,
+    device: &str,
+    owner: Option<&str>,
+    fingerprint: Option<&str>,
+) -> bool {
+    let Some(id) = data.get("task_id").and_then(Value::as_str) else {
+        return false;
+    };
+    if !id.starts_with("nni-join-sim-") {
+        return true;
+    }
+    let (Some(owner), Some(fingerprint)) = (owner, fingerprint) else {
+        return false;
+    };
+    let Some(payload) = data
+        .get("challenge")
+        .and_then(Value::as_str)
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+    else {
+        return false;
+    };
+    payload["schema_version"] == 1
+        && payload["action"] == "bind_asset_owner"
+        && payload["server_identity"] == "nni-server-v1"
+        && payload["task_id"] == id
+        && payload["device_pubkey"] == device
+        && payload["asset_owner_pubkey"] == owner
+        && payload["simulated_fingerprint"] == fingerprint
+        && data["owner_signature_required"] == true
+        && data["asset_owner_pubkey"] == owner
+        && data["device_pubkey"] == device
+}

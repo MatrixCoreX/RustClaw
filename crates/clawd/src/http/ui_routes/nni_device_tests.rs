@@ -1064,3 +1064,23 @@ fn nni_simulated_heartbeat_binds_the_session_and_device() {
     .unwrap();
     assert_eq!(wire, json!({"task_id":"id","signature":"sig"}));
 }
+
+#[test]
+fn nni_simulated_join_checks_key_pair_and_fingerprint_before_signing() {
+    let mut data = json!({
+        "task_id": "nni-join-sim-1", "owner_signature_required": true,
+        "device_pubkey": "device", "asset_owner_pubkey": "owner",
+        "challenge": json!({
+            "schema_version": 1, "action": "bind_asset_owner", "server_identity": "nni-server-v1",
+            "task_id": "nni-join-sim-1", "asset_owner_pubkey": "owner", "device_pubkey": "device",
+            "simulated_fingerprint": "hash"
+        }).to_string()
+    });
+    let valid = |data: &Value| nni_simulated_join_matches(data, "device", Some("owner"), Some("hash"));
+    assert!(valid(&data));
+    assert!(!nni_simulated_join_matches(&data, "other", Some("owner"), Some("hash")));
+    assert!(!nni_simulated_join_matches(&data, "device", Some("other"), Some("hash")));
+    assert!(!nni_simulated_join_matches(&data, "device", Some("owner"), Some("other")));
+    data["owner_signature_required"] = json!(false);
+    assert!(!valid(&data));
+}
