@@ -1,5 +1,6 @@
+import { isThreadIsolated, setThreadIsolation, subscribeToIsolation } from "../lib/thread-isolation";
 import { uploadTaskAttachments } from "../lib/task-attachment-upload";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 
 import { useUiDialog } from "../components/UiDialogProvider";
 import {
@@ -159,7 +160,6 @@ export function useChatRuntime({
 }: UseChatRuntimeParams) {
   const isCurrent = useRequestOwner(conversationHistoryScope, JSON.stringify([activeUserKey, requestEpoch]));
   const { confirm: showConfirm } = useUiDialog();
-  const [isolatedThreads, setIsolatedThreads] = useState<ReadonlySet<string>>(() => new Set());
   const [chatThreadState, setChatThreadState] = useState<ChatThreadState>(() =>
     emptyChatThreadState(t, defaultAgentId),
   );
@@ -167,6 +167,11 @@ export function useChatRuntime({
     chatThreadState.threads.find((thread) => thread.id === chatThreadState.activeThreadId) ??
     chatThreadState.threads[0] ??
     createChatThread(t, defaultAgentId);
+  const isolatedChat = useSyncExternalStore(
+    subscribeToIsolation,
+    () => isThreadIsolated(conversationHistoryScope, activeChatThread.id),
+    () => false,
+  );
   const chatMessages = activeChatThread.messages;
   const chatInput = activeChatThread.input;
   const chatTeachingMode = activeChatThread.teachingMode;
@@ -599,6 +604,7 @@ export function useChatRuntime({
   };
 
   const removeChatThreadLocally = (threadId: string) => {
+    setThreadIsolation(conversationHistoryScope, threadId, false);
     setFailedDeferred(items => items.filter(item => item.threadId !== threadId));
     for (const [runId, submission] of submissionAbortControllersRef.current) {
       if (submission.threadId !== threadId) continue;
@@ -1329,7 +1335,7 @@ export function useChatRuntime({
         external_chat_id: threadAtSubmit.id,
         payload: {
           text: requestText,
-          ...(isolatedThreads.has(threadAtSubmit.id) ? { memory_mode: "isolated" } : {}),
+          ...(isThreadIsolated(conversationHistoryScope, threadAtSubmit.id) ? { memory_mode: "isolated" } : {}),
           conversation_id: threadAtSubmit.id,
           agent_id: threadAtSubmit.agentId,
           ...(audioOnly ? { source: "voice" } : {}),
@@ -1633,7 +1639,7 @@ export function useChatRuntime({
         external_chat_id: submitThreadId,
         payload: {
           text: requestText,
-          ...(isolatedThreads.has(threadAtSubmit.id) ? { memory_mode: "isolated" } : {}),
+          ...(isThreadIsolated(conversationHistoryScope, threadAtSubmit.id) ? { memory_mode: "isolated" } : {}),
           conversation_id: threadAtSubmit.id,
           agent_id: threadAtSubmit.agentId,
           ...(audioOnly ? { source: "voice" } : {}),
@@ -1951,6 +1957,7 @@ export function useChatRuntime({
       const compactionRequestId = `ui-compact-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const payload: Record<string, unknown> = {
         entrypoint: "compact_conversation",
+        ...(isThreadIsolated(conversationHistoryScope, thread.id) ? { memory_mode: "isolated" } : {}),
         source: "ui_machine",
         conversation_id: thread.id,
         thread_id: thread.id,
@@ -2083,13 +2090,15 @@ export function useChatRuntime({
     queryChatTeachingLlmDebug,
     chatThreads: chatThreadSummaries,
     activeChatThreadId: chatThreadState.activeThreadId,
-    isolatedChat: isolatedThreads.has(chatThreadState.activeThreadId),
-    setIsolatedChat: (checked: boolean) => setIsolatedThreads(previous => {
-      const next = new Set(previous);
-      if (checked) next.add(chatThreadState.activeThreadId);
-      else next.delete(chatThreadState.activeThreadId);
-      return next;
-    }),
+    isolatedChat,
+    setIsolatedChat: (checked: boolean) => {
+      if (!setThreadIsolation(conversationHistoryScope, activeChatThread.id, checked)) {
+        setChatError(t(
+          "浏览器无法保存隔离设置，刷新后请重新确认。",
+          "Your browser could not save this setting. Check it again after reloading.",
+        ));
+      }
+    },
     createNewChatThread,
     selectChatThread,
     setActiveChatAgentId,

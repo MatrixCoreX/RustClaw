@@ -416,7 +416,7 @@ impl McpRuntime {
             .unwrap_or(self.config.catalog_search_max_results)
             .clamp(1, self.config.catalog_search_max_results.max(1));
         let normalized_query = query.to_lowercase();
-        let query_terms = normalized_query.split_whitespace().collect::<Vec<_>>();
+        let query_terms = normalized_query.split_whitespace().collect::<HashSet<_>>();
         // Filter before scoring, counts and truncation. Do not let hidden
         // tools displace an allowed result or reveal their schemas/count.
         let tools = self
@@ -450,6 +450,21 @@ impl McpRuntime {
                     && query_terms.iter().all(|term| haystack.contains(term))
                 {
                     2
+                } else if query_terms.len() > 1 {
+                    // Only a complete tool-name component can trigger a relaxed hit.
+                    // Description fragments and server names alone are too broad.
+                    let name = tool.tool_name.to_lowercase();
+                    let parts = name
+                        .split(|c: char| !c.is_alphanumeric())
+                        .collect::<HashSet<_>>();
+                    let hits = query_terms
+                        .intersection(&parts)
+                        .filter(|term| term.chars().count() >= 3)
+                        .count();
+                    if hits == 0 {
+                        return None;
+                    }
+                    3 + query_terms.len() - hits
                 } else {
                     return None;
                 };
@@ -461,6 +476,12 @@ impl McpRuntime {
                 .cmp(&right.0)
                 .then_with(|| left.1.capability.cmp(&right.1.capability))
         });
+        // A partial match is a discovery hint, never a dispatch decision. Do not
+        // dilute a successful strict search or expose hidden entries via counts.
+        let partial = matches.first().is_some_and(|(score, _)| *score >= 3);
+        if !partial {
+            matches.retain(|(score, _)| *score < 3);
+        }
         let match_count = matches.len();
         let mut result_items = Vec::new();
         let mut truncated = match_count > limit;
@@ -492,6 +513,7 @@ impl McpRuntime {
             "match_count": match_count,
             "returned_count": result_items.len(),
             "catalog_total": catalog_total,
+            "partial_match": partial,
             "truncated": truncated,
             "tools": result_items,
         });

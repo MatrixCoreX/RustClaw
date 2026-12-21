@@ -21,7 +21,7 @@ fn load_groups_schema(group_names: &[String]) -> Value {
 pub(crate) fn tool_definition(group_names: &[String]) -> ModelToolDefinition {
     ModelToolDefinition {
         name: LOADER_TOOL.to_string(),
-        description: "runtime_capability_catalog_v4; effect=observe; operations=search|expand|load_groups; search.expand_top makes up to 3 ranked matches callable for the next round; group_tokens=exact_registry_skill_or_registry_category; authorization=canonical_registry; next_action=replan".to_string(),
+        description: "runtime_capability_catalog_v4; effect=observe; operations=search|expand|load_groups; search.expand_top makes up to 3 strong ranked matches callable for the next round; group_tokens=exact_registry_skill_or_registry_category; authorization=canonical_registry; next_action=replan".to_string(),
         input_schema: json!({
             "type": "object",
             "oneOf": [
@@ -29,7 +29,7 @@ pub(crate) fn tool_definition(group_names: &[String]) -> ModelToolDefinition {
                     "properties": {"op": {"type": "string", "enum": ["search"]},
                         "query": {"type": "string", "minLength": 1},
                         "expand_top": {"type": "integer", "minimum": 1, "maximum": 3,
-                            "description": "Expand this many top-ranked authorized matches in the same call when you intend to dispatch them next."}},
+                            "description": "Expand up to this many strong authorized matches. Use exact refs for weaker matches."}},
                     "additionalProperties": false},
                 {"type": "object", "required": ["op", "capability_refs"],
                     "properties": {"op": {"type": "string", "enum": ["expand"]},

@@ -259,3 +259,48 @@ test("result cleanup preserves platform configuration and browser login state", 
   assert.equal((await readState(root)).platforms.douyin.enabled, true);
   assert.equal(await fs.readFile(profileFile, "utf8"), "preserved");
 });
+
+test("identical directory stamps never hide another publisher or reuse its number", async (t) => {
+  const root = await temporaryRoot(t);
+  const dir = path.join(root, "records");
+  await fs.mkdir(dir);
+  const stat = fs.stat;
+  const pinned = await stat(dir, { bigint: true });
+  t.mock.method(fs, "stat", (file, options) =>
+    file === dir && options?.bigint ? Promise.resolve(pinned) : stat(file, options));
+  const first = { kind: "video", platform: "douyin", dedup_key: "first" };
+  const { committed } = await commitPageRecords(root, [first]);
+  const external = { ...committed[0], dedup_key: "other", global_sequence: 2, sequence: 2 };
+  const file = path.join(dir, "000000000002.json");
+  const bytes = JSON.stringify(external);
+  await fs.writeFile(file, bytes, { flag: "wx" });
+  assert.deepEqual((await readRecords(root)).map(r => r.dedup_key), ["first", "other"]);
+  const batch = await commitPageRecords(root, [external, { ...first, dedup_key: "next" }]);
+  assert.equal(batch.duplicateCount, 1);
+  assert.deepEqual(batch.committed.map(r => r.global_sequence), [3]);
+  assert.equal(await fs.readFile(file, "utf8"), bytes);
+  assert.equal(batch.exported.videoCount, 3);
+});
+
+test("a publication racing the final write cannot replace an existing record", async (t) => {
+  const root = await temporaryRoot(t);
+  const dir = path.join(root, "records");
+  const file = path.join(dir, "000000000002.json");
+  const record = { kind: "video", platform: "douyin", dedup_key: "first" };
+  const bytes = JSON.stringify({ ...record, global_sequence: 2, sequence: 2, dedup_key: "other" });
+  const open = fs.open;
+  let injected = false;
+  t.mock.method(fs, "open", async (name, ...args) => {
+    if (!injected && String(name).startsWith(file + ".tmp-")) {
+      injected = true;
+      await fs.writeFile(file, bytes, { flag: "wx" });
+    }
+    return open(name, ...args);
+  });
+  const result = await commitPageRecords(root, [record, { ...record, dedup_key: "second" }]);
+  assert.equal(injected, true);
+  assert.equal(await fs.readFile(file, "utf8"), bytes);
+  assert.deepEqual(result.committed.map(r => r.global_sequence), [1, 3]);
+  assert.equal(result.exported.videoCount, 3);
+  assert.equal((await fs.readdir(dir)).length, 3);
+});

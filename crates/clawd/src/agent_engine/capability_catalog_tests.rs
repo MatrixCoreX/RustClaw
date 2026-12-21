@@ -156,3 +156,31 @@ fn planner_access_filters_denied_leaf_from_search_expansion_and_native_schema() 
     assert!(!compact.contains("config.read_fields"));
     assert!(compact.contains("config.list_keys"));
 }
+
+#[test]
+fn weak_substrings_remain_searchable_without_loading_whole_groups() {
+    let entry = CapabilityCatalogEntry {
+        capability_id: "ledger.record_order".into(),
+        skill_id: "ledger".into(),
+        action: Some("record_order".into()),
+        purpose: "Store tracking references".into(),
+        semantic_tags: vec!["entry_create".into()],
+        capability_ref: String::new(),
+        contract_sha256: String::new(),
+        contract: Value::Null,
+        playbook_artifact: None,
+    };
+    for query in ["tracking", "ord", "order logistics tracking", "!!!"] {
+        let terms = query_terms(query);
+        assert!(search_score(&entry, &terms) > 0);
+        assert!(!supports_expansion(&entry, query, &terms));
+    }
+    for query in [
+        "ledger.record_order",
+        "order",
+        "record order",
+        "entry_create",
+    ] {
+        assert!(supports_expansion(&entry, query, &query_terms(query)));
+    }
+}

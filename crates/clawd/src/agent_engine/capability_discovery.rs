@@ -78,6 +78,7 @@ pub(super) fn handle_capability_group_load(
                 .as_array()
                 .into_iter()
                 .flatten()
+                .filter(|entry| entry["auto_expand"] == true)
                 .take(limit as usize)
                 .filter_map(|entry| entry["capability_ref"].as_str().map(str::to_owned))
                 .collect::<Vec<_>>();

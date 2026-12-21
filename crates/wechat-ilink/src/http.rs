@@ -180,16 +180,44 @@ pub fn decode_ilink_provider_failure(
     operation: &str,
     value: &Value,
 ) -> Option<ChannelProviderError> {
-    let code = value
-        .get("errcode")
-        .and_then(Value::as_i64)
-        .filter(|code| *code != 0)
-        .or_else(|| {
-            value
-                .get("ret")
-                .and_then(Value::as_i64)
-                .filter(|code| *code != 0)
-        })?;
+    let code = if operation == "sendmessage" {
+        // Empty success objects are valid. A present but unreadable status
+        // or contradictory failures are not an acknowledgement or a safe retry.
+        let invalid = || {
+            ChannelProviderError::invalid_response(
+                "wechat_ilink",
+                operation,
+                "ambiguous_send_status",
+            )
+        };
+        let Some(object) = value.as_object() else {
+            return Some(invalid());
+        };
+        let mut failure = None;
+        for field in ["errcode", "ret"] {
+            let Some(status) = object.get(field) else {
+                continue;
+            };
+            let Some(code) = status
+                .as_i64()
+                .or_else(|| status.as_str()?.trim().parse::<i64>().ok())
+            else {
+                return Some(invalid());
+            };
+            if code != 0 {
+                if failure.is_some_and(|previous| previous != code) {
+                    return Some(invalid());
+                }
+                failure = Some(code);
+            }
+        }
+        failure?
+    } else {
+        ["errcode", "ret"]
+            .into_iter()
+            .filter_map(|name| value.get(name)?.as_i64())
+            .find(|code| *code != 0)?
+    };
     let failure_class = if code == -14 {
         ChannelProviderFailureClass::Authentication
     } else if operation == "sendmessage" && code == -2 {

@@ -347,8 +347,8 @@ export async function readRecords(root) {
   return (await loadRecordIndex(root)).records.slice();
 }
 
-// Record files are immutable and published by rename. The directory stamp
-// invalidates the process-local index after changes by another worker.
+// The clock may not advance between two publications. Compare immutable
+// file names as well as the directory stamp before reusing parsed records.
 let cachedRecordIndex;
 
 async function recordDirectoryStamp(directory) {
@@ -359,22 +359,25 @@ async function recordDirectoryStamp(directory) {
 async function loadRecordIndex(root) {
   const directory = path.join(root, "records");
   const stamp = await recordDirectoryStamp(directory);
-  if (cachedRecordIndex?.directory === directory && cachedRecordIndex.stamp === stamp) return cachedRecordIndex;
-  const names = (await fs.readdir(directory)).filter((name) => /^\d{12}\.json$/u.test(name)).sort();
+  const names = (await fs.readdir(directory)).filter((name) => /^\d{12}\.json$/u.test(name));
+  const cached = cachedRecordIndex;
+  if (cached?.directory === directory && cached.stamp === stamp &&
+      cached.names.size === names.length && names.every(name => cached.names.has(name))) return cached;
+  names.sort();
   const records = [];
   for (let i = 0; i < names.length; i += 32) {
     const batch = await Promise.all(names.slice(i, i + 32).map(name => readJson(path.join(directory, name), null)));
     records.push(...batch.filter(Boolean));
   }
   const index = {
-    directory, stamp, records,
+    directory, stamp, records, names: new Set(names),
     dedup: new Set(records.map(recordIdentity)),
     postSequences: new Map(records.filter(record => record.kind === "image")
       .map(record => [recordPostIdentity(record), record.post_sequence])
       .filter(([post, sequence]) => post && Number.isSafeInteger(sequence) && sequence > 0)),
     maxima: recordMaxima(records),
   };
-  if (stamp === await recordDirectoryStamp(directory)) cachedRecordIndex = index;
+  if (records.length === names.length && stamp === await recordDirectoryStamp(directory)) cachedRecordIndex = index;
   return index;
 }
 
@@ -400,6 +403,7 @@ export async function clearCollectedData(root) {
     }
     if (activeRuns(state).length > 0) throw new Error("run_already_active");
     const records = await readRecords(root);
+    cachedRecordIndex = undefined;
     const removable = ["records", "exports", "tmp", "diagnostics"];
     const removedBytes = (await Promise.all(
       removable.map((name) => directoryBytes(path.join(root, name))),
@@ -442,19 +446,23 @@ export async function commitPageRecords(root, proposedRecords, runId = null, { e
         throw new Error("run_lease_lost");
       }
     }
-    const index = await loadRecordIndex(root);
-    if (cachedRecordIndex === index) cachedRecordIndex = undefined;
-    const { records, dedup, postSequences, maxima } = index;
+    let index = await loadRecordIndex(root);
+    cachedRecordIndex = undefined;
     const committed = [];
     let duplicateCount = 0;
     let anonymousPostSequence = null;
-    for (const proposal of proposedRecords) {
+    let collisions = 0;
+    for (let i = 0; i < proposedRecords.length;) {
+      const proposal = proposedRecords[i];
+      const { records, dedup, postSequences, maxima } = index;
       const identity = recordIdentity(proposal);
       if (dedup.has(identity)) {
         duplicateCount += 1;
+        i += 1;
         continue;
       }
       maxima.global += 1;
+      const previousAnonymousPost = anonymousPostSequence;
       let postSequence = null;
       if (proposal.kind === "video") maxima.video += 1;
       else {
@@ -476,14 +484,25 @@ export async function commitPageRecords(root, proposedRecords, runId = null, { e
         post_sequence: proposal.kind === "image" ? postSequence : null,
       };
       const fileName = `${String(record.global_sequence).padStart(12, "0")}.json`;
-      await writeAtomic(path.join(root, "records", fileName), `${JSON.stringify(record, null, 2)}\n`);
+      try {
+        await writeAtomic(path.join(index.directory, fileName), `${JSON.stringify(record, null, 2)}\n`, { createOnly: true });
+      } catch (error) {
+        if (error?.code !== "EEXIST" || ++collisions > 4) throw error;
+        // Discard tentative counters, recheck the same proposal and preserve prior commits.
+        anonymousPostSequence = previousAnonymousPost;
+        index = await loadRecordIndex(root);
+        cachedRecordIndex = undefined;
+        continue;
+      }
+      i += 1;
+      index.names.add(fileName);
       dedup.add(identity);
       records.push(record);
       committed.push(record);
     }
     if (committed.length) index.stamp = await recordDirectoryStamp(index.directory);
-    cachedRecordIndex = index;
-    const exported = exportCsv ? await exportRecordCsv(root, records) : null;
+    if (index.records.length === index.names.size) cachedRecordIndex = index;
+    const exported = exportCsv ? await exportRecordCsv(root, index.records) : null;
     return { committed, duplicateCount, exported };
   });
 }

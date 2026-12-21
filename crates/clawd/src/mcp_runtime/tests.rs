@@ -864,3 +864,46 @@ fn lifecycle_tokens_and_machine_errors_are_language_neutral() {
         assert_eq!(state.as_token(), token);
     }
 }
+
+#[tokio::test]
+async fn catalog_partial_match_is_a_scoped_fallback_only() {
+    let mut config = fixture_config();
+    config.planner_visible_tools = 3;
+    let runtime = McpRuntime::new(config);
+    runtime.start().await;
+    for (query, hide_lookup, expected, partial) in [
+        ("lookup missing metadata", false, 1, true),
+        ("lookup missing metadata", true, 0, false),
+        ("lookup", false, 1, false),
+        ("ook missing", false, 0, false),
+        ("fixture missing", false, 0, false),
+    ] {
+        let output = runtime
+            .call_scoped("mcp.catalog.search", json!({"query":query}), None, |name| {
+                !hide_lookup || name != "mcp.fixture.lookup"
+            })
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(output["match_count"], expected, "{query}");
+        assert_eq!(output["partial_match"], partial);
+        if expected > 0 {
+            assert_eq!(output["tools"][0]["capability"], "mcp.fixture.lookup");
+        } else {
+            assert_eq!(output["tools"], json!([]));
+        }
+    }
+    let filtered = runtime
+        .call(
+            "mcp.catalog.search",
+            json!({"server_id":"other","query":"lookup missing"}),
+            None,
+        )
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(filtered["match_count"], 0);
+    runtime.stop().await;
+}

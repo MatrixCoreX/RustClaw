@@ -1153,7 +1153,7 @@ export function ChatPage({
               onChange={event => onIsolatedChatChange(event.currentTarget.checked)} />
             {t("隔离测试", "Isolated test")}
             {isolatedChat && <span className="text-[var(--theme-text-muted)]">
-              {t("本窗口保留任务记录，暂停读写长期记忆。刷新后需重新勾选。", "Keeps task history and pauses long-term memory in this chat until reload.")}
+              {t("保留任务记录，暂停读写长期记忆。本浏览器会记住此会话的设置。", "Keeps task history and pauses long-term memory. This browser remembers the setting for this chat.")}
             </span>}
           </label>}
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-stretch gap-2 sm:gap-3">

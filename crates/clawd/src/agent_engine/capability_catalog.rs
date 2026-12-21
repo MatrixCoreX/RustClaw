@@ -131,6 +131,7 @@ pub(super) fn search_catalog(state: &AppState, task: &ClaimedTask, query: &str) 
                     "semantic_tags": entry.semantic_tags,
                     "action": entry.action,
                     "score": score,
+                    "auto_expand": supports_expansion(&entry, query, &terms),
                     "expand_action": "expand",
                 })
             })
@@ -294,6 +295,35 @@ fn query_terms(query: &str) -> Vec<String> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
+}
+
+// Keep weak substring matches searchable without injecting an unrelated skill
+// and its full schema into every subsequent planning round.
+fn supports_expansion(entry: &CapabilityCatalogEntry, query: &str, terms: &[String]) -> bool {
+    if terms.is_empty() {
+        return false;
+    }
+    if entry.capability_id.eq_ignore_ascii_case(query) || entry.skill_id.eq_ignore_ascii_case(query)
+    {
+        return true;
+    }
+    let identifiers = format!(
+        "{} {} {} {}",
+        entry.capability_id,
+        entry.skill_id,
+        entry.action.as_deref().unwrap_or_default(),
+        entry.semantic_tags.join(" ")
+    )
+    .to_lowercase();
+    let parts = identifiers
+        .split(|c: char| !c.is_alphanumeric())
+        .collect::<BTreeSet<_>>();
+    let identifiers = query_terms(&identifiers);
+    let hits = terms
+        .iter()
+        .filter(|term| parts.contains(term.as_str()) || identifiers.contains(term))
+        .count();
+    hits * 2 >= terms.len()
 }
 
 fn search_score(entry: &CapabilityCatalogEntry, terms: &[String]) -> u64 {

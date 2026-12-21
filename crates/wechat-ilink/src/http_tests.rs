@@ -174,3 +174,67 @@ async fn persistent_send_rejection_stops_after_three_identical_requests() {
     assert!(is_explicit_unaccepted_sendmessage(&err));
     assert_eq!(*state.bodies.lock().unwrap(), vec![body; 3]);
 }
+
+#[test]
+fn send_status_preserves_explicit_codes_and_rejects_ambiguous_receipts() {
+    for value in [json!({"ret":"0"}), json!({"errcode":"0","ret":0})] {
+        assert!(decode_ilink_provider_failure("sendmessage", &value).is_none());
+    }
+    for value in [json!({"ret":"-2"}), json!({"errcode":"-2","ret":0})] {
+        let err = decode_ilink_provider_failure("sendmessage", &value).unwrap();
+        assert!(is_explicit_unaccepted_sendmessage(&err.to_string()));
+    }
+    for value in [
+        Value::Null,
+        json!([]),
+        json!({"errcode": null}),
+        json!({"ret":"unknown"}),
+        json!({"ret":-2,"errcode":-14}),
+        json!({"ret":"not-a-status","errcode":-2}),
+    ] {
+        let err = decode_ilink_provider_failure("sendmessage", &value).unwrap();
+        assert_eq!(
+            err.failure_class,
+            ChannelProviderFailureClass::InvalidResponse
+        );
+        assert!(!is_explicit_unaccepted_sendmessage(&err.to_string()));
+    }
+}
+
+#[tokio::test]
+async fn uncertain_receipt_after_rejection_stops_retries_immediately() {
+    let state = Arc::new(RetryServerState::default());
+    let app = Router::new()
+        .route(
+            "/sendmessage",
+            post(|State(s): State<Arc<RetryServerState>>| async move {
+                let count = s.calls.fetch_add(1, Ordering::SeqCst);
+                if count == 0 {
+                    Json(json!({"ret":"-2"}))
+                } else {
+                    Json(json!({"ret":null}))
+                }
+            }),
+        )
+        .with_state(state.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let error = post_ilink_json(
+        &reqwest::Client::new(),
+        &format!("http://{addr}"),
+        "test",
+        IlinkAuth {
+            sk_route_tag: "",
+            wechat_uin_base64: "",
+        },
+        "sendmessage",
+        &json!({"msg":{"client_id":"same-part"}}),
+        5000,
+    )
+    .await
+    .unwrap_err();
+    handle.abort();
+    assert!(!is_explicit_unaccepted_sendmessage(&error));
+    assert_eq!(state.calls.load(Ordering::SeqCst), 2);
+}

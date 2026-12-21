@@ -88,17 +88,27 @@ function recordColumnValue(record, column) {
   return record[column];
 }
 
-export async function writeAtomic(filePath, content) {
+export async function writeAtomic(filePath, content, { createOnly = false } = {}) {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   const temporary = `${filePath}.tmp-${process.pid}-${randomUUID()}`;
   const handle = await fs.open(temporary, "wx", 0o600);
+  let renamed = false;
   try {
-    await handle.writeFile(content, "utf8");
-    await handle.sync();
+    try {
+      await handle.writeFile(content, "utf8");
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    // Only link a fully written inode. A conflicting immutable record must survive.
+    if (createOnly) await fs.link(temporary, filePath);
+    else {
+      await fs.rename(temporary, filePath);
+      renamed = true;
+    }
   } finally {
-    await handle.close();
+    if (!renamed) await fs.rm(temporary, { force: true });
   }
-  await fs.rename(temporary, filePath);
 }
 
 export async function exportRecordCsv(root, records) {

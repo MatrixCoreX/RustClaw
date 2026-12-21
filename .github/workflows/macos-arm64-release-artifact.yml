@@ -123,6 +123,9 @@ jobs:
           cache: npm
           cache-dependency-path: UI/package-lock.json
 
+      - name: Verify media record durability before packaging
+        run: node --test optional_skills/media_discovery/test/storage*.test.mjs
+
       - name: Setup Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
