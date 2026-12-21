@@ -35,3 +35,35 @@ test("isolation follows only the same browser account and thread across restore 
     else Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("non-browser and storage-only renderers mount and unsubscribe safely", () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const saved = new Map<string, string>();
+  let updates = 0;
+  try {
+    Reflect.deleteProperty(globalThis, "window");
+    const close = subscribeToIsolation(() => { updates++; });
+    assert.equal(isThreadIsolated("alice", "chat"), false);
+    close();
+    Object.defineProperty(globalThis, "window", { configurable: true, value: {
+      localStorage: {
+        getItem: (key: string) => saved.get(key) ?? null,
+        setItem: (key: string, value: string) => { saved.set(key, value); },
+        removeItem: (key: string) => { saved.delete(key); },
+      },
+    } });
+    const unsubscribe = subscribeToIsolation(() => { updates++; });
+    try {
+      assert.equal(setThreadIsolation("alice", "chat", true), true);
+      assert.equal(isThreadIsolated("alice", "chat"), true);
+      assert.equal(updates, 1);
+    } finally {
+      unsubscribe();
+    }
+    assert.equal(setThreadIsolation("alice", "chat", false), true);
+    assert.equal(updates, 1);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});

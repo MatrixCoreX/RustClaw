@@ -9,7 +9,7 @@ export function isolationKey(scope: string, thread: string): string {
 }
 
 const temporary = new Map<string, boolean>();
-const changed = "thread-isolation-changed";
+const subscribers = new Set<() => void>();
 
 export function isThreadIsolated(scope: string, thread: string): boolean {
   const key = isolationKey(scope, thread);
@@ -33,20 +33,26 @@ export function setThreadIsolation(scope: string, thread: string, isolated: bool
   } catch {
     temporary.set(key, isolated);
   }
-  window.dispatchEvent(new Event(changed));
+  for (const notify of subscribers) notify();
   return !temporary.has(key);
 }
 
 export function subscribeToIsolation(refresh: () => void) {
+  // Some renderers provide storage without a DOM event target. Keep local
+  // notifications independent of the optional cross-tab event subscription.
+  if (typeof window === "undefined") return () => {};
+  const host = window;
+  const canListen = typeof host.addEventListener === "function" &&
+    typeof host.removeEventListener === "function";
   const onStorage = (event: StorageEvent) => {
     if (event.key === null) temporary.clear();
     else temporary.delete(event.key);
     refresh();
   };
-  window.addEventListener("storage", onStorage);
-  window.addEventListener(changed, refresh);
+  subscribers.add(refresh);
+  if (canListen) host.addEventListener("storage", onStorage);
   return () => {
-    window.removeEventListener("storage", onStorage);
-    window.removeEventListener(changed, refresh);
+    subscribers.delete(refresh);
+    if (canListen) host.removeEventListener("storage", onStorage);
   };
 }
