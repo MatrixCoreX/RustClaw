@@ -149,9 +149,12 @@ fn bundled_common_catalogs_cover_every_channel_provider_error_key() {
         "channel.error.payload_too_large",
         "channel.error.provider_authentication",
         "channel.error.provider_permission_denied",
+        "channel.error.provider_recipient_blocked",
+        "channel.error.provider_target_not_found",
         "channel.error.provider_rate_limited",
         "channel.error.provider_quota_exhausted",
         "channel.error.provider_payload_rejected",
+        "channel.error.provider_not_accepted",
         "channel.error.provider_unavailable",
         "channel.error.provider_invalid_response",
     ];

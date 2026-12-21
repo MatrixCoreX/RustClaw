@@ -318,10 +318,10 @@ fn supports_expansion(entry: &CapabilityCatalogEntry, query: &str, terms: &[Stri
     let parts = identifiers
         .split(|c: char| !c.is_alphanumeric())
         .collect::<BTreeSet<_>>();
-    let identifiers = query_terms(&identifiers);
+    let tokens = query_terms(&identifiers);
     let hits = terms
         .iter()
-        .filter(|term| parts.contains(term.as_str()) || identifiers.contains(term))
+        .filter(|term| parts.contains(term.as_str()) || tokens.contains(term))
         .count();
     hits * 2 >= terms.len()
 }
