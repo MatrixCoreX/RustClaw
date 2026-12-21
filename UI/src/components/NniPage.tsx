@@ -620,8 +620,8 @@ export function NniPage({
                     nniSimulated
                       ? t("停止软件模拟并重新检测真实芯片。", "Stop software simulation and check for a real chip again.")
                       : t(
-                          "仅用于本机协议测试；模拟密钥不受真实硬件保护。",
-                          "For local protocol testing only; simulated keys are not protected by real hardware.",
+                          "启用模拟芯片参与心跳奖励，权重为真实芯片的 1/100。",
+                          "Enable a simulated chip to earn heartbeat rewards at 1/100 of the weight of a hardware chip.",
                         )
                   }
                 >

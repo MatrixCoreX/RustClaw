@@ -224,12 +224,12 @@ function messageForNniKey(key: string | null | undefined, lang: UiLanguage): str
     case "nni.device_status.ready":
       return copy(lang, "已检测到芯片，NNI 设备签名可用。", "A chip was detected, and NNI device signing is available.");
     case "nni.device_status.simulated":
-      return copy(lang, "软件模拟芯片正在运行，可用于本机协议测试。", "The software-simulated chip is running and can be used for local protocol testing.");
+      return copy(lang, "模拟芯片也可以参与心跳奖励。", "Simulated chips can also earn heartbeat rewards.");
     case "nni.device_status.simulated.next_step":
       return copy(
         lang,
-        "这是测试身份，不代表已连接真实芯片，也不具备硬件级密钥保护。远程节点仍可能拒绝未加入白名单的模拟公钥。",
-        "This is a test identity, not a real hardware chip, and it has no hardware key protection. Remote nodes may still reject a simulated public key that is not allowlisted.",
+        "奖励权重为真实芯片的 1/100。",
+        "A simulated chip has 1/100 of the reward weight of a hardware chip.",
       );
     case "nni.device_status.signature_chip_missing":
       return copy(
@@ -240,8 +240,8 @@ function messageForNniKey(key: string | null | undefined, lang: UiLanguage): str
     case "nni.device_status.signature_chip_missing.next_step":
       return copy(
         lang,
-        "正式参与网络原生智能需要带芯片的 MatrixAI 硬件；若只做本机协议测试，检测确认后可使用模拟芯片。",
-        "Production participation in Network Native Intelligence requires MatrixAI hardware with a chip. For local protocol testing only, simulation becomes available after detection is confirmed.",
+        "检测完成后可启用模拟芯片参与心跳奖励，权重为真实芯片的 1/100。",
+        "Once detection finishes, you can enable a simulated chip to earn heartbeat rewards at 1/100 of the weight of a hardware chip.",
       );
     case "nni.device_status.detection_unavailable":
       return copy(

@@ -167,7 +167,21 @@ test("renders NNI device messages from machine keys", () => {
       },
       "zh",
     ),
-    "软件模拟芯片正在运行，可用于本机协议测试。",
+    "模拟芯片也可以参与心跳奖励。",
+  );
+  assert.equal(
+    nniDeviceNextStep(
+      {
+        nni_available: true,
+        helper_available: true,
+        signature_chip_present: true,
+        simulated: true,
+        status: "simulated",
+        next_step_key: "nni.device_status.simulated.next_step",
+      },
+      "zh",
+    ),
+    "奖励权重为真实芯片的 1/100。",
   );
   assert.match(
     nniDeviceNextStep(
@@ -181,7 +195,7 @@ test("renders NNI device messages from machine keys", () => {
       },
       "en",
     ) || "",
-    /not a real hardware chip/,
+    /1\/100 of the reward weight of a hardware chip/,
   );
   assert.equal(
     nniDeviceNextStep(
@@ -194,7 +208,7 @@ test("renders NNI device messages from machine keys", () => {
       },
       "zh",
     ),
-    "正式参与网络原生智能需要带芯片的 MatrixAI 硬件；若只做本机协议测试，检测确认后可使用模拟芯片。",
+    "检测完成后可启用模拟芯片参与心跳奖励，权重为真实芯片的 1/100。",
   );
   assert.equal(
     nniDeviceMessage(
