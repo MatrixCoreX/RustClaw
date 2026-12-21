@@ -1388,7 +1388,8 @@ fn native_contract_repair_signal_with_context(
                 "array_index": "decimal_path_segment",
                 "slash": "literal_object_key_character",
                 "object_key_case": "preserved",
-                "examples": ["data.extra.items.0.name", "data.extra.fields./request", "error.details.structured_error.extra.error_code"],
+                "sibling_paths": ["data.output", "data.extra"],
+                "examples": ["data.output.structured_content.status", "data.extra.items.0.name", "data.extra.fields./request", "error.details.structured_error.extra.error_code"],
                 "bracket_notation": "rejected"
             }),
         );

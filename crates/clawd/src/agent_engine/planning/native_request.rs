@@ -106,7 +106,7 @@ pub(super) fn native_planner_request(
                 "shape": {
                     "type": "string",
                     "enum": ["free_text", "list", "object", "observed_object"],
-                    "description": "free_text preserves content including plain newline-separated identifiers. list adds ordinal numbers to every item; use it only when numbered presentation is allowed. For bare payload lines use free_text, content with the exact lines, omit inactive collections, and exact_item_count=0."
+                    "description": "Use free_text for ordinary facts, even multiple labels. Object shapes require a requested JSON object. free_text preserves content including plain newline-separated identifiers. list adds ordinal numbers to every item; use it only when numbered presentation is allowed. For bare payload lines use free_text, content with the exact lines, omit inactive collections, and exact_item_count=0."
                 },
                 "content": {
                     "type": "string",
@@ -183,7 +183,7 @@ pub(super) fn native_planner_request(
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": MAX_NATIVE_RESPONSE_SOURCE_PATH,
-                                "description": "selector=machine_dotted_json_path; success_roots=data,data.extra,data.output; failure_roots=status,error.code,error.message_key,error.retryable,error.details; array_index=decimal_path_segment; slash=literal_object_key_character; object_key_case=preserved; examples=data.extra.items.0.name,data.extra.fields./request,error.details.structured_error.extra.error_code; bracket_notation=unsupported"
+                                "description": "selector=machine_dotted_json_path; success_roots=data,data.extra,data.output; sibling_paths=data.output|data.extra; copy_one_exact_path; failure_roots=status,error.code,error.message_key,error.retryable,error.details; array_index=decimal_path_segment; slash=literal_object_key_character; object_key_case=preserved; examples=data.output.structured_content.status,data.extra.items.0.name,data.extra.fields./request,error.details.structured_error.extra.error_code; bracket_notation=unsupported"
                             }
                         },
                         "additionalProperties": false

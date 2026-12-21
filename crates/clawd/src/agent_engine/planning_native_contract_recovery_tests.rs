@@ -342,6 +342,7 @@ fn native_observed_path_schema_and_repair_explain_array_segments() {
         .expect("observed path description");
     assert!(path_description.contains("array_index=decimal_path_segment"));
     assert!(path_description.contains("data.extra.items.0.name"));
+    assert!(path_description.contains("data.output.structured_content.status"));
     assert!(path_description.contains("error.details.structured_error.extra.error_code"));
 
     for error_code in [
@@ -354,6 +355,10 @@ fn native_observed_path_schema_and_repair_explain_array_segments() {
             &observation["protocol_observation"]["argument_constraints"]["observed_fields[].path"];
         assert_eq!(constraint["selector"], "machine_dotted_json_path");
         assert_eq!(constraint["success_roots"][0], "data");
+        assert_eq!(
+            constraint["sibling_paths"],
+            json!(["data.output", "data.extra"])
+        );
         assert_eq!(constraint["failure_roots"][0], "status");
         assert_eq!(constraint["array_index"], "decimal_path_segment");
         assert_eq!(constraint["bracket_notation"], "rejected");
@@ -614,4 +619,50 @@ fn native_count_repair_tracks_shape_instead_of_rewritten_answer() {
             ..
         }
     ));
+}
+
+#[test]
+fn observed_response_requires_the_actual_branch_even_with_duplicate_leaf_names() {
+    let mut state = LoopState::default();
+    state.capability_results.push(CapabilityResultEnvelope::ok(
+        "mcp.fixture.lookup",
+        None,
+        json!({
+            "output": {"structured_content":{"status":"current"}},
+            "extra": {"status":"auxiliary"}
+        }),
+    ));
+    let project = |path: &str| {
+        let response = turn(
+            vec![respond_call(json!({
+                "shape":"observed_object","content":"","items":[],"fields":[],
+                "exact_item_count":0,"exact_field_count":1,
+                "observed_fields":[{"name":"result","capability":"mcp.fixture.lookup","path":path}]
+            }))],
+            "",
+        );
+        actions_from_native_turn_with_groups(
+            &response,
+            &callable_capabilities(),
+            &BTreeMap::new(),
+            Some(&state),
+        )
+    };
+    for (path, expected) in [
+        ("data.output.structured_content.status", "current"),
+        ("data.extra.status", "auxiliary"),
+    ] {
+        let actions = project(path).expect("exact path resolves");
+        let AgentAction::Respond { content } = &actions[0] else {
+            panic!("expected response");
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(content).unwrap(),
+            json!({"result": expected})
+        );
+    }
+    assert_eq!(
+        project("data.extra.output.structured_content.status").unwrap_err(),
+        "native_respond_observed_path_missing"
+    );
 }
