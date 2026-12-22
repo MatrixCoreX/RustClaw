@@ -216,16 +216,16 @@ fn interrupted_indexes(s: &Snapshot) -> Vec<usize> {
         .collect()
 }
 
-fn confirmed_snapshot(db: &Connection, task_id: &str, hash: &str) -> rusqlite::Result<bool> {
+fn confirmed_snapshot(db: &Connection, task_id: &str, hash: &str) -> anyhow::Result<bool> {
     if !exists(db, "channel_delivery_reconciliations")? {
         return Ok(false);
     }
-    db.query_row(
+    Ok(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM channel_delivery_reconciliations
         WHERE task_id=?1 AND operation='confirm_received' AND snapshot_digest=?2)",
         params![task_id, hash],
         |r| r.get(0),
-    )
+    )?)
 }
 
 fn digest(value: &impl Serialize) -> anyhow::Result<String> {
