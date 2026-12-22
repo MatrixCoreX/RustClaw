@@ -13,7 +13,7 @@ export function TaskDeliveryRecovery(props: { task: TaskQueryResponse; lang: Tas
   const delivery = raw as Record<string, unknown>;
   if (delivery.can_reconcile !== true || typeof delivery.snapshot_digest !== "string" || !props.onAction) return null;
   return <DeliveryActions {...props} onAction={props.onAction} digest={delivery.snapshot_digest}
-    unknown={Number(delivery.unknown_count) || 0} retryable={Number(delivery.retryable_count) || 0} />;
+    unknown={(Number(delivery.unknown_count) || 0) + (Number(delivery.unstarted_count) || 0)} retryable={Number(delivery.retryable_count) || 0} />;
 }
 
 function DeliveryActions({ task, lang, busy, onAction, digest, unknown, retryable }: {

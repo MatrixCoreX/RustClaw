@@ -16,7 +16,7 @@ const statusNames: Record<string, [string, string]> = {
   failed: ["失败", "Failed"], timeout: ["超时", "Timed out"], canceled: ["已取消", "Cancelled"],
   cancelled: ["已取消", "Cancelled"], waiting: ["等待中", "Waiting"], background: ["后台运行", "In background"],
   needs_user: ["等待用户", "Needs input"], delivered: ["已送达", "Delivered"], read: ["已读", "Read"],
-  accepted: ["已接收", "Accepted"], query_required: ["待核对", "Needs confirmation"],
+  accepted: ["已接收", "Accepted"], query_required: ["待核对", "Needs confirmation"], user_confirmed: ["本人已确认", "Confirmed by you"],
   preview_only: ["试跑结果", "Preview result"], disabled: ["已关闭通知", "Notifications off"],
 };
 

@@ -229,10 +229,37 @@ fn reuse_parent_child_graph(
 }
 
 fn child_structured_result_observation(merge: &Value) -> Option<Value> {
-    let results = merge
-        .pointer("/child_task_graph/nodes")
-        .and_then(Value::as_array)?
-        .iter()
+    let nodes = merge.pointer("/child_task_graph/nodes")?.as_array()?;
+    let mut preserved = Vec::new();
+    let mut unfinished = Vec::new();
+    let mut required_gap = false;
+    for node in nodes {
+        let result = &node["runtime"]["child_task_result"];
+        let id = node.get("child_task_id").and_then(Value::as_str);
+        if result["status"] == "succeeded" && id.is_some() {
+            preserved.extend(id);
+        } else {
+            unfinished.extend(id);
+            required_gap |= node
+                .get("required")
+                .or_else(|| result.get("required"))
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+        }
+    }
+    let status = if required_gap
+        || merge
+            .pointer("/parent_continuation/status")
+            .and_then(Value::as_str)
+            == Some("blocked")
+    {
+        "blocked"
+    } else if preserved.len() < nodes.len() {
+        "partial"
+    } else {
+        "completed"
+    };
+    let results = nodes.iter()
         .filter_map(|node| {
             let result = node.pointer("/runtime/child_task_result")?;
             let mut observation = json!({
@@ -240,7 +267,8 @@ fn child_structured_result_observation(merge: &Value) -> Option<Value> {
                 "child_task_ref": node.get("child_task_ref"),
                 "role": node.get("role"),
                 "status": result.get("status"),
-                "required": result.get("required"),
+                "required": node.get("required").or_else(||result.get("required")),
+                "retryable":result.get("retryable"),
                 "error_code": result.get("error_code"),
                 "evidence_refs": result.get("evidence_refs"),
                 "finding_refs": result.get("finding_refs"),
@@ -259,13 +287,15 @@ fn child_structured_result_observation(merge: &Value) -> Option<Value> {
             Some(observation)
         })
         .collect::<Vec<_>>();
-    (!results.is_empty()).then(|| {
+    (!nodes.is_empty()).then(|| {
         json!({
             "schema_version": 1,
             "observation_kind": "subagent_structured_results",
             "parent_task_id": merge.get("parent_task_id"),
             "instruction_authority": "none",
-            "status": "completed",
+            "status": status,
+            "preserve_completed":preserved,
+            "unfinished":unfinished,
             "results": results,
         })
     })

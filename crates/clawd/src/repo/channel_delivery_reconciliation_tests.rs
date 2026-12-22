@@ -570,3 +570,61 @@ fn an_active_send_cannot_be_reconciled_and_deletion_cleans_the_audit() {
         0
     );
 }
+
+fn interrupted_batch(db: &Connection, keep_accepted: bool) {
+    db.execute(
+        "DELETE FROM channel_delivery_receipts WHERE ?1=0 OR idempotency_key!='part-0'",
+        [keep_accepted],
+    )
+    .unwrap();
+    db.execute("DELETE FROM channel_delivery_dispatch_claims WHERE idempotency_key != 'parent' AND (?1=0 OR idempotency_key!='part-0')", [keep_accepted]).unwrap();
+    db.execute("UPDATE channel_delivery_dispatch_claims SET state='query_required' WHERE idempotency_key='parent'", []).unwrap();
+}
+
+#[test]
+fn interrupted_batch_requires_explicit_owner_decision_and_skips_accepted() {
+    let (state, id, identity) = fixture();
+    let mut db = state.core.db.get().unwrap();
+    interrupted_batch(&db, true);
+    let v = inspect(&db, &id, 10).unwrap();
+    assert_eq!(v["unstarted_count"], 1);
+    assert_eq!(v["can_reconcile"], true);
+    let mut retry = decision(&db, &id, Operation::RetryUnknown);
+    retry.confirmed_duplicate_risk = false;
+    assert!(reconcile(&mut db, &id, &identity, &retry, 10).is_err());
+    retry.confirmed_duplicate_risk = true;
+    let result = reconcile(&mut db, &id, &identity, &retry, 10).unwrap();
+    assert_eq!(result["changed_part_count"], 1);
+    assert_eq!(result["status"], "queued");
+    assert_eq!(inspect(&db, &id, 11).unwrap()["accepted_count"], 1);
+    assert!(part(&db, "part-1".into()).unwrap().receipt.is_none());
+    assert_eq!(
+        reconcile(&mut db, &id, &identity, &retry, 11).unwrap()["status"],
+        "already_recorded"
+    );
+}
+
+#[test]
+fn interrupted_batch_confirmation_does_not_invent_provider_receipts() {
+    let (state, id, identity) = fixture();
+    let mut db = state.core.db.get().unwrap();
+    interrupted_batch(&db, false);
+    let confirm = decision(&db, &id, Operation::ConfirmReceived);
+    let retry = decision(&db, &id, Operation::RetryUnknown);
+    assert_eq!(
+        reconcile(&mut db, &id, &identity, &confirm, 10).unwrap()["status"],
+        "confirmed"
+    );
+    let v = inspect(&db, &id, 11).unwrap();
+    assert_eq!(v["status"], "user_confirmed");
+    assert_eq!(v["can_reconcile"], false);
+    assert_eq!(v["accepted_count"], 0);
+    assert!(reconcile(&mut db, &id, &identity, &retry, 12).is_err());
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM channel_delivery_receipts", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap(),
+        0
+    );
+}

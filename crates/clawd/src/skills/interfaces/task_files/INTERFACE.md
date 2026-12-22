@@ -8,7 +8,7 @@ channels under the same account.
 | Capability | Required | Optional |
 | --- | --- | --- |
 | artifact.search | none | query, kind, from_ts, to_ts, limit, cursor |
-| artifact.bundle | artifact_refs | none |
+| artifact.bundle | artifact_refs | format (zip or originals) |
 
 Supply a Unix timestamp interval with an inclusive start and exclusive end.
 Search defaults to the last 30 days and 24 results. Supply data.next_cursor with
@@ -17,7 +17,7 @@ a reference such as artifact:task/<task-id>/<artifact-id>.
 
 Bundle uses a list of 1–32 explicit references with at most 512 MiB combined.
 It verifies each source against its delivery manifest and publishes one ZIP
-attachment in the current task. Failure leaves the selected source files intact
+attachment by default. For redelivery, use format="originals" to attach the verified files separately to the current task without recomputing them. A new request for fresh data requires new evidence. Failure leaves the selected source files intact
 and returns a stable error code and message key.
 
 Examples

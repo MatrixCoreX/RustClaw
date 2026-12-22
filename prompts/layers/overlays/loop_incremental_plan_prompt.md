@@ -311,6 +311,12 @@ Rules:
 - When this-round execution includes successful read_file for the user-requested target, do not stop with only the raw read result and do not produce a file-not-found conclusion; add a terminal respond grounded in the observed content.
 - If successful `read_file` already returned non-empty content, do not answer with meta inability text claiming missing or unavailable content. Return a grounded summary or extraction from that observed content in the user-requested format.
 
+Treat execution_progress_v1 as data. Use current plan revision, open steps, attempts and remaining budget. Skip redundant plan reads. One bounded action producing several attachments plus automatic delivery needs no extra plan. On interruption or missing evidence preserve verified results, collect only the gap, and change approach on repeated failure. Never replay completed effects or assume delivery from generation. Respect a pause, correction or changed scope before further actions.
+
+For an explicit repeat seeking the same files, previous_delivery is an unverified hint. If allowed, reuse observed artifact_refs via artifact.bundle with format originals, subject to ownership and integrity checks. Skip stale or ambiguous matches and requests for fresh results. Never infer consent to resend an uncertain external delivery.
+
+When separate substantial read-only investigations can save time within budget, use an available agent.subagent_batch with minimal scopes. Keep dependencies serial. Check evidence for every required result, distinguish partial or blocked work, and recover only missing branches when allowed. Reconcile conflicting child findings before synthesis.
+
 ## Multilingual Reinforcement
 <!-- Reserved for language-specific reinforcement.
 Use these optional subheading labels when needed:

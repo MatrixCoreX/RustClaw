@@ -51,3 +51,24 @@ fn child_business_receipt_lookalike_is_not_promoted_to_host_observation() {
         child_structured_result_observation(&json!({"child_task_graph":{"nodes":[]}})).is_none()
     );
 }
+
+#[test]
+fn failed_child_cannot_make_aggregate_complete_and_sibling_is_retained() {
+    let mut m = json!({"parent_task_id":"p","child_task_graph":{"nodes":[
+ {"child_task_id":"a","required":true,"runtime":{"child_task_result":{"status":"succeeded","evidence_refs":["step:1"]}}},
+ {"child_task_id":"b","required":true,"runtime":{"child_task_result":{"status":"failed","retryable":true}}}]}});
+    let observed = child_structured_result_observation(&m).unwrap();
+    assert_eq!(observed["status"], "blocked");
+    assert_eq!(observed["preserve_completed"], json!(["a"]));
+    assert_eq!(observed["unfinished"], json!(["b"]));
+    m["child_task_graph"]["nodes"][1]["required"] = json!(false);
+    assert_eq!(
+        child_structured_result_observation(&m).unwrap()["status"],
+        "partial"
+    );
+    m["child_task_graph"]["nodes"][1]["runtime"] = json!({});
+    assert_eq!(
+        child_structured_result_observation(&m).unwrap()["status"],
+        "partial"
+    );
+}

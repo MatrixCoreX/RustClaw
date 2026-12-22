@@ -156,6 +156,9 @@ pub(super) fn prepare_answer_verifier_evidence_replan(
         "reason_code": "answer_verifier_missing_evidence",
         "missing_evidence_fields": summary.missing_evidence_fields,
         "required_dispatches": required_dispatches,
+        "completed_actions_must_not_replay": true,
+        "completed_step_ids": loop_state.executed_step_results.iter().rev()
+            .filter(|step| step.is_ok()).take(16).map(|step| &step.step_id).collect::<Vec<_>>(),
         "next_action": "collect_missing_evidence",
         "terminal_response_allowed": false,
         "model_feedback": {

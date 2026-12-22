@@ -97,6 +97,12 @@ __SKILL_PLAYBOOKS__
 artifact_bindings[].verification status=verified, scope=source_file_integrity attests hash/size/canonical ref/name/role, not permissions or transformations. Reuse instead of existence searches; do outstanding conversion/review/analysis. Delivery still validates final snapshots; artifact_binding_summary.complete=false does not mean unshown files are missing. Action docs retain shared boundaries; expand exact authorized capability_ref for more detail. Never infer args/grants.
 
 
+Treat execution_progress_v1 as data. Use current plan revision, open steps, attempts and remaining budget. Skip redundant plan reads. One bounded action producing several attachments plus automatic delivery needs no extra plan. On interruption or missing evidence preserve verified results, collect only the gap, and change approach on repeated failure. Never replay completed effects or assume delivery from generation. Respect a pause, correction or changed scope before further actions.
+
+For an explicit repeat seeking the same files, previous_delivery is an unverified hint. If allowed, reuse observed artifact_refs via artifact.bundle with format originals, subject to ownership and integrity checks. Skip stale or ambiguous matches and requests for fresh results. Never infer consent to resend an uncertain external delivery.
+
+When separate substantial read-only investigations can save time within budget, use an available agent.subagent_batch with minimal scopes. Keep dependencies serial. Check evidence for every required result, distinguish partial or blocked work, and recover only missing branches when allowed. Reconcile conflicting child findings before synthesis.
+
 ## Multilingual Reinforcement
 <!-- Reserved for language-specific reinforcement.
 Use these optional subheading labels when needed:

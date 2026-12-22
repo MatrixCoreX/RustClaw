@@ -28,6 +28,8 @@ mod context_length_recovery;
 use context_length_recovery::{compact_text_to_token_budget, context_length_recovery_request};
 #[path = "planning/child_native_argument_fields.rs"]
 mod child_native_argument_fields;
+#[path = "planning/execution_brief.rs"]
+mod execution_brief;
 #[path = "planning/native_capability_tools.rs"]
 mod native_capability_tools;
 #[path = "planning/native_context_index.rs"]
@@ -86,7 +88,7 @@ struct NativeRepairProgress {
 
 impl NativeRepairProgress {
     fn from_loop_state(loop_state: &LoopState) -> Self {
-        let (stagnation_tolerance, max_repair_calls) = loop_state
+        let (stagnation_tolerance, remaining) = loop_state
             .task_budget_slice
             .as_ref()
             .map(|slice| {
@@ -95,7 +97,11 @@ impl NativeRepairProgress {
                     slice.remaining_units().model_turns,
                 )
             })
-            .unwrap_or((3, u64::MAX));
+            .unwrap_or((2, u64::MAX));
+        // Even distinct malformed turns must leave budget for actual work.
+        // A single remaining turn can still repair a terminal answer.
+        let repair_window = remaining.saturating_sub(u64::from(remaining > 1));
+        let max_repair_calls = repair_window.min(u64::from(stagnation_tolerance) + 1);
         Self {
             seen_digests: BTreeSet::new(),
             consecutive_stagnant: 0,
@@ -396,6 +402,7 @@ pub(super) async fn plan_round_actions(
             ("__RECENT_ASSISTANT_REPLIES__", &recent_assistant_replies),
         ],
     );
+    execution_brief::append(&mut native_user_prompt, state, task, loop_state);
     // A material result must return control to the planner. Give it the
     // host's current validation verdict, including on the first resumed turn.
     if let Some(handoff) = verified_change_handoff(loop_state) {

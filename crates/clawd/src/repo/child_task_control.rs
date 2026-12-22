@@ -304,6 +304,18 @@ fn record_parent_retry(
     let object = parent_result
         .as_object_mut()
         .ok_or_else(|| anyhow::anyhow!("parent_result_invalid"))?;
+    // Serialized by the parent write transaction. A repeated click or stale
+    // client must roll back its provisional child and any graph changes.
+    if object
+        .get("superseded_child_task_ids")
+        .and_then(Value::as_array)
+        .is_some_and(|ids| {
+            ids.iter()
+                .any(|id| id.as_str() == Some(previous_child_task_id))
+        })
+    {
+        anyhow::bail!("child_task_not_retryable");
+    }
     append_unique_string(object, "child_task_ids", child_task_id);
     append_unique_string(object, "superseded_child_task_ids", previous_child_task_id);
     let retries = object

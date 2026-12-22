@@ -400,7 +400,16 @@ pub(super) async fn run_readonly_child_agent_loop(
         return Ok(result);
     }
     let result = parse_child_loop_result(raw_result, role, &context_refs, &result_contract);
-    finalize_inline_child_success(state, &child_task, &child_payload, &result)?;
+    if result["status"] == "completed" {
+        finalize_inline_child_success(state, &child_task, &child_payload, &result)?;
+    } else {
+        let code = match result["error_code"].as_str() {
+            Some("subagent_child_json_parse_failed") => "subagent_child_json_parse_failed",
+            Some("subagent_child_result_contract_invalid") => "subagent_child_result_contract_invalid",
+            _ => "subagent_child_result_incomplete",
+        };
+        finalize_inline_child_failure(state, &child_task, &child_payload, &result, code);
+    }
     Ok(result)
 }
 

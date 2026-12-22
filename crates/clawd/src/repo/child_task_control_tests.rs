@@ -308,7 +308,9 @@ fn failed_graph_child_retry_rewires_dependencies_to_replacement() {
         child_task_id,
         "retry the failed graph node",
     );
-    assert!(matches!(rejected, Err(error) if error.is::<crate::repo::task_admission::TaskQueueFull>()));
+    assert!(
+        matches!(rejected, Err(error) if error.is::<crate::repo::task_admission::TaskQueueFull>())
+    );
     state.worker.queue_limit = 2;
     let update = retry_child_task_with_revised_goal(
         &state,
@@ -632,4 +634,13 @@ fn child_stop_all_and_close_are_parent_scoped_and_idempotent() {
     )
     .expect("repeat close")
     .is_some());
+}
+
+#[test]
+fn duplicate_child_revision_never_appends_a_second_job() {
+    let mut s = serde_json::json!({});
+    super::record_parent_retry(&mut s, "old", "new", 1).unwrap();
+    let before = s.clone();
+    assert!(super::record_parent_retry(&mut s, "old", "duplicate", 1).is_err());
+    assert_eq!(s, before);
 }

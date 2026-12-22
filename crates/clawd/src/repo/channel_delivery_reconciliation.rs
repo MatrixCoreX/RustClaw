@@ -194,6 +194,40 @@ fn unknown(part: &Part, now: i64) -> bool {
         .as_ref()
         .is_some_and(|c| c.state == "query_required" || c.state == "dispatching")
 }
+// A worker can stop after reserving the aggregate but before claiming any
+// remaining part. Never treat lack of a child receipt as proof of rejection.
+fn interrupted_indexes(s: &Snapshot) -> Vec<usize> {
+    if s.parent.receipt.is_some()
+        || !s
+            .parent
+            .claim
+            .as_ref()
+            .is_some_and(|c| c.state == "query_required")
+        || s.parts.iter().any(|p| {
+            p.key == s.parent.key || (!accepted(p) && (p.claim.is_some() || p.receipt.is_some()))
+        })
+    {
+        return Vec::new();
+    }
+    s.parts
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| (!accepted(p)).then_some(i))
+        .collect()
+}
+
+fn confirmed_snapshot(db: &Connection, task_id: &str, hash: &str) -> rusqlite::Result<bool> {
+    if !exists(db, "channel_delivery_reconciliations")? {
+        return Ok(false);
+    }
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM channel_delivery_reconciliations
+        WHERE task_id=?1 AND operation='confirm_received' AND snapshot_digest=?2)",
+        params![task_id, hash],
+        |r| r.get(0),
+    )
+}
+
 fn digest(value: &impl Serialize) -> anyhow::Result<String> {
     Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(value)?)))
 }
@@ -284,7 +318,12 @@ fn inspect_snapshot(db: &Connection, task_id: &str, now: i64) -> anyhow::Result<
     let retryable_count = s.parts.iter().filter(|p| retryable(p)).count();
     let in_progress = active(&s.parent, now) || s.parts.iter().any(|p| active(p, now));
     let user_confirmed=exists(db,"channel_delivery_reconciliations")? && db.query_row("SELECT 1 FROM channel_delivery_reconciliations WHERE task_id=?1 AND operation='confirm_received' LIMIT 1",[task_id], |_|Ok(())).optional()?.is_some();
-    let status = if in_progress {
+    let unstarted_count = interrupted_indexes(&s).len();
+    let hash = digest(&s)?;
+    let acknowledged = unstarted_count > 0 && confirmed_snapshot(db, task_id, &hash)?;
+    let status = if acknowledged {
+        "user_confirmed"
+    } else if in_progress {
         "in_progress"
     } else if unknown_count > 0 || (unknown(&s.parent, now) && accepted_count < count) {
         "query_required"
@@ -303,8 +342,9 @@ fn inspect_snapshot(db: &Connection, task_id: &str, now: i64) -> anyhow::Result<
     };
     Ok(
         json!({"schema_version":1,"status":status,"part_count":count,"accepted_count":accepted_count,
-        "unknown_count":unknown_count,"retryable_count":retryable_count,"can_reconcile":!in_progress && (unknown_count>0 || retryable_count>0),
-        "snapshot_digest":digest(&s)?,"provider_query":"callback_only_or_unsupported","user_confirmation_recorded":user_confirmed,
+        "unknown_count":unknown_count,"retryable_count":retryable_count,"unstarted_count":unstarted_count,
+        "can_reconcile":!in_progress && !acknowledged && (unknown_count>0 || retryable_count>0 || unstarted_count>0),
+        "snapshot_digest":hash,"provider_query":"callback_only_or_unsupported","user_confirmation_recorded":user_confirmed,
         "parts":s.parts.iter().enumerate().map(|(i,p)| json!({"part_index":i,"status":if accepted(p){"accepted"}else if unknown(p,now){"unknown"}else if active(p,now){"in_progress"}else if p.receipt.is_none(){"pending"}else{"failed"},"retryable":retryable(p)})).collect::<Vec<_>>() }),
     )
 }
@@ -404,8 +444,15 @@ pub(crate) fn reconcile(
     if active(&s.parent, now) || s.parts.iter().any(|p| active(p, now)) {
         anyhow::bail!("delivery_dispatch_active");
     }
-    let mut changed = 0;
-    let mut changed_indexes = Vec::new();
+    let mut changed_indexes = interrupted_indexes(&s);
+    let interrupted = !changed_indexes.is_empty();
+    if interrupted
+        && (decision.operation == Operation::RetryFailed
+            || confirmed_snapshot(&tx, task_id, &decision.snapshot_digest)?)
+    {
+        anyhow::bail!("delivery_no_eligible_parts");
+    }
+    let mut changed = changed_indexes.len();
     for (index, p) in s.parts.iter().enumerate() {
         let eligible = match decision.operation {
             Operation::RetryFailed => retryable(p),
@@ -443,7 +490,8 @@ pub(crate) fn reconcile(
     }
     // Re-enter the existing aggregate lease; accepted children are skipped there.
     let multipart = !s.parts.iter().any(|p| p.key == s.parent.key);
-    if multipart {
+    let acknowledge_batch = interrupted && decision.operation == Operation::ConfirmReceived;
+    if multipart && !acknowledge_batch {
         let mut parent = receipt_for(&s.parent, now)?;
         parent.retryable = true;
         parent.status = ChannelDeliveryStatus::Failed;
@@ -452,10 +500,16 @@ pub(crate) fn reconcile(
         parent.diagnostic_id = Some(format!("delivery:{}", decision.decision_id));
         save_receipt(&tx, &parent)?;
     }
-    tx.execute("UPDATE channel_delivery_dispatch_claims SET state='receipt_recorded',lease_token=NULL,lease_expires_at_ts=0 WHERE idempotency_key=?1",[&s.parent.key])?;
+    if !acknowledge_batch {
+        tx.execute("UPDATE channel_delivery_dispatch_claims SET state='receipt_recorded',lease_token=NULL,lease_expires_at_ts=0 WHERE idempotency_key=?1",[&s.parent.key])?;
+    }
     let scheduled = scheduled_outbox_owned(&tx, task_id)?;
-    let confirmed = scheduled && !multipart && decision.operation == Operation::ConfirmReceived;
+    let confirmed = acknowledge_batch
+        || (scheduled && !multipart && decision.operation == Operation::ConfirmReceived);
     if confirmed {
+        if acknowledge_batch && scheduled {
+            tx.execute("UPDATE scheduled_job_runs SET result_json=json_set(result_json,'$.notification.delivery_status','user_confirmed') WHERE task_id=?1", [task_id])?;
+        }
         tx.execute(
             "UPDATE channel_terminal_delivery_outbox SET state='completed',lease_token=NULL,
                 lease_expires_at_ts=0,last_error_code=NULL,updated_at_ts=?2 WHERE task_id=?1",

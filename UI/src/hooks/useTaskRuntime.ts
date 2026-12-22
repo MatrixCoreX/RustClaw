@@ -546,7 +546,7 @@ export function useTaskRuntime({
   };
 
   const controlSubagentById = async (
-    control: "steer" | "pause" | "resume" | "stop" | "stop_all" | "close",
+    control: "steer" | "pause" | "resume" | "stop" | "stop_all" | "close" | "retry",
     parentTaskId: string,
     childTaskId?: string,
     userMessage?: string,
@@ -568,7 +568,11 @@ export function useTaskRuntime({
         task_id: normalizedChildId,
         idempotency_key: idempotencyKey,
       };
-      if (control === "steer") {
+      if (control === "retry") {
+        if (!userMessage?.trim()) return;
+        path = "/v1/tasks/retry-child-by-task-id";
+        payload = {parent_task_id: normalizedParentId, child_task_id: normalizedChildId, revised_goal: userMessage.trim()};
+      } else if (control === "steer") {
         payload = {
           task_id: normalizedChildId,
           resume_reason: "subagent_steered",
@@ -600,12 +604,14 @@ export function useTaskRuntime({
       });
       const body = (await res.json()) as ApiResponse<Record<string, unknown>>;
       if (!isCurrentScope()) return;
-      if (!res.ok || !body.ok) {
+      if (!res.ok || !body.ok || (control === "retry" && body.data?.status !== "child_task_retry_queued")) {
         throw new Error(body.error || `subagent_control_http_${res.status}`);
       }
       attempt.accepted();
       setTaskControlMessage(
-        control === "stop_all"
+        control === "retry"
+          ? t("这个子任务已重新排队，其他子任务的结果保留。", "This child is queued again. Other results are retained.")
+          : control === "stop_all"
           ? t("已停止这个任务仍在运行的并行项。", "Active parallel items for this task were stopped.")
           : control === "close"
             ? t("已从活动视图关闭该并行项，历史记录仍会保留。", "The item was closed from the active view and its history was kept.")

@@ -152,3 +152,49 @@ fn bundle_writes_one_zip_with_verified_immutable_contents() {
         "task_files_reference_unavailable"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn originals_keep_distinct_files_and_reject_changed_content() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let prior = Uuid::new_v4().to_string();
+    let target = Uuid::new_v4().to_string();
+    let files = vec![
+        (
+            prior.clone(),
+            manifest(&prior, "a_first", "clip.mp4", b"abc"),
+        ),
+        (
+            prior.clone(),
+            manifest(&prior, "a_second", "next.mp4", b"xyz"),
+        ),
+    ];
+    for ((_, file), body) in files.iter().zip([b"abc", b"xyz"]) {
+        let src =
+            crate::task_artifacts::delivery_artifact_path(&path, &prior, &file.id, &file.filename);
+        crate::secure_workspace_fs::atomic_create_workspace_file(&path, &src, body).unwrap();
+    }
+    let result = originals(&path, &path, &target, &files).unwrap();
+    let raw = crate::task_artifacts::materialize_scoped_task_artifacts(
+        &path,
+        &path,
+        &target,
+        &result.to_string(),
+    )
+    .unwrap();
+    let parsed: Value = serde_json::from_str(&raw).unwrap();
+    let outputs = manifests_from_result(Some(&parsed));
+    assert_eq!(outputs.len(), 2);
+    for (_, source) in &files {
+        assert!(outputs.iter().any(|m| m.sha256 == source.sha256
+            && m.filename == source.filename
+            && m.artifact_ref != source.artifact_ref));
+    }
+    let src = crate::task_artifacts::delivery_artifact_path(&path, &prior, "a_second", "next.mp4");
+    std::fs::write(src, b"bad").unwrap();
+    assert_eq!(
+        originals(&path, &path, &target, &files).unwrap_err().0,
+        "task_files_reference_unavailable"
+    );
+}

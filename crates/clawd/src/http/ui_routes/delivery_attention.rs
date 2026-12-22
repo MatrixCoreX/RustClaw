@@ -21,7 +21,8 @@ fn delivery_attention_action(code: Option<&str>, status: &str) -> &'static str {
             "channel.provider.unknown"
             | "channel.provider.transport"
             | "channel.provider.invalid_response"
-            | "channel_delivery_part_query_required",
+            | "channel_delivery_part_query_required"
+            | "channel_delivery_confirmation_required",
         ) => "verify_receipt",
         Some("channel.provider.not_accepted") => "review_result",
         _ if status == "query_required" => "verify_receipt",
@@ -100,6 +101,7 @@ async fn delivery_attention(
 #[test]
 fn delivery_attention_includes_only_current_owner_and_unresolved_failures() -> rusqlite::Result<()>
 {
+    assert_eq!(delivery_attention_action(Some("channel_delivery_confirmation_required"), "failed"), "verify_receipt");
     let db = rusqlite::Connection::open_in_memory()?;
     db.execute_batch(
         "CREATE TABLE tasks(task_id TEXT,channel TEXT,status TEXT,principal_id TEXT,user_key TEXT);

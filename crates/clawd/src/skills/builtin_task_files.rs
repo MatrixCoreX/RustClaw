@@ -81,6 +81,16 @@ pub(crate) async fn execute(
         let owner = crate::repo::auth::resolve_auth_identity_on_connection(&db, key)
             .map_err(|_| error("task_files_store_unavailable"))?
             .ok_or_else(|| error("task_files_auth_required"))?;
+        let originals_requested = if operation == "bundle" {
+            match args.remove("format") {
+                None => false,
+                Some(Value::String(v)) if v == "zip" => false,
+                Some(Value::String(v)) if v == "originals" => true,
+                _ => return Err(error("task_files_invalid_args")),
+            }
+        } else {
+            false
+        };
         let args = Value::Object(args);
         let result = match operation.as_str() {
             "search" => {
@@ -99,7 +109,8 @@ pub(crate) async fn execute(
                     serde_json::from_value(args).map_err(|_| error("task_files_invalid_args"))?;
                 let files = resolve_bundle(&db, &owner.principal_id, request)?;
                 drop(db);
-                pack(
+                let publish = if originals_requested { originals } else { pack };
+                publish(
                     state.skill_rt.files_root(),
                     &state.skill_rt.workspace_root,
                     &task.task_id,
@@ -286,6 +297,57 @@ fn resolve_bundle(
         files.push((task_id.to_owned(), manifest));
     }
     Ok(files)
+}
+
+fn originals(
+    workspace: &Path,
+    delivery: &Path,
+    task: &str,
+    files: &[(String, TaskArtifactManifest)],
+) -> Result<Value, FileError> {
+    let task = Uuid::parse_str(task).map_err(|_| error("task_files_task_invalid"))?;
+    let base = claw_core::workspace_state::workspace_artifacts_root(workspace)
+        .join("skill-invocations")
+        .join(task.to_string())
+        .join(TOOL_NAME)
+        .join(Uuid::new_v4().to_string());
+    let root = delivery
+        .canonicalize()
+        .map_err(|_| error("task_files_reference_unavailable"))?;
+    let mut artifacts = Vec::new();
+    let mut created: Vec<std::path::PathBuf> = Vec::new();
+    for (index, (prior, file)) in files.iter().enumerate() {
+        let filename = crate::task_artifacts::safe_filename(&file.filename);
+        let path = base.join(format!("{index:02}")).join(&filename);
+        let outcome =
+            crate::secure_workspace_fs::create_workspace_stream_with(workspace, &path, |output| {
+                let source = validated_delivery_artifact_path(&root, prior, file)
+                    .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+                let input = crate::secure_workspace_fs::open_workspace_file(&root, &source)?;
+                copy_verified(input, output, file)
+            });
+        if let Err(err) = outcome {
+            for written in &created {
+                let _ = crate::secure_workspace_fs::remove_workspace_file(workspace, written);
+            }
+            return Err(match err.kind() {
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidData => {
+                    error("task_files_reference_unavailable")
+                }
+                _ => error("task_files_bundle_write_failed"),
+            });
+        }
+        artifacts.push(
+            json!({"path":path,"filename":filename,"mime_type":file.mime_type,
+            "size_bytes":file.size_bytes,"sha256":file.sha256}),
+        );
+        created.push(path);
+    }
+    Ok(
+        json!({"schema_version":1,"source":TOOL_NAME,"status":"ok","action":"bundle",
+        "extra":{"delivery":{"deliver_to_user":true,"intent":"artifact"},
+        "format":"originals","artifacts":artifacts,"file_count":files.len(),"verified_sources":true}}),
+    )
 }
 
 fn pack(

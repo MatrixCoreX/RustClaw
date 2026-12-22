@@ -9,7 +9,7 @@ bounded search using the returned cursor and the same filters.
 
 Use artifact.bundle with artifact_refs when the user asks to package or
 deliver files together. Select exact references from observed results.
-Bundle publishes a ZIP attachment in the current task, with a limit of
+Use format originals to return individual files unchanged, or format zip (default) for one archive. Both publish attachments in the current task with a limit of
 32 selected files and 512 MiB. Prefer artifact.search over directory search
 when the request refers to deliveries from earlier tasks.
 

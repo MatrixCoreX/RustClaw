@@ -397,6 +397,10 @@ fn retrieve_indexed_memories_with_project_ref(
         .min()
         .unwrap_or(newest_ts);
 
+    let lowered = principal_id
+        .as_deref()
+        .and_then(|owner| refinement::lowered_ids(&db, owner, crate::now_ts_u64() as i64).ok())
+        .unwrap_or_default();
     let mut scored = merged
         .drain(..)
         .map(|row| {
@@ -441,7 +445,12 @@ fn retrieve_indexed_memories_with_project_ref(
                 + (row.salience.clamp(0.0, 1.0) * 0.12)
                 + recency
                 + success_bonus
-                + trigger_bonus;
+                + trigger_bonus
+                - if row.source_kind != RETRIEVAL_SOURCE_KB_DOC && lowered.contains(&row.id) {
+                    0.18
+                } else {
+                    0.0
+                };
             let has_relevance_evidence = has_term_overlap(&row.search_text, &keywords)
                 || vector >= KNOWLEDGE_DOC_VECTOR_MIN_SCORE;
             let project_eligible = project_recall_allowed(
@@ -471,6 +480,12 @@ fn retrieve_indexed_memories_with_project_ref(
         b.1.score
             .partial_cmp(&a.1.score)
             .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                a.1.retrieval_hit
+                    .as_ref()
+                    .map(|h| &h.evidence_id)
+                    .cmp(&b.1.retrieval_hit.as_ref().map(|h| &h.evidence_id))
+            })
     });
 
     let mut seen = HashSet::new();
@@ -1634,49 +1649,16 @@ fn kb_ann_generation_available(
     Ok(true)
 }
 
+#[path = "retrieval_refinement.rs"]
+mod refinement;
+
 fn fetch_kb_fts_candidates(
     db: &Connection,
     user_key: &str,
     prompt: &str,
     limit: usize,
 ) -> anyhow::Result<Vec<RetrievalRow>> {
-    if !fts_table_exists(db)? {
-        return Ok(Vec::new());
-    }
-    if !sqlite_table_exists(db, "kb_namespaces")? {
-        return Ok(Vec::new());
-    }
-    let query = build_fts_query(prompt);
-    if query.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut stmt = db.prepare(
-        "SELECT i.id, i.source_kind, i.memory_kind, i.role, i.search_text,
-                i.vector_json, i.embedding_model, i.embedding_dims,
-                i.embedding_version, i.metadata_json, i.salience,
-                i.success_state, COALESCE(i.updated_at_ts, i.created_at_ts, 0),
-                n.revision
-         FROM memory_retrieval_index_fts f
-         JOIN memory_retrieval_index i ON i.id = f.rowid
-         JOIN kb_namespaces n
-           ON n.owner_user_key = i.user_key
-          AND substr(i.source_ref, 1, length(
-                'kb:' || n.owner_user_key || ':' || n.namespace || ':'
-              )) = 'kb:' || n.owner_user_key || ':' || n.namespace || ':'
-         WHERE i.source_kind = ?1 AND COALESCE(i.user_key, '') = ?2
-           AND f.memory_retrieval_index_fts MATCH ?3
-         LIMIT ?4",
-    )?;
-    let rows = stmt.query_map(
-        params![
-            RETRIEVAL_SOURCE_KB_DOC,
-            user_key,
-            query,
-            limit.clamp(2, 64) as i64
-        ],
-        map_kb_retrieval_row,
-    )?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    refinement::knowledge_matches(db, user_key, prompt, limit)
 }
 
 fn map_retrieval_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RetrievalRow> {

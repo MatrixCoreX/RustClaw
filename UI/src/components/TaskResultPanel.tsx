@@ -84,7 +84,7 @@ export interface TaskResultPanelProps {
   ) => unknown | Promise<unknown>;
   onControlTask: (control: "pause" | "resume", taskId: string) => unknown | Promise<unknown>;
   onControlSubagent: (
-    control: "steer" | "pause" | "resume" | "stop" | "stop_all" | "close",
+    control: "steer" | "pause" | "resume" | "stop" | "stop_all" | "close" | "retry",
     parentTaskId: string,
     childTaskId?: string,
     userMessage?: string,
@@ -153,9 +153,11 @@ function SubagentPanel({
   onViewTask: TaskResultPanelProps["onViewTask"];
 }) {
   const [steerDrafts, setSteerDrafts] = useState<Record<string, string>>({});
+  const failures = view.done.filter(n => ["failed","timeout","timed_out"].includes(n.resultStatus ?? "")).length;
+  const canceled = view.done.filter(n => ["canceled","cancelled"].includes(n.resultStatus ?? "")).length;
   const groups: Array<{ key: string; title: string; nodes: SubagentNodeView[] }> = [
     { key: "active", title: t("正在处理", "Active"), nodes: view.active },
-    { key: "done", title: t("已完成", "Done"), nodes: view.done },
+    { key: "done", title: t("已结束", "Finished"), nodes: view.done },
   ];
   const confirmStop = (label: string) => window.confirm(
     t(`确定停止${label}吗？已完成的工作会保留。`, `Stop ${label}? Completed work will be kept.`),
@@ -168,7 +170,10 @@ function SubagentPanel({
           <div>
             <p className="font-semibold">{t("并行任务", "Subagents")}</p>
             <p className="mt-1 text-xs text-white/65">
-              {t(
+              {failures + canceled > 0 ? t(
+                `正在处理 ${view.active.length} 项，已完成 ${view.done.length - failures - canceled} 项，失败 ${failures} 项，取消 ${canceled} 项。`,
+                `${view.active.length} active, ${view.done.length - failures - canceled} done, ${failures} failed, ${canceled} cancelled.`
+              ) : t(
                 `正在处理 ${view.active.length} 项，已完成 ${view.done.length} 项。`,
                 `${view.active.length} active, ${view.done.length} done.`,
               )}
@@ -229,6 +234,24 @@ function SubagentPanel({
                           {t("打开", "Open")}
                         </button>
                       </div>
+                      {node.usage && <p className="mt-2 text-xs opacity-80">
+                        {t(`模型 ${node.usage.turns} 次 · 工具 ${node.usage.calls} 次 · 证据 ${node.usage.evidence} 条`,
+                          `${node.usage.turns} model calls · ${node.usage.calls} tool calls · ${node.usage.evidence} evidence items`)}
+                        {" · "}{node.usage.tokens} tokens
+                      </p>}
+                      {node.retryEligible && <div className="mt-2 flex flex-wrap gap-2">
+                        <input className="theme-input min-w-0 flex-1 px-2 py-1 text-sm" maxLength={8000}
+                          aria-label={t("调整子任务目标", "Revise child goal")} placeholder={t("填写调整后的目标", "Enter a revised goal")}
+                          value={steerDrafts[targetKey] ?? ""} onChange={event => {
+                            const value = event.currentTarget.value;
+                            setSteerDrafts(prev => ({...prev, [targetKey]: value}));
+                          }} />
+                        <button type="button" className="theme-secondary-btn px-2 py-1 text-xs"
+                          disabled={!steerDrafts[targetKey]?.trim() || !!submittingId}
+                          onClick={() => void onControl("retry", view.parentTaskId, targetKey, steerDrafts[targetKey].trim())}>
+                          {t("单独重试", "Retry child")}
+                        </button>
+                      </div>}
                       {group.key === "active" ? (
                         <>
                           <div className="mt-2 flex flex-wrap gap-1.5">

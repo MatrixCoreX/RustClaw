@@ -120,6 +120,9 @@ export interface SubagentNodeView {
   waitingReason?: string;
   permissionProfile?: string;
   closedAt?: string;
+  retryEligible?: boolean;
+  resultStatus?: string;
+  usage?: { turns: number; calls: number; tokens: number; evidence: number };
   raw: Record<string, unknown>;
 }
 
@@ -407,7 +410,18 @@ export function buildSubagentPanelView(result: TaskQueryResponse): SubagentPanel
         const childTaskId = primitiveKeyValue(node.child_task_id);
         if (!childTaskId) return [];
         const runtime = asRecord(node.runtime);
+        const receipt = asRecord(runtime?.child_task_result);
+        const cost = asRecord(receipt?.budget_consumed);
+        const resultStatus = primitiveKeyValue(receipt?.status) ?? primitiveKeyValue(node.execution_state);
         return [{
+          resultStatus,
+          retryEligible: parentTaskId === result.task_id && ["queued", "running"].includes(result.status)
+            && ["failed","timeout","timed_out","canceled","cancelled"].includes(resultStatus ?? "")
+            && node.thread_state !== "closed" && runtime?.can_retry !== false,
+          usage: cost ? {
+            turns: finiteNumber(cost.model_turns) ?? 0, calls: finiteNumber(cost.tool_calls) ?? 0,
+            tokens: finiteNumber(cost.tokens) ?? 0, evidence: Array.isArray(receipt?.evidence_refs) ? receipt.evidence_refs.length : 0,
+          } : undefined,
           childTaskId,
           role: primitiveKeyValue(node.role) ?? "worker",
           required: node.required === true,
@@ -426,15 +440,16 @@ export function buildSubagentPanelView(result: TaskQueryResponse): SubagentPanel
       })
     : [];
   if (nodes.length === 0) return null;
-  const doneStates = new Set(["done", "closed"]);
+  const terminal = (node: SubagentNodeView) => ["done","closed"].includes(node.threadState)
+    || ["succeeded","failed","timeout","timed_out","canceled","cancelled"].includes(node.resultStatus ?? "");
   return {
     parentTaskId,
     status: primitiveKeyValue(graph.status) ?? "active",
     sessionOpenCapacity: finiteNumber(graph.session_open_capacity),
     sessionOpenCount: finiteNumber(graph.session_open_count),
     mainAgentCounted: graph.main_agent_counted === true,
-    active: nodes.filter((node) => !doneStates.has(node.threadState)),
-    done: nodes.filter((node) => doneStates.has(node.threadState)),
+    active: nodes.filter((node) => !terminal(node)),
+    done: nodes.filter((node) => terminal(node)),
     raw: graph,
   };
 }

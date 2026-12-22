@@ -285,9 +285,21 @@ pub(crate) fn current_fact_projection_sql(db: &Connection) -> anyhow::Result<Str
     } else {
         "f.user_key = i.user_key"
     };
+    let has_validity: bool = db.query_row(
+        "SELECT count(*)=3 FROM pragma_table_info('memory_facts')
+         WHERE name IN ('valid_from_ts','valid_to_ts','deleted_at_ts')",
+        [],
+        |r| r.get(0),
+    )?;
+    let validity = if has_validity {
+        "f.deleted_at_ts IS NOT NULL OR f.valid_from_ts>CAST(strftime('%s','now') AS INTEGER)
+         OR f.valid_to_ts<=CAST(strftime('%s','now') AS INTEGER) OR"
+    } else {
+        ""
+    };
     let inactive_fact = format!(
         "i.source_kind = '{fact_source}' AND {identity_match}
-              AND (f.status <> '{active}' OR
+              AND ({validity} f.status <> '{active}' OR
                 (f.expires_at_ts IS NOT NULL
                  AND f.expires_at_ts <= CAST(strftime('%s', 'now') AS INTEGER)))",
         fact_source = super::RETRIEVAL_SOURCE_MEMORY_FACT,

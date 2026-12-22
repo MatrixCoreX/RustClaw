@@ -208,3 +208,21 @@ test("shows a partial trace notice and offers more events within the task", () =
   assert.match(html, /显示更多事件/);
   assert.doesNotMatch(renderToStaticMarkup(<TaskResultPanel {...props()} />), /仅显示部分记录/);
 });
+
+test("failed child has separate recovery and measured cost while the parent is active", () => {
+  const base = props();
+  base.taskResult = {
+    task_id: "main", status: "running", result_json: {
+      child_task_graph: {parent_task_id: "main", nodes: [{
+        child_task_id: "child-a", role: "reviewer", thread_state: "done", execution_state: "failed",
+        runtime: {child_task_result: {status:"failed", budget_consumed: {model_turns: 3, tool_calls: 4, tokens: 700}, evidence_refs: ["step:1"]}},
+      }]},
+    },
+  };
+  const view = () => renderToStaticMarkup(<TaskResultPanel {...base} />);
+  assert.match(view(), /单独重试/);
+  assert.match(view(), /700/);
+  assert.match(view(), /失败 1 项/);
+  base.taskResult.status = "failed";
+  assert.doesNotMatch(view(), /单独重试/);
+});
