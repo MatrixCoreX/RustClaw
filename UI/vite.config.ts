@@ -2,7 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig, loadEnv} from 'vite';
+import {defineConfig} from 'vite';
 import {computeUiBuildFingerprint} from './build-inputs.mjs';
 
 function productIdentityConfig(): {configPath: string; displayName: string} {
@@ -37,14 +37,12 @@ function uiSourceVersion(identityConfigPath: string): string {
   return computeUiBuildFingerprint(__dirname, identityConfigPath).slice(0, 12);
 }
 
-export default defineConfig(({mode}) => {
-  const env = loadEnv(mode, '.', '');
+export default defineConfig(() => {
   const identity = productIdentityConfig();
   const uiVersion = uiSourceVersion(identity.configPath);
   return {
     plugins: [react(), tailwindcss()],
     define: {
-      'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
       __APP_DISPLAY_NAME__: JSON.stringify(identity.displayName),
       __APP_UI_VERSION__: JSON.stringify(uiVersion),
     },

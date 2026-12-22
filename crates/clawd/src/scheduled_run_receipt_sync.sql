@@ -8,7 +8,15 @@ CREATE VIEW scheduled_run_final_receipt AS
 SELECT r.task_id, json_patch(r.result_json, json_object('notification', json_object(
     'accepted', json(CASE WHEN c.status = 'failed' THEN 'false' ELSE 'true' END),
     'delivered', json(CASE WHEN c.status IN ('delivered','read') THEN 'true' ELSE 'false' END),
-    'delivery_status', c.status, 'delivery_id', c.delivery_id,
+    -- Preserve the provider receipt. An indeterminate send is not proof of rejection.
+    -- Keep this projection aligned with ambiguous_receipt in channel_delivery_reconciliation.
+    'delivery_status', CASE
+      WHEN c.status = 'failed' AND json_extract(c.receipt_json,'$.error_code') IN (
+        'channel.provider.transport','channel.provider.invalid_response',
+        'channel.provider.unknown','channel_delivery_part_query_required'
+      ) THEN 'query_required'
+      ELSE c.status END,
+    'delivery_id', c.delivery_id,
     'diagnostic_id', json_extract(c.receipt_json,'$.diagnostic_id'),
     'error_code', CASE WHEN c.status = 'failed' THEN coalesce(json_extract(c.receipt_json,'$.error_code'),'channel_send_failed') END,
     'message_key', json_extract(c.receipt_json,'$.message_key'),

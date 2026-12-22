@@ -513,3 +513,41 @@ fn delivery_scope_rejects_a_reply_target_that_does_not_match_the_ingress_peer() 
         Err("channel_delivery_reply_target_mismatch")
     ));
 }
+
+#[test]
+fn scheduled_receipt_unknown_requires_confirmation_until_definitive_receipt() {
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch(r#"
+        CREATE TABLE scheduled_job_runs (task_id TEXT PRIMARY KEY,result_json TEXT);
+        CREATE TABLE channel_delivery_receipts (delivery_id TEXT,idempotency_key TEXT,channel TEXT,status TEXT,receipt_json TEXT);
+        INSERT INTO scheduled_job_runs VALUES ('task','{"notification":{"runtime_channel":"wechat","delivery_status":"pending"}}');
+        INSERT INTO channel_delivery_receipts VALUES ('delivery:task:schedule-terminal','task:schedule-terminal','wechat','failed','{"retryable":false,"error_code":"channel.provider.unknown"}');
+    "#).unwrap();
+    let status = || {
+        db.query_row("SELECT json_extract(result_json,'$.notification.delivery_status') FROM scheduled_job_runs",[],|row|row.get::<_,String>(0)).unwrap()
+    };
+    for _ in 0..2 {
+        db.execute_batch(include_str!("../scheduled_run_receipt_sync.sql"))
+            .unwrap();
+        assert_eq!(status(), "query_required");
+    }
+    for code in [
+        "channel.provider.invalid_response",
+        "channel.provider.transport",
+        "channel_delivery_part_query_required",
+    ] {
+        db.execute("UPDATE channel_delivery_receipts SET receipt_json=json_set(receipt_json,'$.error_code',?1)",[code]).unwrap();
+        assert_eq!(status(), "query_required");
+    }
+    db.execute("UPDATE channel_delivery_receipts SET receipt_json=json_set(receipt_json,'$.error_code','channel.provider.not_accepted')",[]).unwrap();
+    assert_eq!(status(), "failed");
+    db.execute("UPDATE channel_delivery_receipts SET status='accepted'", [])
+        .unwrap();
+    assert_eq!(status(), "accepted");
+    db.execute(
+        "UPDATE channel_delivery_receipts SET status='delivered'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(status(), "delivered");
+}

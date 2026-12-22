@@ -1,3 +1,111 @@
+#[derive(Debug, Clone)]
+struct NniHeartbeatError {
+    code: String,
+    message: String,
+    network: bool,
+    poll_backoff: Option<Duration>,
+}
+
+impl NniHeartbeatError {
+    fn network(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            network: true,
+            poll_backoff: None,
+        }
+    }
+
+    fn non_network(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            network: false,
+            poll_backoff: None,
+        }
+    }
+}
+
+impl std::fmt::Display for NniHeartbeatError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for NniHeartbeatError {}
+
+// Never copy a remote response body into a local diagnostic or the heartbeat log.
+// Retry hints affect work polling only. A signed exchange must never be replayed here.
+fn nni_exchange_rejection(
+    operation: &str,
+    stage: &str,
+    status: u16,
+    body: Option<&ApiResponse<Value>>,
+    retry_after: Option<u64>,
+) -> NniHeartbeatError {
+    let fallback = if body.is_some() {
+        format!("{operation}_{stage}_failed")
+    } else {
+        format!("{operation}_{stage}_body_failed")
+    };
+    let code = body
+        .map(|v| nni_remote_api_error_code(v, &fallback))
+        .filter(|v| {
+            !v.is_empty()
+                && v.len() <= 128
+                && v.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+        })
+        .unwrap_or(fallback);
+    let mut error = NniHeartbeatError::non_network(code, format!("stage={stage} status={status}"));
+    if operation == "work"
+        && (matches!(status, 429 | 503)
+            || matches!(
+                error.code.as_str(),
+                "nni_work_poll_busy" | "nni_work_poll_capacity"
+            ))
+    {
+        let hint = retry_after
+            .into_iter()
+            .chain(body.and_then(nni_remote_api_retry_after_seconds))
+            .max()
+            .unwrap_or_default();
+        error.poll_backoff = Some(Duration::from_secs(
+            hint.clamp(8, NNI_REMOTE_READ_RETRY_AFTER_MAX_SECONDS),
+        ));
+    }
+    error
+}
+
+async fn nni_exchange_payload(
+    response: reqwest::Response,
+    operation: &str,
+    stage: &str,
+) -> Result<Value, NniHeartbeatError> {
+    let status = response.status();
+    let retry_after = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok());
+    let body = response.json::<ApiResponse<Value>>().await.map_err(|_| {
+        nni_exchange_rejection(operation, stage, status.as_u16(), None, retry_after)
+    })?;
+    if !status.is_success() || !body.ok {
+        return Err(nni_exchange_rejection(
+            operation,
+            stage,
+            status.as_u16(),
+            Some(&body),
+            retry_after,
+        ));
+    }
+    body.data.ok_or_else(|| {
+        let code = format!("{operation}_{stage}_missing_data");
+        NniHeartbeatError::non_network(code.clone(), code)
+    })
+}
+
 // Shared signed HTTP exchange; work requests use a distinct challenge domain.
 async fn nni_signed_exchange(
     state: &AppState,
@@ -17,33 +125,10 @@ async fn nni_signed_exchange(
         .map_err(|err| {
             NniHeartbeatError::network(
                 format!("{operation}_request_network_failed"),
-                err.to_string(),
+                err.without_url().to_string(),
             )
         })?;
-    let request_status = request_resp.status();
-    let request_body = request_resp
-        .json::<ApiResponse<Value>>()
-        .await
-        .map_err(|err| {
-            NniHeartbeatError::non_network(
-                format!("{operation}_request_body_failed"),
-                err.to_string(),
-            )
-        })?;
-    if !request_status.is_success() || !request_body.ok {
-        let error_code =
-            nni_remote_api_error_code(&request_body, &format!("{operation}_request_failed"));
-        return Err(NniHeartbeatError::non_network(
-            error_code,
-            format!("status={} data={:?}", request_status, request_body.data),
-        ));
-    }
-    let request_data = request_body.data.ok_or_else(|| {
-        NniHeartbeatError::non_network(
-            format!("{operation}_request_missing_data"),
-            format!("{operation}_request_missing_data"),
-        )
-    })?;
+    let request_data = nni_exchange_payload(request_resp, operation, "request").await?;
     let task_id = request_data
         .get("task_id")
         .and_then(|value| value.as_str())
@@ -123,33 +208,10 @@ async fn nni_signed_exchange(
         .map_err(|err| {
             NniHeartbeatError::network(
                 format!("{operation}_verify_network_failed"),
-                err.to_string(),
+                err.without_url().to_string(),
             )
         })?;
-    let verify_status = verify_resp.status();
-    let verify_body = verify_resp
-        .json::<ApiResponse<Value>>()
-        .await
-        .map_err(|err| {
-            NniHeartbeatError::non_network(
-                format!("{operation}_verify_body_failed"),
-                err.to_string(),
-            )
-        })?;
-    if !verify_status.is_success() || !verify_body.ok {
-        let error_code =
-            nni_remote_api_error_code(&verify_body, &format!("{operation}_verify_failed"));
-        return Err(NniHeartbeatError::non_network(
-            error_code,
-            format!("status={} data={:?}", verify_status, verify_body.data),
-        ));
-    }
-    let data = verify_body.data.ok_or_else(|| {
-        NniHeartbeatError::non_network(
-            format!("{operation}_verify_missing_data"),
-            format!("{operation}_verify_missing_data"),
-        )
-    })?;
+    let data = nni_exchange_payload(verify_resp, operation, "verify").await?;
     if data.get("task_id").and_then(Value::as_str) != Some(expected_task_id.as_str()) {
         return Err(NniHeartbeatError::non_network(
             format!("{operation}_verify_task_id_mismatch"),

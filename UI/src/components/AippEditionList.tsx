@@ -76,6 +76,9 @@ export function AippEditionList({ skill, apiFetch, lang, t }: {
           {(item.delivery_status || (item.trigger === "scheduled" && item.channel !== "ui")) && <p className="mt-2 text-sm">
             {t("消息投递", "Delivery")} · {item.delivery_status ? label(item.delivery_status) : t("未记录", "Unrecorded")}
           </p>}
+          {item.delivery_status === "query_required" && <p role="status" className="text-sm">
+            {t("渠道未确认是否送达。为避免重复发送，请先查看接收端消息。", "Delivery is unconfirmed. Check the receiving app before sending again to avoid duplicates.")}
+          </p>}
           {!!item.sources.length && <details className="mt-3 border-t border-[var(--theme-border)] pt-2">
             <summary className="cursor-pointer text-sm">{t("抓取来源", "Fetched sources")} ({item.sources.length})</summary>
             <ul className="ml-4 list-disc space-y-3 py-2">{item.sources.map(source =>

@@ -97,3 +97,46 @@ async fn work_completion_wakeup_does_not_accelerate_reward_heartbeat() {
         .unwrap();
     assert!(!nni_heartbeat_is_due(false, Some(1_590), 1_001));
 }
+
+#[test]
+fn nni_work_throttling_bounds_retry_hints_without_affecting_heartbeat() {
+    let busy = ApiResponse::<Value> {
+        ok: false,
+        data: Some(
+            json!({"error_code": "nni_work_poll_busy", "retry_after_seconds": 12,
+                           "detail": "private fixture detail"}),
+        ),
+        error: None,
+    };
+    let rejection = nni_exchange_rejection("work", "request", 429, Some(&busy), Some(9));
+    assert_eq!(rejection.code, "nni_work_poll_busy");
+    assert_eq!(rejection.poll_backoff, Some(Duration::from_secs(12)));
+    assert!(!rejection.to_string().contains("private fixture detail"));
+    let overload = nni_exchange_rejection("work", "verify", 503, None, Some(u64::MAX));
+    assert_eq!(overload.poll_backoff, Some(Duration::from_secs(60)));
+    assert_eq!(overload.code, "work_verify_body_failed");
+    assert_eq!(
+        nni_exchange_rejection("work", "verify", 429, None, None).poll_backoff,
+        Some(Duration::from_secs(8))
+    );
+    assert_eq!(
+        nni_exchange_rejection("heartbeat", "request", 429, Some(&busy), None).poll_backoff,
+        None
+    );
+    assert_eq!(
+        nni_exchange_rejection("work", "verify", 403, None, Some(100)).poll_backoff,
+        None
+    );
+}
+
+#[test]
+fn nni_signed_exchange_does_not_log_malformed_provider_codes() {
+    let bad = ApiResponse::<Value> {
+        ok: false,
+        data: Some(json!({"error_code": "private fixture detail\nmore detail"})),
+        error: None,
+    };
+    let error = nni_exchange_rejection("work", "verify", 400, Some(&bad), None);
+    assert_eq!(error.code, "work_verify_failed");
+    assert_eq!(error.message, "stage=verify status=400");
+}

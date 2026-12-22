@@ -77,3 +77,23 @@ test("admitted backups can still disclose their measured post-backup space warni
   assert.match(text, /expected to remain afterward/);
   assert.doesNotMatch(text, /waiting for space/);
 });
+
+test("an inactive managed service explains a pending backup even when a previous copy is verified", async () => {
+  const text = await show({status:"verified_remote", capacity:{current_source_covered:false},
+    backup_run:{phase:"retry_pending", error_code:"checkpoint_service_not_running", next_retry_at_ts:1}});
+  assert.match(text,/managed service was inactive/);
+  assert.match(text,/automatic retry is due/);
+  assert.match(text,/current backup run has not completed/);
+  assert.doesNotMatch(text,/program has been updated/);
+  const exhausted = await show({status:"verified",backup_run:{phase:"attention",
+    notice_key:"backup.attention_required",error_code:"checkpoint_service_not_running"}});
+  assert.match(exhausted,/managed service was inactive/);
+  assert.doesNotMatch(exhausted,/recovery key/);
+});
+
+test("completed runs never present old retry times as upcoming", async () => {
+  const text = await show({status:"verified",backup_run:{phase:"complete",next_retry_at_ts:4102444800}});
+  assert.doesNotMatch(text,/automatic retry/);
+  const pending = await show({status:"verified",backup_run:{phase:"deferred",next_retry_at_ts:4102444800}});
+  assert.match(pending,/Next automatic retry/);
+});

@@ -271,39 +271,6 @@ struct NniRemoteHeartbeatVerifyRequest {
     agent_session_signature: Option<String>,
 }
 
-#[derive(Debug, Clone)]
-struct NniHeartbeatError {
-    code: String,
-    message: String,
-    network: bool,
-}
-
-impl NniHeartbeatError {
-    fn network(code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
-            code: code.into(),
-            message: message.into(),
-            network: true,
-        }
-    }
-
-    fn non_network(code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
-            code: code.into(),
-            message: message.into(),
-            network: false,
-        }
-    }
-}
-
-impl std::fmt::Display for NniHeartbeatError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}", self.code, self.message)
-    }
-}
-
-impl std::error::Error for NniHeartbeatError {}
-
 async fn get_nni_config(
     State(state): State<AppState>,
     headers: HeaderMap,

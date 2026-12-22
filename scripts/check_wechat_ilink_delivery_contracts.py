@@ -88,7 +88,10 @@ REQUIRED_TOKENS_BY_PATH = {
         "wechat_delivery_uses_raw_reply_target_not_scoped_conversation_id",
     ),
     "crates/clawd/src/channel_send.rs": (
-        "pub(crate) async fn send_wechat_text_message",
+        "pub(crate) async fn send_wechat_message(",
+        'wechat_delivery_client_id(delivery_id, "text", i)',
+        "WechatSendMessageRequest::finish(",
+        'record_wechat_part_result(&mut first_error, result, "text", i, None)',
         "extract_wechat_outbound_media",
         "send_weixin_image_from_file",
         "send_weixin_video_from_file",
@@ -179,6 +182,14 @@ def run_self_test() -> int:
             print(f"SELF_TEST_FAIL complete_fixture findings={scan(root)}")
             return 1
 
+        sender = root / "crates/clawd/src/channel_send.rs"
+        token = "WechatSendMessageRequest::finish("
+        sender.write_text(sender.read_text(encoding="utf-8").replace(token, ""), encoding="utf-8")
+        if not any(f.kind == "contract_token_missing" and f.token == token for f in scan(root)):
+            print("SELF_TEST_FAIL missing_wechat_text_completion")
+            return 1
+
+        write_complete_fixture(root)
         task_flow = root / "crates/wechatd/src/task_flow.rs"
         task_flow.write_text("TaskStatus::Succeeded\n", encoding="utf-8")
         findings = scan(root)

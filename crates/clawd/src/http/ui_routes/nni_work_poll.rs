@@ -77,13 +77,16 @@ fn spawn_nni_work_poll_worker(state: AppState) {
                         json!({"error_code": error.code, "network": error.network}),
                     );
                     let jitter = u64::from(uuid::Uuid::new_v4().as_bytes()[0]);
-                    Some(nni_work_poll_retry_delay(failure_count) + Duration::from_millis(jitter))
+                    let delay = nni_work_poll_retry_delay(failure_count)
+                        .max(error.poll_backoff.unwrap_or_default());
+                    Some(delay + Duration::from_millis(jitter))
                 }
             };
             if let Some(delay) = delay {
                 tokio::select! {
                     _ = tokio::time::sleep(delay) => {}
-                    _ = nni_work_poll_notify().notified() => {}
+                    // Completion notifications can shorten a local wait, never a coordinator cooldown.
+                    _ = nni_work_poll_notify().notified(), if !matches!(&result, Err(e) if e.poll_backoff.is_some()) => {}
                 }
             }
             result.map(|_| true).map_err(anyhow::Error::from)
