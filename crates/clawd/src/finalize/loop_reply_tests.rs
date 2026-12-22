@@ -86,6 +86,23 @@ fn visible_answer_machine_projection_detection_uses_observed_json() {
 }
 
 #[test]
+fn visible_answer_machine_projection_preserves_only_declared_delivery_filenames() {
+    let mut state = crate::agent_engine::LoopState::new();
+    state.executed_step_results.push(ok_step_result(
+        "step_1", "lookup", r#"{"data":{"filename":"report_01.txt"}}"#,
+    ));
+    assert!(visible_answer_is_observed_machine_projection(&state, "report_01.txt"));
+    state.executed_step_results.push(ok_step_result(
+        "step_2", "export", r#"{"status":"ok","extra":{"delivery":{"deliver_to_user":true},"artifacts":[{"filename":"report_01.txt","path":"files/report_01.txt"},{"filename":"other.name","path":"files/unrelated"}],"message_key":"delivery.internal"}}"#,
+    ));
+    assert!(!visible_answer_is_observed_machine_projection(&state, "report_01.txt"));
+    assert!(visible_answer_is_observed_machine_projection(&state, "other.name"));
+    assert!(visible_answer_is_observed_machine_projection(&state, "delivery.internal"));
+    state.executed_step_results[1].status = crate::executor::StepExecutionStatus::Error;
+    assert!(visible_answer_is_observed_machine_projection(&state, "report_01.txt"));
+}
+
+#[test]
 fn priority_last_respond_does_not_override_qualified_delivery_after_tool_observation() {
     let mut loop_state = crate::agent_engine::LoopState::new();
     loop_state

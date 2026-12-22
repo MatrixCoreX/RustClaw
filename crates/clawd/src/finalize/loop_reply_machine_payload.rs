@@ -32,13 +32,40 @@ pub(super) fn visible_answer_is_observed_machine_projection(
     if !looks_like_single_machine_projection_marker(marker) {
         return false;
     }
-    loop_state
+    let mut projected = false;
+    for value in loop_state
         .executed_step_results
         .iter()
         .filter(|step| step.is_ok())
         .filter_map(|step| step.output.as_deref())
         .filter_map(|output| serde_json::from_str::<serde_json::Value>(output.trim()).ok())
-        .any(|value| json_value_contains_machine_projection_marker(&value, marker))
+    {
+        // A delivered filename may also occur in earlier search results.
+        // Only exempt the exact basename of an explicitly published artifact.
+        if value["status"] == "ok"
+            && value
+                .pointer("/extra/delivery/deliver_to_user")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+            && value
+                .pointer("/extra/artifacts")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|items| {
+                    items.iter().any(|item| {
+                        item.get("filename").and_then(serde_json::Value::as_str) == Some(marker)
+                            && item
+                                .get("path")
+                                .and_then(serde_json::Value::as_str)
+                                .and_then(|p| std::path::Path::new(p).file_name())
+                                .is_some_and(|name| name == marker)
+                    })
+                })
+        {
+            return false;
+        }
+        projected |= json_value_contains_machine_projection_marker(&value, marker);
+    }
+    projected
 }
 
 fn looks_like_single_machine_projection_marker(marker: &str) -> bool {

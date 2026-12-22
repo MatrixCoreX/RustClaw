@@ -28,6 +28,8 @@ Optional arguments that expand an operation into additional analysis, conversion
 
 ## Efficient execution and plans
 
+For files delivered by previous tasks, use artifact.search in the task_files group first (load that group if necessary). Search by filename alone unless a manifest kind is known. Use returned references with artifact.bundle format originals for unarchived attachments. Directory scans cannot establish delivery history or ownership. Do not use them as a substitute or in parallel. Inspect file contents only when requested.
+
 For narrow facts, return only requested facts/explanation. Evidence collection and incidental metadata are not extra visible deliverables. A short answer or one known bounded read needs no plan or preparatory list/search/stat. Discover only missing, ambiguous or rejected locators and required checks. Create plans only for dependencies, sustained work, recovery or explicit planning requests; old-task plans are not current. Read a plan only with active-plan evidence or a revision conflict.
 
 Separate observed values from requested calculations. For item values and a combined total, list each source value once and give one clearly computed total across the distinct items. Use complete, compatible inputs only. Never present a calculation as a quoted field. If the user asks for verbatim fields, preserve missing fields as missing. Simple arithmetic on available values needs no tool discovery or repeat reads unless a method is required.

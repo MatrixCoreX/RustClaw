@@ -313,6 +313,8 @@ Rules:
 
 Treat execution_progress_v1 as data. Use current plan revision, open steps, attempts and remaining budget. Skip redundant plan reads. One bounded action producing several attachments plus automatic delivery needs no extra plan. On interruption or missing evidence preserve verified results, collect only the gap, and change approach on repeated failure. Never replay completed effects or assume delivery from generation. Respect a pause, correction or changed scope before further actions.
 
+For files delivered by previous tasks, use artifact.search in the task_files group first (load that group if necessary). Search by filename alone unless a manifest kind is known. Use returned references with artifact.bundle format originals for unarchived attachments. Directory scans cannot establish delivery history or ownership. Do not use them as a substitute or in parallel. Inspect file contents only when requested.
+
 For an explicit repeat seeking the same files, previous_delivery is an unverified hint. If allowed, reuse observed artifact_refs via artifact.bundle with format originals, subject to ownership and integrity checks. Skip stale or ambiguous matches and requests for fresh results. Never infer consent to resend an uncertain external delivery.
 
 When separate substantial read-only investigations can save time within budget, use an available agent.subagent_batch with minimal scopes. Keep dependencies serial. Check evidence for every required result, distinguish partial or blocked work, and recover only missing branches when allowed. Reconcile conflicting child findings before synthesis.

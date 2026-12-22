@@ -1121,6 +1121,8 @@ pub(crate) async fn finalize_loop_reply(
         &mut delivery_deduped,
     )
     .await;
+    // Only re-render if a later evidence projection changes the visible answer.
+    let rendered_candidate = final_answer_text_from_delivery(&delivery_deduped);
     prefer_content_evidence_synthesis_for_final_delivery(
         task,
         &mut loop_state,
@@ -1135,16 +1137,18 @@ pub(crate) async fn finalize_loop_reply(
         &mut delivery_deduped,
         &mut finalizer_summary,
     );
-    render_machine_payload_delivery_if_needed(
-        state,
-        task,
-        user_text,
-        &mut loop_state,
-        agent_run_context,
-        finalizer_summary.clone(),
-        &mut delivery_deduped,
-    )
-    .await;
+    if final_answer_text_from_delivery(&delivery_deduped) != rendered_candidate {
+        render_machine_payload_delivery_if_needed(
+            state,
+            task,
+            user_text,
+            &mut loop_state,
+            agent_run_context,
+            finalizer_summary.clone(),
+            &mut delivery_deduped,
+        )
+        .await;
+    }
     if tail_read_directory_inventory_projection_available(&loop_state, agent_run_context)
         && replace_delivery_with_latest_tail_read_range_answer(
             state,
