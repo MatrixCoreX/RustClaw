@@ -13,6 +13,7 @@ use uuid::Uuid;
 type HmacSha256 = Hmac<Sha256>;
 
 const CLIENT_SCOPES: &str = "chat.completions,inference.invoke,models.read,quota.read";
+const AUTO_SCOPES: &str = "chat.completions,models.read,quota.read";
 const ADMIN_SCOPES: &str = "usage.admin.read,usage.admin.write";
 
 #[derive(Debug)]
@@ -24,6 +25,8 @@ pub enum StoreError {
     DailyTokenLimit,
     KeyInflightLimit,
     DeviceNotAllowed,
+    DeviceBlocked,
+    EnrollmentCapacity,
     EnrollmentInvalid,
     EnrollmentExpired,
     EnrollmentReplay,
@@ -42,6 +45,7 @@ pub struct AuthenticatedKey {
     pub label: String,
     pub device_pubkey: Option<String>,
     pub daily_request_limit: u32,
+    pub android_verified: bool,
     scopes: Vec<String>,
 }
 
@@ -55,15 +59,7 @@ impl AuthenticatedKey {
     }
 
     pub fn require_inference_scope(&self) -> Result<(), StoreError> {
-        if self
-            .scopes
-            .iter()
-            .any(|scope| scope == "inference.invoke" || scope == "chat.completions")
-        {
-            Ok(())
-        } else {
-            Err(StoreError::ScopeDenied)
-        }
+        self.require_scope("inference.invoke")
     }
 }
 
@@ -284,9 +280,23 @@ impl RelayStore {
                  created_at_epoch INTEGER NOT NULL,
                  FOREIGN KEY (device_pubkey) REFERENCES relay_device_allowlist(device_pubkey)
              );
+             CREATE TEMP TABLE relay_auto_challenges (
+                 challenge_id TEXT PRIMARY KEY, device_pubkey TEXT NOT NULL,
+                 challenge TEXT NOT NULL, expires_at_epoch INTEGER NOT NULL,
+                 daily_limit INTEGER NOT NULL, device_limit INTEGER NOT NULL
+             );
              CREATE INDEX IF NOT EXISTS relay_enrollment_challenges_expiry_idx
                  ON relay_enrollment_challenges(expires_at_epoch);",
         )?;
+        if !table_has_column(&connection, "relay_keys", "proof_until_epoch")? {
+            connection.execute(
+                "ALTER TABLE relay_keys ADD COLUMN proof_until_epoch INTEGER",
+                [],
+            )?;
+        }
+        if !table_has_column(&connection, "relay_device_allowlist", "auto_configured")? {
+            connection.execute("ALTER TABLE relay_device_allowlist ADD COLUMN auto_configured INTEGER NOT NULL DEFAULT 0", [])?;
+        }
         connection.execute(
             "UPDATE relay_keys
              SET enabled = 0, revoked_at_epoch = COALESCE(revoked_at_epoch, ?1)
@@ -420,6 +430,19 @@ impl RelayStore {
     }
 
     pub fn revoke_device(&self, device_pubkey: &str) -> anyhow::Result<bool> {
+        Ok(self
+            .set_device_blocked(None, device_pubkey, true)?
+            .unwrap_or(false))
+    }
+
+    // None means the target is absent. The CLI and the authenticated admin endpoint
+    // use the same revocation transaction. Unblocking never reactivates old tokens.
+    pub fn set_device_blocked(
+        &self,
+        actor: Option<&str>,
+        device_pubkey: &str,
+        blocked: bool,
+    ) -> anyhow::Result<Option<bool>> {
         let device_pubkey = normalize_device_pubkey(device_pubkey)?;
         let now = Utc::now().timestamp();
         let mut connection = self
@@ -427,39 +450,81 @@ impl RelayStore {
             .lock()
             .expect("relay database mutex poisoned");
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let changed = tx.execute(
-            "UPDATE relay_device_allowlist SET enabled = 0, revoked_at_epoch = ?2
-             WHERE device_pubkey = ?1 AND enabled = 1",
-            params![device_pubkey, now],
-        )?;
+        let enabled = tx
+            .query_row(
+                "SELECT enabled FROM relay_device_allowlist WHERE device_pubkey=?1",
+                [&device_pubkey],
+                |row| row.get::<_, bool>(0),
+            )
+            .optional()?;
+        let Some(enabled) = enabled else {
+            return Ok(None);
+        };
+        let desired_enabled = !blocked;
+        if enabled == desired_enabled {
+            return Ok(Some(false));
+        }
         tx.execute(
-            "UPDATE relay_keys SET enabled = 0, revoked_at_epoch = ?2
-             WHERE device_pubkey = ?1 AND enabled = 1",
-            params![device_pubkey, now],
+            "UPDATE relay_device_allowlist SET enabled=?2, revoked_at_epoch=?3 WHERE device_pubkey=?1",
+            params![device_pubkey,desired_enabled,blocked.then_some(now)]
         )?;
+        if blocked {
+            tx.execute(
+                "UPDATE relay_keys SET enabled=0, revoked_at_epoch=?2
+             WHERE device_pubkey=?1 AND enabled=1",
+                params![device_pubkey, now],
+            )?;
+            tx.execute(
+                "DELETE FROM relay_enrollment_challenges WHERE device_pubkey=?1",
+                [&device_pubkey],
+            )?;
+            tx.execute(
+                "DELETE FROM relay_auto_challenges WHERE device_pubkey=?1",
+                [&device_pubkey],
+            )?;
+        }
+        if let Some(actor) = actor {
+            tx.execute("INSERT INTO relay_admin_audit
+                (event_id,actor_key_id,action,target_key_id,previous_value,new_value,created_at_epoch)
+                SELECT ?1,?2,'device_enabled',key_id,?3,?4,?5 FROM relay_keys
+                WHERE device_pubkey=?6 ORDER BY created_at_epoch DESC LIMIT 1",
+                params![Uuid::new_v4().to_string(),actor,enabled,!blocked,now,device_pubkey])?;
+        }
         tx.commit()?;
-        Ok(changed == 1)
+        Ok(Some(true))
     }
 
     pub fn create_enrollment_challenge(
         &self,
         device_pubkey: &str,
     ) -> Result<EnrollmentChallenge, StoreError> {
+        self.begin_enrollment(device_pubkey, 0, 0)
+    }
+
+    pub fn begin_enrollment(
+        &self,
+        device_pubkey: &str,
+        device_limit: u32,
+        daily_limit: u32,
+    ) -> Result<EnrollmentChallenge, StoreError> {
         let device_pubkey =
             normalize_device_pubkey(device_pubkey).map_err(|_| StoreError::EnrollmentInvalid)?;
         let now = Utc::now().timestamp();
-        let allowed = self
+        let connection = self
             .connection
             .lock()
-            .expect("relay database mutex poisoned")
+            .expect("relay database mutex poisoned");
+        let allowed = connection
             .query_row(
                 "SELECT enabled FROM relay_device_allowlist WHERE device_pubkey = ?1",
                 params![device_pubkey],
                 |row| row.get::<_, bool>(0),
             )
-            .optional()?
-            .unwrap_or(false);
-        if !allowed {
+            .optional()?;
+        if allowed == Some(false) {
+            return Err(StoreError::DeviceBlocked);
+        }
+        if allowed.is_none() && (device_limit == 0 || daily_limit == 0) {
             return Err(StoreError::DeviceNotAllowed);
         }
         let challenge_id = Uuid::new_v4().to_string();
@@ -469,10 +534,34 @@ impl RelayStore {
             &device_pubkey,
             expires_at_epoch,
         );
-        self.connection
-            .lock()
-            .expect("relay database mutex poisoned")
-            .execute(
+        if allowed.is_none() {
+            // Never add an unsigned request to the durable device list.
+            connection.execute(
+                "DELETE FROM relay_auto_challenges WHERE expires_at_epoch < ?1",
+                [now],
+            )?;
+            let count: i64 =
+                connection.query_row("SELECT COUNT(*) FROM relay_auto_challenges", [], |r| {
+                    r.get(0)
+                })?;
+            if count >= 2048 {
+                return Err(StoreError::EnrollmentCapacity);
+            }
+            connection.execute(
+                "INSERT INTO relay_auto_challenges
+                (challenge_id,device_pubkey,challenge,expires_at_epoch,daily_limit,device_limit)
+                VALUES (?1,?2,?3,?4,?5,?6)",
+                params![
+                    challenge_id,
+                    device_pubkey,
+                    challenge,
+                    expires_at_epoch,
+                    daily_limit,
+                    device_limit
+                ],
+            )?;
+        } else {
+            connection.execute(
                 "INSERT INTO relay_enrollment_challenges
                  (challenge_id, device_pubkey, challenge, expires_at_epoch,
                   consumed_at_epoch, created_at_epoch)
@@ -485,6 +574,7 @@ impl RelayStore {
                     now
                 ],
             )?;
+        }
         Ok(EnrollmentChallenge {
             schema_version: 1,
             challenge_id,
@@ -509,6 +599,8 @@ impl RelayStore {
             .query_row(
                 "SELECT challenge, expires_at_epoch, consumed_at_epoch
                  FROM relay_enrollment_challenges
+                 WHERE challenge_id = ?1 AND device_pubkey = ?2
+                 UNION ALL SELECT challenge,expires_at_epoch,NULL FROM relay_auto_challenges
                  WHERE challenge_id = ?1 AND device_pubkey = ?2",
                 params![challenge_id, device_pubkey],
                 |row| {
@@ -536,23 +628,76 @@ impl RelayStore {
         })
     }
 
+    // New and self-service identities always require proof, including renewals
+    // submitted without the optional auto_configure hint.
+    pub fn requires_android_proof(&self, device: &str) -> Result<bool, StoreError> {
+        let db = self
+            .connection
+            .lock()
+            .expect("relay database mutex poisoned");
+        Ok(db
+            .query_row(
+                "SELECT auto_configured FROM relay_device_allowlist WHERE device_pubkey=?1",
+                [device],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(true))
+    }
+
     pub fn complete_enrollment(
         &self,
         challenge_id: &str,
         device_pubkey: &str,
+        android_verified: bool,
     ) -> Result<IssuedKey, StoreError> {
         let device_pubkey =
             normalize_device_pubkey(device_pubkey).map_err(|_| StoreError::EnrollmentInvalid)?;
         let now = Utc::now().timestamp();
         let mut secret = [0_u8; 32];
         OsRng.fill_bytes(&mut secret);
-        let existing_key_id = self
+        let mut connection = self
             .connection
             .lock()
-            .expect("relay database mutex poisoned")
+            .expect("relay database mutex poisoned");
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let auto = tx
+            .query_row(
+                "DELETE FROM relay_auto_challenges WHERE challenge_id=?1
+            AND device_pubkey=?2 AND expires_at_epoch>=?3 RETURNING daily_limit,device_limit",
+                params![challenge_id, device_pubkey, now],
+                |r| Ok((r.get::<_, u32>(0)?, r.get::<_, u32>(1)?)),
+            )
+            .optional()?;
+        if let Some((daily_limit, device_limit)) = auto {
+            // Only a verified, still unknown device may obtain a new slot. A blocked
+            // row must never be replaced, even if a challenge predates the block.
+            let added = tx.execute(
+                "INSERT INTO relay_device_allowlist
+                 (device_pubkey,label,enabled,daily_request_limit,created_at_epoch,auto_configured)
+                 SELECT ?1,?2,1,?3,?4,1 WHERE
+                 (SELECT COUNT(*) FROM relay_device_allowlist WHERE auto_configured=1) < ?5
+                 ON CONFLICT(device_pubkey) DO NOTHING",
+                params![
+                    device_pubkey,
+                    format!("auto-{}", &device_pubkey[..12]),
+                    daily_limit,
+                    now,
+                    device_limit
+                ],
+            )?;
+            if added == 0 {
+                return Err(StoreError::EnrollmentCapacity);
+            }
+            tx.execute(
+                "DELETE FROM relay_auto_challenges WHERE device_pubkey=?1",
+                [&device_pubkey],
+            )?;
+        }
+        let existing_key_id = tx
             .query_row(
                 "SELECT key_id FROM relay_keys WHERE device_pubkey = ?1
-                 ORDER BY created_at_epoch DESC LIMIT 1",
+                 ORDER BY enabled DESC,created_at_epoch DESC,key_id DESC LIMIT 1",
                 params![device_pubkey],
                 |row| row.get::<_, String>(0),
             )
@@ -560,29 +705,38 @@ impl RelayStore {
         let key_id = existing_key_id.unwrap_or_else(|| Uuid::new_v4().simple().to_string());
         let token = format!("lrk_{key_id}_{}", URL_SAFE_NO_PAD.encode(secret));
         let digest = self.digest(&token).map_err(StoreError::Database)?;
-        let mut connection = self
-            .connection
-            .lock()
-            .expect("relay database mutex poisoned");
-        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let allowlist = tx
             .query_row(
-                "SELECT label, daily_request_limit FROM relay_device_allowlist
+                "SELECT label, daily_request_limit,auto_configured FROM relay_device_allowlist
                  WHERE device_pubkey = ?1 AND enabled = 1",
                 params![device_pubkey],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, u32>(1)?,
+                        row.get::<_, bool>(2)?,
+                    ))
+                },
             )
             .optional()?
             .ok_or(StoreError::DeviceNotAllowed)?;
+        if allowlist.2 && !android_verified {
+            return Err(StoreError::EnrollmentInvalid);
+        }
         let consumed = tx.execute(
             "UPDATE relay_enrollment_challenges SET consumed_at_epoch = ?3
              WHERE challenge_id = ?1 AND device_pubkey = ?2
                AND consumed_at_epoch IS NULL AND expires_at_epoch >= ?3",
             params![challenge_id, device_pubkey, now],
         )?;
-        if consumed != 1 {
+        if consumed != 1 && auto.is_none() {
             return Err(StoreError::EnrollmentReplay);
         }
+        let scopes = if allowlist.2 {
+            AUTO_SCOPES
+        } else {
+            CLIENT_SCOPES
+        };
         let updated = tx.execute(
             "UPDATE relay_keys SET label = ?2, token_digest = ?3, scopes = ?4,
                  enabled = 1, daily_request_limit = ?5, revoked_at_epoch = NULL
@@ -591,7 +745,7 @@ impl RelayStore {
                 key_id,
                 allowlist.0,
                 digest,
-                CLIENT_SCOPES,
+                scopes,
                 allowlist.1,
                 device_pubkey
             ],
@@ -607,12 +761,16 @@ impl RelayStore {
                     allowlist.0,
                     device_pubkey,
                     digest,
-                    CLIENT_SCOPES,
+                    scopes,
                     allowlist.1,
                     now
                 ],
             )?;
         }
+        tx.execute(
+            "UPDATE relay_keys SET proof_until_epoch=?1 WHERE key_id=?2",
+            params![android_verified.then_some(now + 86400), key_id],
+        )?;
         tx.commit()?;
         Ok(IssuedKey {
             key_id,
@@ -630,7 +788,8 @@ impl RelayStore {
             .lock()
             .expect("relay database mutex poisoned")
             .query_row(
-                "SELECT label, device_pubkey, token_digest, scopes, enabled, daily_request_limit
+                "SELECT label, device_pubkey, token_digest, scopes, enabled, daily_request_limit,proof_until_epoch,
+                    EXISTS(SELECT 1 FROM relay_device_allowlist a WHERE a.device_pubkey=relay_keys.device_pubkey AND a.auto_configured=1)
                  FROM relay_keys WHERE key_id = ?1",
                 params![key_id],
                 |row| {
@@ -641,6 +800,8 @@ impl RelayStore {
                         row.get::<_, String>(3)?,
                         row.get::<_, bool>(4)?,
                         row.get::<_, u32>(5)?,
+                        row.get::<_, Option<i64>>(6)?,
+                        row.get::<_, bool>(7)?,
                     ))
                 },
             )
@@ -656,7 +817,11 @@ impl RelayStore {
             return Err(StoreError::KeyDisabled);
         }
 
+        if (row.7 || row.6.is_some()) && row.6.unwrap_or(0) <= Utc::now().timestamp() {
+            return Err(StoreError::InvalidKey);
+        }
         Ok(AuthenticatedKey {
+            android_verified: row.6.is_some(),
             key_id: key_id.to_owned(),
             label: row.0,
             device_pubkey: row.1,

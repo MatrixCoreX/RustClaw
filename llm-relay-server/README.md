@@ -7,8 +7,8 @@ challenge, and persists per-device UTC-day usage in its own SQLite database.
 ## Security model
 
 - The process binds to `127.0.0.1:8796` by default. nginx is the public TLS boundary.
-- Only Slot 0 public keys in the relay-owned allowlist can enroll. Physical and configured simulated
-  signing devices use the same P-256 proof contract.
+- Preconfigured devices and self-service devices prove possession of a P-256 signing key.
+  New self-service devices get chat, model listing and quota access only.
 - Raw relay keys are returned once to the enrolling device and are never stored. SQLite stores the
   Slot 0 public key, key ID, and an HMAC-SHA256 digest protected by `RELAY_KEY_PEPPER`.
 - The default allowance is 100 dispatched upstream requests per device key per UTC day.
@@ -37,6 +37,9 @@ RELAY_UPSTREAM_MODEL=MiniMax-M3
 RELAY_UPSTREAM_VENDOR=minimax
 RELAY_PUBLIC_MODEL=minimax
 RELAY_REQUESTS_PER_DAY=100
+RELAY_AUTO_DEVICE_LIMIT=0
+RELAY_REQUIRE_ANDROID_PROOF=false
+ANDROID_VERIFIER_SOCKET=/run/android-proof/verify.sock
 RELAY_REQUESTS_PER_MINUTE=20
 RELAY_TOKENS_PER_DAY=100000000
 RELAY_MAX_TOKENS_PER_REQUEST=16384
@@ -53,9 +56,42 @@ allowlist is valid during initial provisioning. Public binding additionally requ
 
 ## Device-key administration
 
+Set `RELAY_AUTO_DEVICE_LIMIT` to the approved number of distinct self-service public keys
+for this deployment. Zero (the default) preserves the existing allowlist policy. A positive
+value enables unattended setup within that budget. A key identifies an installation.
+Automatic issuance and renewal require server-verified hardware proof even when the request omits
+its setup flag. Hardware proof identifies a supported installation, and does not prove a phone is unique. Blocked entries still occupy their slot so unblocking never exceeds the cap.
+The limit applies to first admission. Lowering it does not revoke currently issued credentials.
+
+Mobile clients send `auto_configure: true` with the ordinary device-key request.
+Unverified challenges are temporary and expire after five minutes. Only after a valid
+signature and phone proof does the relay create an entry and issue a credential in the same transaction.
+The daily limit comes from `RELAY_REQUESTS_PER_DAY` on first setup. Renewal keeps the
+key ID, limits, usage and device block status. A missing flag retains the existing policy.
+
+On Linux run the shared Android verifier locally with an authenticated, protected Unix
+socket directory. The socket must be writable by the service group, and its directory
+must be writable only by the verifier. The verifier checks the installed release signer,
+package, minimum version, boot state, hardware trust and a fresh, purpose-bound signature.
+The optional `android_nonce` in the response is the hex SHA-256 of the signed challenge.
+The client supplies `android_proof` with base64 `chain` and `signature` at verification.
+Missing, stale, replayed or invalid proofs and verifier outages cannot create credentials.
+Verified credentials expire after 24 hours. Refresh uses another signed enrollment and
+preserves daily usage. A valid bearer token still needs protection until expiry or revocation.
+
+Set `RELAY_REQUIRE_ANDROID_PROOF=true` for a phone-only service. This also requires proof
+for manually allowlisted clients and invalidates unverified device tokens, including desktop
+clients. With the flag off, the existing manual allowlist remains separate. Public self-service
+never inherits that exemption. Administrative keys remain independent in both modes.
+
+Admins with `usage.admin.write` can send `{"blocked":true}` or `{"blocked":false}` to
+`PUT /internal/admin/devices/:device_pubkey/block`. Blocking revokes the device's keys,
+invalidates pending challenges and denies new reservations. It cannot recall an already
+dispatched request. Unblocking permits a fresh signed enrollment and never revives old tokens.
+This action does not affect heartbeat rewards or personally configured providers.
+
 The admin CLI reads only `RELAY_KEY_PEPPER`, `RELAY_DATABASE_PATH`, and the default daily limit.
-Client keys cannot be issued through the CLI: enrollment must prove possession of the allowlisted
-Slot 0 private key.
+Enrollment must prove possession of the device private key. The CLI can only issue admin keys.
 
 ```bash
 llm-relay-server device allow --label device-name --device-pubkey SLOT0_PUBKEY --daily-limit 100

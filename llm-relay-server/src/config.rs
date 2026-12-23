@@ -25,6 +25,9 @@ pub struct RelayConfig {
     pub max_inflight: usize,
     pub max_inflight_per_key: u32,
     pub limits: QuotaLimits,
+    pub auto_device_limit: u32,
+    pub require_android_proof: bool,
+    pub verifier_socket: PathBuf,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -116,7 +119,16 @@ impl RelayConfig {
             bail!("relay inflight limits are outside supported bounds");
         }
 
+        let verifier_socket = PathBuf::from(env_or(
+            "ANDROID_VERIFIER_SOCKET",
+            "/run/android-proof/verify.sock",
+        ));
+        if !verifier_socket.is_absolute() {
+            bail!("ANDROID_VERIFIER_SOCKET must be an absolute path");
+        }
         Ok(Self {
+            require_android_proof: env_bool("RELAY_REQUIRE_ANDROID_PROOF", false)?,
+            verifier_socket,
             listen_addr,
             store: StoreConfig::from_env()?,
             default_model: alias,
@@ -129,6 +141,7 @@ impl RelayConfig {
             max_inflight,
             max_inflight_per_key,
             limits: QuotaLimits::from_env()?,
+            auto_device_limit: env_u32("RELAY_AUTO_DEVICE_LIMIT", 0)?,
         })
     }
 

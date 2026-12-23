@@ -18,6 +18,206 @@ use crate::{
 
 const TEST_PEPPER: &str = "test-only-pepper-with-at-least-thirty-two-bytes";
 
+#[cfg(unix)]
+#[tokio::test]
+async fn automatic_setup_is_signed_bounded_and_revocable() {
+    use crate::{
+        quota::MinuteRateLimiter, request_device_key, update_device_block, verify_device_key,
+        AppState, BlockRequest, DeviceKeyRequest, DeviceKeyVerifyRequest,
+    };
+    use axum::{
+        extract::{Path, State},
+        http::HeaderMap,
+        Json,
+    };
+    let directory = tempdir().unwrap();
+    let db = directory.path().join("devices.db");
+    let store = Arc::new(RelayStore::open(&db, TEST_PEPPER).unwrap());
+    let mut config = test_config();
+    config.auto_device_limit = 1;
+    config.verifier_socket = directory.path().join("verifier.sock");
+    let listener = tokio::net::UnixListener::bind(&config.verifier_socket).unwrap();
+    let verifier = tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        for _ in 0..2 {
+            let (mut conn, _) = listener.accept().await.unwrap();
+            let mut data = Vec::new();
+            conn.read_to_end(&mut data).await.unwrap();
+            let input: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            assert_eq!(input["purpose"], "llm");
+            assert_eq!(
+                input["nonce"],
+                hex::encode(Sha256::digest(
+                    input["challenge"].as_str().unwrap().as_bytes()
+                ))
+            );
+            conn.write_all(b"OK\n").await.unwrap();
+        }
+    });
+    let state = AppState {
+        config: Arc::new(config),
+        http: reqwest::Client::new(),
+        store: store.clone(),
+        minute_rate: Arc::new(MinuteRateLimiter::new(100)),
+        inflight: Arc::new(tokio::sync::Semaphore::new(1)),
+    };
+    let key = SigningKey::from_slice(&[41u8; 32]).unwrap();
+    let device = hex::encode(&key.verifying_key().to_sec1_point(false).as_bytes()[1..]);
+    let request = || {
+        request_device_key(
+            State(state.clone()),
+            Json(DeviceKeyRequest {
+                device_pubkey: device.clone(),
+                auto_configure: true,
+            }),
+        )
+    };
+    let verify = |id: &str, signature: String| {
+        verify_device_key(
+            State(state.clone()),
+            Json(DeviceKeyVerifyRequest {
+                device_pubkey: device.clone(),
+                challenge_id: id.to_owned(),
+                signature,
+                android_proof: Some(crate::android_proof::Proof {
+                    chain: vec!["cert".to_string(); 3],
+                    signature: "mock".to_string(),
+                }),
+            }),
+        )
+    };
+    let sign = |challenge: &str| {
+        let signature: Signature = key
+            .sign_prehash(&Sha256::digest(challenge.as_bytes()))
+            .unwrap();
+        hex::encode(signature.to_bytes())
+    };
+    assert!(matches!(
+        store.create_enrollment_challenge(&device),
+        Err(StoreError::DeviceNotAllowed)
+    ));
+    let Json(first) = request().await.unwrap();
+    let id = first["data"]["challenge_id"].as_str().unwrap();
+    let signature = sign(first["data"]["challenge"].as_str().unwrap());
+    assert!(verify(id, "00".repeat(64)).await.is_err());
+    assert_eq!(store.admin_allowlist_page(1, 20, "all").unwrap().total, 0);
+    assert!(first["data"]["android_nonce"].is_string());
+    let missing = verify_device_key(
+        State(state.clone()),
+        Json(DeviceKeyVerifyRequest {
+            device_pubkey: device.clone(),
+            challenge_id: id.to_owned(),
+            signature: signature.clone(),
+            android_proof: None,
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(missing.code, "android_proof_rejected");
+    assert_eq!(store.admin_allowlist_page(1, 20, "all").unwrap().total, 0);
+    let Json(issued) = verify(id, signature.clone()).await.unwrap();
+    assert!(verify(id, signature).await.is_err());
+    let token = issued["data"]["token"].as_str().unwrap();
+    let client = store.authenticate(token).unwrap();
+    assert!(client.require_scope("chat.completions").is_ok());
+    assert!(client.require_scope("usage.admin.write").is_err());
+    assert!(client.require_inference_scope().is_err());
+    assert_eq!(
+        store
+            .admin_allowlist_page(1, 20, "enabled")
+            .unwrap()
+            .enrolled_total,
+        1
+    );
+    let other = "a1".repeat(64);
+    let occupied = store.begin_enrollment(&other, 1, 100).unwrap();
+    assert!(matches!(
+        store.complete_enrollment(&occupied.challenge_id, &other, true),
+        Err(StoreError::EnrollmentCapacity)
+    ));
+    let admin = store.issue_admin_key("operator").unwrap();
+    store
+        .update_daily_request_limit(&admin.key_id, &device, 5)
+        .unwrap();
+    store.reserve_attempt(&client, "first", 5, 100, 2).unwrap();
+    store.settle_attempt("first", true, 3).unwrap();
+    let toggle = |token: &str, blocked: bool| {
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+        update_device_block(
+            State(state.clone()),
+            headers,
+            Path(device.clone()),
+            Json(BlockRequest { blocked }),
+        )
+    };
+    assert!(toggle(token, true).await.is_err());
+    let Json(pending) = request().await.unwrap();
+    assert_eq!(
+        toggle(&admin.token, true).await.unwrap().0["data"]["changed"],
+        true
+    );
+    assert_eq!(
+        toggle(&admin.token, true).await.unwrap().0["data"]["changed"],
+        false
+    );
+    assert!(matches!(
+        store.authenticate(token),
+        Err(StoreError::KeyDisabled)
+    ));
+    assert!(matches!(
+        store.reserve_attempt(&client, "rejected", 5, 100, 2),
+        Err(StoreError::KeyDisabled)
+    ));
+    assert_eq!(request().await.unwrap_err().code, "device_blocked");
+    assert_eq!(
+        store.admin_allowlist_page(1, 20, "revoked").unwrap().total,
+        1
+    );
+    assert!(matches!(
+        RelayStore::open(&db, TEST_PEPPER)
+            .unwrap()
+            .begin_enrollment(&device, 1, 100),
+        Err(StoreError::DeviceBlocked)
+    ));
+    assert!(toggle(&admin.token, false).await.is_ok());
+    assert!(store.authenticate(token).is_err());
+    assert!(verify(
+        pending["data"]["challenge_id"].as_str().unwrap(),
+        sign(pending["data"]["challenge"].as_str().unwrap())
+    )
+    .await
+    .is_err());
+    let Json(fresh) = request_device_key(
+        State(state.clone()),
+        Json(DeviceKeyRequest {
+            device_pubkey: device.clone(),
+            auto_configure: false,
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(fresh["data"]["android_nonce"].is_string());
+    let Json(response) = verify(
+        fresh["data"]["challenge_id"].as_str().unwrap(),
+        sign(fresh["data"]["challenge"].as_str().unwrap()),
+    )
+    .await
+    .unwrap();
+    let renewed = store
+        .authenticate(response["data"]["token"].as_str().unwrap())
+        .unwrap();
+    verifier.await.unwrap();
+    assert!(renewed.android_verified);
+    assert_eq!(renewed.key_id, client.key_id);
+    assert_eq!(renewed.daily_request_limit, 5);
+    assert_eq!(
+        store.quota_snapshot(&renewed).unwrap().remaining_requests,
+        4
+    );
+    assert!(store.authenticate(token).is_err());
+}
+
 fn enroll_device(
     store: &RelayStore,
     label: &str,
@@ -42,7 +242,7 @@ fn enroll_device(
         &hex::encode(signature.to_bytes()),
     ));
     store
-        .complete_enrollment(&challenge.challenge_id, &device_pubkey)
+        .complete_enrollment(&challenge.challenge_id, &device_pubkey, false)
         .expect("complete enrollment")
 }
 
@@ -350,10 +550,10 @@ fn enrollment_requires_allowlist_and_cannot_be_replayed() {
         .create_enrollment_challenge(&device_pubkey)
         .expect("create challenge");
     store
-        .complete_enrollment(&challenge.challenge_id, &device_pubkey)
+        .complete_enrollment(&challenge.challenge_id, &device_pubkey, false)
         .expect("complete enrollment");
     assert!(matches!(
-        store.complete_enrollment(&challenge.challenge_id, &device_pubkey),
+        store.complete_enrollment(&challenge.challenge_id, &device_pubkey, false),
         Err(StoreError::EnrollmentReplay)
     ));
 }
@@ -518,6 +718,9 @@ fn provider_native_endpoint_urls_stay_under_the_configured_base() {
 
 fn test_config() -> RelayConfig {
     RelayConfig {
+        auto_device_limit: 10,
+        require_android_proof: false,
+        verifier_socket: "/run/android-proof/verify.sock".into(),
         listen_addr: "127.0.0.1:8796".parse().expect("listen address"),
         store: StoreConfig {
             database_path: "unused.db".into(),

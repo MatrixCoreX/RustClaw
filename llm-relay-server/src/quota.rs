@@ -56,6 +56,15 @@ impl MinuteRateLimiter {
     pub fn reserve(&self, key_id: &str) -> Result<(), ApiError> {
         let now = Instant::now();
         let mut counters = self.counters.lock().expect("rate-limit mutex poisoned");
+        if counters.len() >= 8192 && !counters.contains_key(key_id) {
+            counters.retain(|_, counter| now.duration_since(counter.started_at).as_secs() < 60);
+            if counters.len() >= 8192 {
+                return Err(ApiError::too_many_requests(
+                    "requests_per_minute_exceeded",
+                    "proxy.requests_per_minute_exceeded",
+                ));
+            }
+        }
         let counter = counters.entry(key_id.to_owned()).or_insert(MinuteCounter {
             started_at: now,
             requests: 0,

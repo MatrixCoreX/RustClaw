@@ -1,0 +1,52 @@
+name: Verify phone enrollment relay
+on:
+  push:
+    branches: ['ci/phone-relay-*']
+permissions:
+  contents: read
+jobs:
+  relay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify source and build tested binary
+        working-directory: llm-relay-server
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup update stable --no-self-update
+          cargo +stable test --locked --release
+          cargo +stable build --locked --release
+          mkdir package
+          cp target/release/llm-relay-server package/
+          echo "$GITHUB_SHA" > package/source-commit
+          cd package
+          sha256sum llm-relay-server source-commit > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: relay-${{ github.sha }}
+          path: llm-relay-server/package/
+          if-no-files-found: error
+          retention-days: 7
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: |
+          set -euo pipefail
+          python3 scripts/check_product_identity_coupling.py --self-test
+          python3 scripts/check_product_identity_coupling.py
+          python3 scripts/check_skill_storage_ownership.py --self-test
+          python3 scripts/check_skill_storage_ownership.py
+          python3 scripts/check_long_files.py
+          (cd UI && npm ci --ignore-scripts --no-audit --no-fund)
+          bash scripts/product_identity_tests.sh --with-ui

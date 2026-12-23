@@ -1,3 +1,4 @@
+mod android_proof;
 mod config;
 mod device_proof;
 mod openai;
@@ -91,7 +92,10 @@ async fn run_server() -> anyhow::Result<()> {
         .route("/health/live", get(health_live))
         .route("/health/ready", get(health_ready))
         .route("/v1/device-key/request", post(request_device_key))
-        .route("/v1/device-key/verify", post(verify_device_key))
+        .route(
+            "/v1/device-key/verify",
+            post(verify_device_key).layer(DefaultBodyLimit::max(64 * 1024)),
+        )
         .route("/v1/models", get(models))
         .route("/v1/quota", get(quota))
         .route("/v1/capabilities", get(capabilities))
@@ -111,6 +115,10 @@ async fn run_server() -> anyhow::Result<()> {
         .route(
             "/internal/admin/devices/:device_pubkey/daily-limit",
             put(update_admin_daily_limit),
+        )
+        .route(
+            "/internal/admin/devices/:device_pubkey/block",
+            put(update_device_block),
         )
         .with_state(state)
         .layer(DefaultBodyLimit::max(config.max_request_body_bytes))
@@ -254,6 +262,8 @@ async fn response_security_headers(request: Request<Body>, next: Next) -> Respon
 #[derive(Debug, Deserialize)]
 struct DeviceKeyRequest {
     device_pubkey: String,
+    #[serde(default)]
+    auto_configure: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -261,6 +271,7 @@ struct DeviceKeyVerifyRequest {
     device_pubkey: String,
     challenge_id: String,
     signature: String,
+    android_proof: Option<android_proof::Proof>,
 }
 
 async fn request_device_key(
@@ -276,11 +287,26 @@ async fn request_device_key(
     state
         .minute_rate
         .reserve(&format!("enroll:{}", device_pubkey))?;
-    let challenge = state
-        .store
-        .create_enrollment_challenge(&device_pubkey)
-        .map_err(ApiError::from_store)?;
-    Ok(Json(json!({"ok": true, "data": challenge})))
+    let challenge = if request.auto_configure {
+        state.store.begin_enrollment(
+            &device_pubkey,
+            state.config.auto_device_limit,
+            state.config.limits.requests_per_day,
+        )
+    } else {
+        state.store.create_enrollment_challenge(&device_pubkey)
+    }
+    .map_err(ApiError::from_store)?;
+    let mut data = json!(challenge);
+    if state.config.require_android_proof
+        || state
+            .store
+            .requires_android_proof(&device_pubkey)
+            .map_err(ApiError::from_store)?
+    {
+        data["android_nonce"] = json!(android_proof::nonce(&challenge));
+    }
+    Ok(Json(json!({"ok": true, "data": data})))
 }
 
 async fn verify_device_key(
@@ -310,9 +336,22 @@ async fn verify_device_key(
             "proxy.device_signature_invalid",
         ));
     }
+    let required = state.config.require_android_proof
+        || state
+            .store
+            .requires_android_proof(&device_pubkey)
+            .map_err(ApiError::from_store)?;
+    if required {
+        android_proof::verify(
+            &state.config.verifier_socket,
+            &challenge,
+            request.android_proof,
+        )
+        .await?;
+    }
     let issued = state
         .store
-        .complete_enrollment(&challenge.challenge_id, &challenge.device_pubkey)
+        .complete_enrollment(&challenge.challenge_id, &challenge.device_pubkey, required)
         .map_err(ApiError::from_store)?;
     Ok(Json(json!({"ok": true, "data": issued})))
 }
@@ -689,6 +728,44 @@ async fn admin_device_allowlist(
     Ok(Json(json!({"ok": true, "data": allowlist})))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BlockRequest {
+    blocked: bool,
+}
+
+async fn update_device_block(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(device_pubkey): AxumPath<String>,
+    Json(request): Json<BlockRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let key = authenticate(&state, &headers)?;
+    key.require_scope("usage.admin.write")
+        .map_err(ApiError::from_store)?;
+    let device = normalize_device_pubkey(&device_pubkey).map_err(|_| {
+        ApiError::bad_request(
+            "device_enrollment_invalid",
+            "proxy.device_enrollment_invalid",
+        )
+    })?;
+    let changed = state
+        .store
+        .set_device_blocked(Some(&key.key_id), &device, request.blocked)
+        .map_err(|error| ApiError::from_store(StoreError::Database(error)))?
+        .ok_or_else(|| {
+            ApiError::not_found(
+                "relay_client_key_not_found",
+                "proxy.relay_client_key_not_found",
+            )
+        })?;
+    info!(actor_key_id=%key.key_id,blocked=request.blocked,changed,"relay device access updated");
+    Ok(Json(
+        json!({"ok":true,"data":{"schema_version":1,"device_pubkey":device,
+        "blocked":request.blocked,"changed":changed}}),
+    ))
+}
+
 async fn update_admin_daily_limit(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -987,10 +1064,17 @@ fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<AuthenticatedKe
     let token = bearer_token(headers)
         .or_else(|| header_value(headers, "x-relay-key"))
         .ok_or_else(|| ApiError::unauthorized("missing_api_key", "proxy.missing_api_key"))?;
-    state
+    let key = state
         .store
         .authenticate(&token)
-        .map_err(ApiError::from_store)
+        .map_err(ApiError::from_store)?;
+    if state.config.require_android_proof && key.device_pubkey.is_some() && !key.android_verified {
+        return Err(ApiError::unauthorized(
+            "device_verification_required",
+            "proxy.device_verification_required",
+        ));
+    }
+    Ok(key)
 }
 
 fn bearer_token(headers: &HeaderMap) -> Option<String> {
@@ -1177,6 +1261,10 @@ impl ApiError {
             ),
             StoreError::DeviceNotAllowed => {
                 Self::forbidden("device_not_allowlisted", "proxy.device_not_allowlisted")
+            }
+            StoreError::DeviceBlocked => Self::forbidden("device_blocked", "proxy.device_blocked"),
+            StoreError::EnrollmentCapacity => {
+                Self::too_many_requests("device_capacity", "proxy.device_capacity")
             }
             StoreError::EnrollmentInvalid => Self::bad_request(
                 "device_enrollment_invalid",
