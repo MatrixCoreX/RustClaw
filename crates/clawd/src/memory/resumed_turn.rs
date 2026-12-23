@@ -20,7 +20,7 @@ pub(crate) fn prepare(
     result: &Value,
     is_llm_reply: bool,
 ) -> anyhow::Result<Option<PreparedTurn>> {
-    if status != "succeeded" || task.kind != "ask" {
+    if status != "succeeded" || task.kind != "ask" || !super::settings::can_record_turn(task) {
         return Ok(None);
     }
     // Match prepare_ask_input: the opaque original text is the memory input.

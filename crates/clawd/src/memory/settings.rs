@@ -162,9 +162,64 @@ pub(crate) fn resolve_principal_memory_settings(
     )
 }
 
+// A child objective is authored by the planner. Only the parent can contribute
+// a user turn. Old checkpoints without a host-issued read policy fail closed.
+fn child(payload: &serde_json::Value) -> bool {
+    payload["task_role"] == "subagent_child"
+}
+
+fn payload_isolated(payload: &serde_json::Value) -> bool {
+    payload["memory_mode"] == "isolated"
+        || (child(payload) && payload["memory_mode"] != "read_only")
+}
+
+fn memory_conversation(payload: &serde_json::Value) -> Option<&str> {
+    let id = if child(payload) {
+        payload.pointer("/child_execution/memory_conversation_id")
+    } else {
+        payload.get("conversation_id")
+    };
+    id.and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+}
+
+pub(crate) struct ChildMemoryPolicy {
+    isolated: bool,
+    conversation_id: Option<String>,
+}
+
+impl ChildMemoryPolicy {
+    pub(crate) fn from_parent(raw: &str) -> anyhow::Result<Self> {
+        let payload: serde_json::Value = serde_json::from_str(raw)?;
+        anyhow::ensure!(payload.is_object(), "child_parent_payload_invalid");
+        Ok(Self {
+            isolated: payload_isolated(&payload),
+            conversation_id: memory_conversation(&payload).map(str::to_owned),
+        })
+    }
+
+    pub(crate) fn apply(&self, payload: &mut serde_json::Value) {
+        // A retry must never loosen an explicitly isolated previous attempt.
+        let isolated = self.isolated || payload["memory_mode"] == "isolated";
+        payload["memory_mode"] = serde_json::json!(if isolated { "isolated" } else { "read_only" });
+        // Do not put a delegated task in the parent's visible conversation.
+        if !isolated {
+            if let Some(id) = &self.conversation_id {
+                payload["child_execution"]["memory_conversation_id"] = serde_json::json!(id);
+            }
+        }
+    }
+}
+
 pub(crate) fn isolated(task: &crate::ClaimedTask) -> bool {
     serde_json::from_str::<serde_json::Value>(&task.payload_json)
-        .is_ok_and(|p| p["memory_mode"] == "isolated")
+        .map_or(true, |payload| payload_isolated(&payload))
+}
+
+pub(crate) fn can_record_turn(task: &crate::ClaimedTask) -> bool {
+    serde_json::from_str::<serde_json::Value>(&task.payload_json)
+        .is_ok_and(|payload| payload.is_object() && !child(&payload) && !payload_isolated(&payload))
 }
 
 pub(crate) fn resolve_task_memory_settings(
@@ -186,25 +241,19 @@ pub(crate) fn resolve_task_memory_settings(
         .map_err(|error| anyhow::anyhow!("memory_settings_db_pool_failed:{error}"))?;
     let principal_id = crate::repo::auth::principal_id_for_user_key(&db, user_key)?
         .ok_or_else(|| anyhow::anyhow!("memory_settings_principal_not_found"))?;
-    let conversation_id = serde_json::from_str::<serde_json::Value>(&task.payload_json)
-        .ok()
-        .and_then(|payload| {
-            payload
-                .get("conversation_id")
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(ToString::to_string)
-        });
+    let payload: serde_json::Value = serde_json::from_str(&task.payload_json)?;
+    let conversation_id = memory_conversation(&payload);
     resolve_memory_settings(
         &db,
         &principal_id,
-        conversation_id.as_deref(),
+        conversation_id,
         state.policy.memory.long_term_enabled,
     )
     .map(|mut settings| {
-        if isolated(task) {
+        if payload_isolated(&payload) {
             settings.use_memory = false;
+        }
+        if payload_isolated(&payload) || child(&payload) {
             settings.generate_memory = false;
         }
         Some(settings)
@@ -217,7 +266,7 @@ pub(crate) fn task_memory_generation_enabled(
 ) -> bool {
     match resolve_task_memory_settings(state, task) {
         Ok(Some(settings)) => settings.generate_memory,
-        Ok(None) => state.policy.memory.long_term_enabled,
+        Ok(None) => can_record_turn(task) && state.policy.memory.long_term_enabled,
         Err(_) => false,
     }
 }

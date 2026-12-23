@@ -131,6 +131,16 @@ fn outbox_reconciliation_uses_the_canonical_task_schema_and_terminal_status() {
     )
     .unwrap();
     assert_eq!(missing_turn_task_ids(&db).unwrap(), vec!["task-reconcile"]);
+    // Coincident memory from an ordinary turn must not re-open child work.
+    for payload in [
+        r#"{"memory_mode":"isolated"}"#,
+        r#"{"task_role":"subagent_child"}"#,
+        r#"{"task_role":"subagent_child","memory_mode":"read_only"}"#,
+    ] {
+        db.execute("UPDATE tasks SET payload_json=?1", [payload]).unwrap();
+        assert!(missing_turn_task_ids(&db).unwrap().is_empty());
+    }
+    db.execute("UPDATE tasks SET payload_json='{}'", []).unwrap();
     db.execute(
         "UPDATE tasks SET status = 'failed' WHERE task_id = 'task-reconcile'",
         [],
@@ -677,4 +687,72 @@ fn isolated_turn_neither_records_sources_nor_enqueues_memory_work() {
         &state, &db, &task, "sample", Some("answer"), true, None
     ).unwrap().is_empty());
     assert_eq!(count(), before);
+}
+
+#[test]
+fn delegated_turns_never_enter_user_memory_even_after_resume() {
+    use crate::memory::settings::{can_record_turn, isolated, ChildMemoryPolicy};
+    let state = operations_state();
+    let db = state.core.db.get().unwrap();
+    crate::memory::indexing::ensure_retrieval_schema(&db).unwrap();
+    crate::memory::vector_store::ensure_vector_pipeline_schema(&db).unwrap();
+    let counts = || {
+        db.query_row(
+            "SELECT (SELECT count(*) FROM memories), (SELECT count(*) FROM memory_jobs),
+                    (SELECT count(*) FROM memory_source_events), (SELECT count(*) FROM memory_retrieval_index),
+                    (SELECT count(*) FROM memory_vector_rows)", [],
+            |r| Ok((r.get::<_,i64>(0)?, r.get::<_,i64>(1)?, r.get::<_,i64>(2)?,
+                    r.get::<_,i64>(3)?, r.get::<_,i64>(4)?))
+        ).unwrap()
+    };
+    let before = counts();
+    let mut task = fixture_task("delegated-turn");
+    assert!(can_record_turn(&task));
+    for (parent, expected) in [
+        (r#"{"memory_mode":"isolated"}"#, "isolated"),
+        (r#"{"task_role":"subagent_child"}"#, "isolated"),
+        (r#"{"conversation_id":"conversation-1"}"#, "read_only"),
+    ] {
+        let mut raw = parent.to_owned();
+        for _ in 0..2 {
+            let mut child = serde_json::json!({"task_role":"subagent_child", "text":"internal objective",
+                "child_execution":{}, "child_task_contract":{"memory_mode":"read_only"}});
+            ChildMemoryPolicy::from_parent(&raw)
+                .unwrap()
+                .apply(&mut child);
+            assert_eq!(child["memory_mode"], expected);
+            assert!(child.get("conversation_id").is_none());
+            if expected == "read_only" {
+                assert_eq!(
+                    child["child_execution"]["memory_conversation_id"],
+                    "conversation-1"
+                );
+            }
+            raw = child.to_string();
+            task.payload_json = raw.clone();
+            assert_eq!(isolated(&task), expected == "isolated");
+            assert!(!can_record_turn(&task));
+            assert!(persist_turn_and_enqueue_in_connection(
+                &state,
+                &db,
+                &task,
+                "internal objective",
+                Some("internal result"),
+                true,
+                Some(&fixture_settings())
+            )
+            .unwrap()
+            .is_empty());
+            assert!(crate::memory::resumed_turn::prepare(
+                &state,
+                &task,
+                "succeeded",
+                &serde_json::json!({"text":"internal result"}),
+                true
+            )
+            .unwrap()
+            .is_none());
+            assert_eq!(counts(), before);
+        }
+    }
 }

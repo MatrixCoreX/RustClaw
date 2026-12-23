@@ -1,3 +1,11 @@
+const DELIVERY_ATTENTION_PAGE_SIZE: usize = 20;
+
+#[derive(Deserialize, Default)]
+struct DeliveryAttentionQuery {
+    before_ts: Option<i64>,
+    before_task_id: Option<String>,
+}
+
 #[derive(Serialize)]
 struct DeliveryAttentionItem {
     task_id: String,
@@ -34,7 +42,7 @@ fn collect_delivery_attention(
     db: &rusqlite::Connection,
     principal: &str,
     user_key: &str,
-    cutoff: i64,
+    cursor: &DeliveryAttentionQuery,
 ) -> rusqlite::Result<Vec<DeliveryAttentionItem>> {
     let mut query = db.prepare_cached(
         "WITH owned AS (
@@ -44,48 +52,71 @@ fn collect_delivery_attention(
          ), attention AS (
              SELECT t.task_id,t.channel,o.updated_at_ts AS updated_at,o.last_error_code AS error,o.state AS state
              FROM channel_terminal_delivery_outbox o JOIN owned t ON t.task_id=o.task_id
-             WHERE o.state IN ('failed','query_required') AND o.updated_at_ts>=?3
+             WHERE o.state IN ('failed','query_required')
              UNION ALL
              SELECT t.task_id,t.channel,CAST(r.updated_at AS INTEGER),
                     json_extract(r.result_json,'$.notification.error_code'),
                     json_extract(r.result_json,'$.notification.delivery_status')
              FROM scheduled_job_runs r JOIN owned t ON t.task_id=r.task_id
-             WHERE t.status='succeeded' AND CAST(r.updated_at AS INTEGER)>=?3
+             WHERE t.status='succeeded'
+               AND r.rowid=(SELECT r2.rowid FROM scheduled_job_runs r2
+                 WHERE r2.task_id=t.task_id ORDER BY CAST(r2.updated_at AS INTEGER) DESC,r2.rowid DESC LIMIT 1)
                AND CASE WHEN json_valid(r.result_json) THEN
                    json_extract(r.result_json,'$.notification.delivery_status') IN ('failed','query_required')
                ELSE 0 END
                AND NOT EXISTS (SELECT 1 FROM channel_terminal_delivery_outbox o WHERE o.task_id=t.task_id)
          )
          SELECT task_id,channel,updated_at,error,state FROM attention
-         ORDER BY updated_at DESC,task_id LIMIT 20",
+         WHERE ?3 IS NULL OR updated_at < ?3 OR (updated_at = ?3 AND task_id > ?4)
+         ORDER BY updated_at DESC,task_id LIMIT ?5",
     )?;
-    let rows = query.query_map(rusqlite::params![principal, user_key, cutoff], |row| {
-        let error: Option<String> = row.get(3)?;
-        let status: String = row.get(4)?;
-        Ok(DeliveryAttentionItem {
-            task_id: row.get(0)?,
-            channel: row.get(1)?,
-            updated_at: row.get(2)?,
-            action: delivery_attention_action(error.as_deref(), &status),
-        })
-    })?;
+    let rows = query.query_map(
+        rusqlite::params![
+            principal,
+            user_key,
+            cursor.before_ts,
+            cursor.before_task_id,
+            (DELIVERY_ATTENTION_PAGE_SIZE + 1) as i64
+        ],
+        |row| {
+            let error: Option<String> = row.get(3)?;
+            let status: String = row.get(4)?;
+            Ok(DeliveryAttentionItem {
+                task_id: row.get(0)?,
+                channel: row.get(1)?,
+                updated_at: row.get(2)?,
+                action: delivery_attention_action(error.as_deref(), &status),
+            })
+        },
+    )?;
     rows.collect()
 }
 
 async fn delivery_attention(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Query(cursor): Query<DeliveryAttentionQuery>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
     let identity = match require_ui_identity(&state, &headers) {
         Ok(identity) => identity,
         Err(response) => return response,
     };
-    let cutoff = now_unix_seconds().saturating_sub(7 * 86400);
+    if cursor.before_ts.is_some() != cursor.before_task_id.is_some()
+        || cursor.before_ts.is_some_and(|ts| ts < 0)
+        || cursor
+            .before_task_id
+            .as_ref()
+            .is_some_and(|id| id.trim().is_empty() || id.len() > 256)
+    {
+        return crate::api_err(StatusCode::BAD_REQUEST, "delivery_attention_cursor_invalid");
+    }
     match tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
         let db = state.core.db.get()?;
-        let items =
-            collect_delivery_attention(&db, &identity.principal_id, &identity.user_key, cutoff)?;
-        Ok(json!({"schema_version":1,"items":items}))
+        let mut items =
+            collect_delivery_attention(&db, &identity.principal_id, &identity.user_key, &cursor)?;
+        let has_more = items.len() > DELIVERY_ATTENTION_PAGE_SIZE;
+        items.truncate(DELIVERY_ATTENTION_PAGE_SIZE);
+        Ok(json!({"schema_version":1,"items":items,"has_more":has_more}))
     })
     .await
     {
@@ -98,37 +129,6 @@ async fn delivery_attention(
 }
 
 #[cfg(test)]
-#[test]
-fn delivery_attention_includes_only_current_owner_and_unresolved_failures() -> rusqlite::Result<()>
-{
-    assert_eq!(delivery_attention_action(Some("channel_delivery_confirmation_required"), "failed"), "verify_receipt");
-    let db = rusqlite::Connection::open_in_memory()?;
-    db.execute_batch(
-        "CREATE TABLE tasks(task_id TEXT,channel TEXT,status TEXT,principal_id TEXT,user_key TEXT);
-         INSERT INTO tasks VALUES ('mine','wechat','succeeded','owner','key'),
-             ('foreign','wechat','succeeded','other','key'),
-             ('settled','wechat','succeeded','owner','key'),
-             ('legacy','wechat','succeeded',NULL,'key');
-         CREATE TABLE channel_terminal_delivery_outbox(task_id TEXT,state TEXT,updated_at_ts INTEGER,last_error_code TEXT);
-         INSERT INTO channel_terminal_delivery_outbox VALUES
-             ('mine','failed',11,'channel_delivery_scope_mismatch'),
-             ('foreign','failed',11,'channel_delivery_scope_mismatch'),
-             ('settled','completed',10,NULL);
-         CREATE TABLE scheduled_job_runs(task_id TEXT,updated_at TEXT,result_json TEXT);",
-    )?;
-    let failed = json!({"notification":{"delivery_status":"failed","error_code":"channel.provider.unknown"}}).to_string();
-    for task in ["mine", "legacy", "settled"] {
-        db.execute(
-            "INSERT INTO scheduled_job_runs VALUES(?1,'10',?2)",
-            rusqlite::params![task, failed],
-        )?;
-    }
-    let rows = collect_delivery_attention(&db, "owner", "key", 8)?;
-    assert_eq!(
-        rows.iter()
-            .map(|row| (&*row.task_id, row.action))
-            .collect::<Vec<_>>(),
-        [("mine", "review_binding"), ("legacy", "verify_receipt")]
-    );
-    Ok(())
+mod delivery_attention_tests {
+    include!("delivery_attention_tests.rs");
 }

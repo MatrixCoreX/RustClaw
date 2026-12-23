@@ -57,16 +57,16 @@ pub(crate) fn parent_interactive_approval_available(payload_json: &str) -> bool 
 }
 
 // Ownership comes from the persisted parent, never a child-supplied payload.
-pub(super) fn persisted_parent_principal(
+pub(super) fn persisted_parent_scope(
     db: &rusqlite::Connection,
     parent_task_id: &str,
     user_id: i64,
     chat_id: i64,
     user_key: Option<&str>,
-) -> anyhow::Result<Option<String>> {
+) -> anyhow::Result<(Option<String>, crate::memory::settings::ChildMemoryPolicy)> {
     let row = db
         .query_row(
-            "SELECT user_id, chat_id, user_key, principal_id FROM tasks WHERE task_id = ?1",
+            "SELECT user_id, chat_id, user_key, principal_id, payload_json FROM tasks WHERE task_id = ?1",
             params![parent_task_id],
             |row| {
                 Ok((
@@ -74,6 +74,7 @@ pub(super) fn persisted_parent_principal(
                     row.get::<_, i64>(1)?,
                     row.get::<_, Option<String>>(2)?,
                     row.get::<_, Option<String>>(3)?,
+                    row.get::<_, String>(4)?,
                 ))
             },
         )
@@ -82,7 +83,10 @@ pub(super) fn persisted_parent_principal(
     if row.0 != user_id || row.1 != chat_id || row.2.as_deref() != user_key {
         anyhow::bail!("child_parent_actor_mismatch");
     }
-    Ok(row.3)
+    Ok((
+        row.3,
+        crate::memory::settings::ChildMemoryPolicy::from_parent(&row.4)?,
+    ))
 }
 
 pub(crate) fn enqueue_child_task_specs(
@@ -122,7 +126,7 @@ pub(crate) fn enqueue_child_task_specs(
         .map_err(|e| anyhow::anyhow!("db pool: {e}"))?;
     let preliminary = super::child_task_graph::prepare_child_task_graph(specs, max_parallel)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let principal_id = persisted_parent_principal(
+    let (principal_id, memory_policy) = persisted_parent_scope(
         &tx,
         &parent.parent_task_id,
         parent.user_id,
@@ -159,12 +163,13 @@ pub(crate) fn enqueue_child_task_specs(
         if spec.parent_task_id != parent.parent_task_id {
             anyhow::bail!("child_parent_mismatch");
         }
-        let payload = child_task_payload(
+        let mut payload = child_task_payload(
             state,
             spec,
             parent.execution_policy_stamp.as_ref(),
             parent.interactive_approval_available,
         )?;
+        memory_policy.apply(&mut payload);
         queued_model_policies.push(json!({
             "child_task_id": spec.child_task_id,
             "role": spec.role,
@@ -248,7 +253,7 @@ pub(crate) fn start_inline_child_task(
         anyhow::bail!("child_parent_mismatch");
     }
     let graph = super::child_task_graph::prepare_child_task_graph(std::slice::from_ref(spec), 1)?;
-    let payload = child_task_payload(
+    let mut payload = child_task_payload(
         state,
         spec,
         parent.execution_policy_stamp.as_ref(),
@@ -268,13 +273,14 @@ pub(crate) fn start_inline_child_task(
         .get()
         .map_err(|e| anyhow::anyhow!("db pool: {e}"))?;
     let tx = db.transaction()?;
-    let principal_id = persisted_parent_principal(
+    let (principal_id, memory_policy) = persisted_parent_scope(
         &tx,
         &parent.parent_task_id,
         parent.user_id,
         parent.chat_id,
         parent.user_key.as_deref(),
     )?;
+    memory_policy.apply(&mut payload);
     super::child_task_graph::persist_child_task_graph(&tx, &graph, &now)?;
     tx.execute(
         "INSERT INTO tasks (

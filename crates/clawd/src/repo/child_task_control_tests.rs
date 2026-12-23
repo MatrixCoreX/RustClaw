@@ -153,7 +153,7 @@ fn failed_child_retry_preserves_contract_and_supersedes_previous_attempt() {
         &state,
         parent_task_id,
         "running",
-        &json!({"text": "parent"}),
+        &json!({"text": "parent", "memory_mode": "isolated"}),
         &json!({"child_task_ids": [child_task_id]}),
     );
     insert_task(
@@ -177,6 +177,7 @@ fn failed_child_retry_preserves_contract_and_supersedes_previous_attempt() {
     assert_eq!(update.retry_index, 1);
     assert_eq!(update.lifecycle["state"], "queued");
     let payload = task_payload(&state, &update.child_task_id);
+    assert_eq!(payload["memory_mode"], "isolated");
     assert_eq!(
         payload["text"],
         "repair the failing verification without changing the public API"

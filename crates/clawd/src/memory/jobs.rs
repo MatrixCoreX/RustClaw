@@ -159,6 +159,9 @@ pub(crate) fn enqueue_turn_memory_jobs(
     assistant_source_memory_id: Option<i64>,
     force_consolidation: bool,
 ) -> anyhow::Result<Vec<String>> {
+    if !super::settings::can_record_turn(task) {
+        return Ok(Vec::new());
+    }
     let db = state
         .core
         .db
@@ -216,6 +219,9 @@ pub(crate) fn persist_turn_and_enqueue(
     assistant_content: Option<&str>,
     force_consolidation: bool,
 ) -> anyhow::Result<Vec<String>> {
+    if !super::settings::can_record_turn(task) {
+        return Ok(Vec::new());
+    }
     let db = state
         .core
         .db
@@ -248,7 +254,7 @@ pub(crate) fn persist_turn_and_enqueue_in_connection(
     force_consolidation: bool,
     settings: Option<&super::settings::MemoryEffectiveSettings>,
 ) -> anyhow::Result<Vec<String>> {
-    if super::settings::isolated(task) {
+    if !super::settings::can_record_turn(task) {
         return Ok(Vec::new());
     }
     require_memory_job_schema(tx)?;
@@ -1263,7 +1269,11 @@ fn missing_turn_task_ids(db: &Connection) -> anyhow::Result<Vec<String>> {
          FROM tasks t
          JOIN memories m ON m.principal_id = t.principal_id AND m.chat_id = t.chat_id
          WHERE t.status = 'succeeded' AND t.kind = 'ask'
-           AND CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json,'$.memory_mode') IS NOT 'isolated' ELSE 1 END
+           AND CASE WHEN json_valid(t.payload_json) THEN
+               json_type(t.payload_json)='object'
+               AND json_extract(t.payload_json,'$.memory_mode') IS NOT 'isolated'
+               AND json_extract(t.payload_json,'$.task_role') IS NOT 'subagent_child'
+             ELSE 0 END
            AND NOT EXISTS (SELECT 1 FROM memory_turn_evidence_deferrals d WHERE d.task_id=t.task_id)
            AND m.created_at_ts >= COALESCE(CAST(t.updated_at AS INTEGER), 0) - 5
            AND m.created_at_ts <= COALESCE(CAST(t.updated_at AS INTEGER), 0) + 5

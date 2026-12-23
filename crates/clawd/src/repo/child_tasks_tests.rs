@@ -592,7 +592,7 @@ fn scheduler_persists_and_serializes_overlapping_local_worktree_children() {
         &state,
         parent_task_id,
         "running",
-        &json!({"text": "parent"}),
+        &json!({"text": "parent", "memory_mode": "isolated"}),
         &json!({}),
     );
     let mut writer = sample_child_spec(parent_task_id, "task-child-writer", true);
@@ -640,6 +640,7 @@ fn scheduler_persists_and_serializes_overlapping_local_worktree_children() {
             )
             .expect("persisted batch payload");
         let payload: Value = serde_json::from_str(&stored).expect("child payload");
+        assert_eq!(payload["memory_mode"], "isolated");
         assert_eq!(payload["child_execution"]["result_projection_version"], 2);
     }
 }
@@ -654,7 +655,7 @@ fn inline_child_starts_with_independent_running_claim_and_graph_node() {
         &state,
         parent_task_id,
         "running",
-        &json!({"text": "parent"}),
+        &json!({"text": "parent", "memory_mode": "isolated"}),
         &json!({}),
     );
     let spec = sample_child_spec(parent_task_id, "task-child-inline", true);
@@ -678,6 +679,8 @@ fn inline_child_starts_with_independent_running_claim_and_graph_node() {
 
     assert_eq!(claimed.task_id, "task-child-inline");
     assert_eq!(claimed.claim_attempt, 1);
+    assert!(crate::memory::settings::isolated(&claimed));
+    assert_eq!(payload["memory_mode"], "isolated");
     assert_ne!(claimed.task_id, parent_task_id);
     assert_eq!(payload["task_role"], "subagent_child");
     assert_eq!(payload["child_execution"]["result_projection_version"], 2);
@@ -699,6 +702,7 @@ fn inline_child_starts_with_independent_running_claim_and_graph_node() {
     assert_eq!(row.2, 1);
     let stored_payload: Value = serde_json::from_str(&row.3).expect("parse child payload");
     assert_eq!(stored_payload["parent_task_id"], parent_task_id);
+    assert_eq!(stored_payload["memory_mode"], "isolated");
     assert_eq!(
         stored_payload["child_execution"]["result_projection_version"],
         2

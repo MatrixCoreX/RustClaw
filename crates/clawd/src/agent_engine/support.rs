@@ -1156,6 +1156,9 @@ fn build_agent_loop_user_input_checkpoint_progress_payload_with_budget(
     })
 }
 
+#[path = "checkpoint_delay.rs"]
+mod checkpoint_delay;
+
 pub(super) fn publish_agent_loop_checkpoint_progress(
     state: &AppState,
     task: &ClaimedTask,
@@ -1168,11 +1171,11 @@ pub(super) fn publish_agent_loop_checkpoint_progress(
         state.task_llm_call_count(&task.task_id),
         state.task_llm_elapsed_ms(&task.task_id),
     );
-    let retry_after_seconds = if resume_reason == "resource_admission_wait" {
-        resource_wait_retry_after_seconds(loop_state.resource_wait_attempts)
-    } else {
-        60
-    };
+    let retry_after_seconds = checkpoint_delay::retry_seconds(
+        resume_reason,
+        loop_state.resource_wait_attempts,
+        loop_state.task_budget_slice.as_ref(),
+    );
     let next_check_after = now_ts.saturating_add(retry_after_seconds);
     let mut payload = build_agent_loop_checkpoint_progress_payload_with_budget(
         task,

@@ -20,21 +20,33 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, onViewTask, 
   const owns = useRequestOwner(requestScope);
   const fetchRef = useRef(apiFetch);
   const [items, setItems] = useState<DeliveryItem[]>();
+  const [hasMore, setHasMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
 
   useEffect(() => { fetchRef.current = apiFetch; }, [apiFetch]);
-  const refresh = useCallback(async (signal?: AbortSignal) => {
+  const refresh = useCallback(async (signal?: AbortSignal, after?: DeliveryItem) => {
     if (!owns()) return;
     setBusy(true);
     setError(false);
     try {
-      const res = await fetchRef.current("/v1/tasks/delivery-attention", { signal });
-      const body = await readJsonApiResponse<ApiResponse<{ items: DeliveryItem[] }>>(res);
-      if (!res.ok || !body.ok || !body.data) throw new Error("delivery_attention_unavailable");
-      if (owns() && !signal?.aborted) setItems(body.data.items);
+      const query = after ? new URLSearchParams({
+        before_ts: String(after.updated_at),
+        before_task_id: after.task_id,
+      }) : null;
+      const res = await fetchRef.current(`/v1/tasks/delivery-attention${query ? `?${query}` : ""}`, { signal });
+      const body = await readJsonApiResponse<ApiResponse<{ items: DeliveryItem[]; has_more?: boolean }>>(res);
+      if (!res.ok || !body.ok || !body.data || !Array.isArray(body.data.items)) throw new Error("delivery_attention_unavailable");
+      if (!owns() || signal?.aborted) return;
+      const incoming = body.data.items;
+      setItems(previous => {
+        if (!after) return incoming;
+        const seen = new Set(previous?.map(item => item.task_id));
+        return [...(previous ?? []), ...incoming.filter(item => !seen.has(item.task_id))];
+      });
+      setHasMore(body.data.has_more === true && incoming.length > 0);
     } catch {
-      if (owns() && !signal?.aborted) { setError(true); setItems(undefined); }
+      if (owns() && !signal?.aborted) setError(true);
     } finally {
       if (owns() && !signal?.aborted) setBusy(false);
     }
@@ -42,6 +54,8 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, onViewTask, 
 
   useEffect(() => {
     const abort = new AbortController();
+    setItems(undefined);
+    setHasMore(false);
     void refresh(abort.signal);
     return () => abort.abort();
   }, [refresh]);
@@ -53,7 +67,7 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, onViewTask, 
         className="theme-secondary-btn px-3 py-2 text-sm">{busy ? t("读取中…", "Loading…") : t("刷新", "Refresh")}</button>
     </div>
     {error && <p role="alert" className="text-sm">{t("暂时无法读取投递记录，请稍后刷新。", "Delivery records are unavailable. Try refreshing shortly.")}</p>}
-    {items?.length === 0 && <p className="text-sm opacity-70">{t("最近 7 天没有待核对的投递。", "No deliveries need review in the past 7 days.")}</p>}
+    {!error && items?.length === 0 && <p className="text-sm opacity-70">{t("当前没有待核对的投递。", "No deliveries need review.")}</p>}
     {items && items.length > 0 && <ul className="divide-y divide-current/10">
       {items.map(item => <li key={item.task_id} className="space-y-2 py-3 text-sm">
         <p className="font-medium">{item.channel === "wechat" ? t("微信", "WeChat") : item.channel} · {new Date(item.updated_at * 1000).toLocaleString()}</p>
@@ -68,5 +82,10 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, onViewTask, 
         </div>
       </li>)}
     </ul>}
+    {hasMore && items && items.length > 0 && <button type="button"
+      className="theme-secondary-btn px-3 py-2 text-sm" disabled={busy || !requestScope}
+      onClick={() => void refresh(undefined, items[items.length - 1])}>
+      {t("查看更早的投递", "Show older deliveries")}
+    </button>}
   </section>;
 }

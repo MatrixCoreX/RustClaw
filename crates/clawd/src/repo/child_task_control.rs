@@ -116,7 +116,7 @@ pub(crate) fn retry_child_task_with_revised_goal(
         anyhow::bail!("parent_task_not_active");
     }
 
-    let principal_id = super::child_tasks::persisted_parent_principal(
+    let (principal_id, memory_policy) = super::child_tasks::persisted_parent_scope(
         &tx,
         parent_task_id,
         user_id,
@@ -141,6 +141,7 @@ pub(crate) fn retry_child_task_with_revised_goal(
         revised_goal,
         retry_index,
     )?;
+    memory_policy.apply(&mut payload);
     let contract = payload
         .get("child_task_contract")
         .cloned()
