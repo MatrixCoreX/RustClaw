@@ -26,6 +26,42 @@ class Checkpoints(unittest.TestCase):
         subprocess.run(['git','-C',str(self.root),'-c','user.name=fixture','-c','user.email=fixture@example.invalid','commit','--allow-empty','-qm','fixture'],check=True)
     def create(self):
         return checkpoint.create(self.root,self.destination,mode='offline',unit='',offline=True,reserve=0)
+    def test_relay_only_checkout_requires_matching_ui_ancestry_and_exact_tree(self):
+        def git(*args):
+            return subprocess.check_output(['git', '-C', str(self.root), '-c', 'user.name=fixture',
+                '-c', 'user.email=fixture@example.invalid', *args], text=True).strip()
+        def commit(path):
+            git('add', path)
+            git('commit', '-qm', 'fixture')
+            return git('rev-parse', 'HEAD')
+        marker = self.root / 'UI/dist/.agent-ui-source-commit'
+        marker.parent.mkdir(parents=True)
+        script = self.root / 'service.py'
+        script.write_text('pass')
+        build = commit('service.py')
+        relay = self.root / 'llm-relay-server'
+        relay.mkdir()
+        (relay / 'service.py').write_text('pass')
+        source = commit('llm-relay-server')
+        matches = checkpoint.relay_only_checkout
+        self.assertFalse(matches(self.root, build, source))
+        marker.write_text(source)
+        self.assertFalse(matches(self.root, build, source))
+        marker.write_text(build + '\n')
+        self.assertTrue(matches(self.root, build, source))
+        self.assertFalse(matches(self.root, build, None))
+        self.assertFalse(matches(self.root, build, '0' * 40))
+        marker.unlink()
+        (self.root / 'marker').write_text(build)
+        marker.symlink_to(self.root / 'marker')
+        self.assertFalse(matches(self.root, build, source))
+        marker.unlink()
+        marker.write_text(build)
+        git('mv', 'service.py', 'llm-relay-server/moved.py')
+        git('commit', '-qm', 'move')
+        self.assertFalse(matches(self.root, build, git('rev-parse', 'HEAD')))
+        self.assertFalse(matches(self.root, build, source))
+
     def test_deployed_revision_requires_both_verified_install_markers(self):
         revision = 'a' * 40
         unrelated_revision = 'b' * 40

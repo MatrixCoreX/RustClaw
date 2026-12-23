@@ -63,9 +63,37 @@ def running_revision(root):
     version=report['data']['version'];revision=version.get('build_revision')
     if not isinstance(revision, str) or not re.fullmatch(r'[0-9a-f]{40}', revision):
         raise RuntimeError('checkpoint_cohort_mismatch')
-    if version.get('source_match') == 'different' and not deployed_revision_matches(root, revision):
+    if (version.get('source_match') == 'different'
+            and not deployed_revision_matches(root, revision)
+            and not relay_only_checkout(root, revision, version.get('source_revision'))):
         raise RuntimeError('checkpoint_cohort_mismatch')
     return revision
+
+
+def relay_only_checkout(root, revision, source):
+    """Recognize an integrated checkout whose only changes are in the standalone relay."""
+    if not all(isinstance(sha, str) and re.fullmatch(r'[0-9a-f]{40}', sha)
+               for sha in (revision, source)) or revision == source:
+        return False
+    marker = root / 'UI/dist/.agent-ui-source-commit'
+    git = ['git', '--no-replace-objects', '-C', str(root)]
+    try:
+        if (marker.is_symlink() or not marker.is_file() or marker.stat().st_size > 64
+                or marker.resolve() != marker or marker.read_text().strip() != revision):
+            return False
+        def read(*args):
+            return subprocess.check_output([*git, *args], stderr=subprocess.DEVNULL, timeout=5)
+        if read('rev-parse', '--verify', 'HEAD').strip() != source.encode():
+            return False
+        read('merge-base', '--is-ancestor', revision, source)
+        # Compare both sides of moves, with byte paths and no external diff helpers.
+        paths = read('diff', '--no-ext-diff', '--no-textconv', '--no-renames',
+                     '--name-only', '-z', revision, source, '--').split(b'\0')
+        return (len(paths) > 1 and paths[-1] == b''
+                and all(path.startswith(b'llm-relay-server/') for path in paths[:-1])
+                and read('rev-parse', '--verify', 'HEAD').strip() == source.encode())
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        return False
 
 
 def deployed_revision_matches(root, revision):
