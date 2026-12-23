@@ -14,7 +14,7 @@ pub(super) fn exhausted(state: &LoopState, issues: &[Value]) -> bool {
         let Some(step) = failures.next() else {
             return false;
         };
-        if step.skill != "subagent" || step.is_ok() {
+        if step.skill != crate::agent_engine::skill_execution::SUBAGENT_SKILL || step.is_ok() {
             return false;
         }
         let Some(previous) = step
@@ -45,7 +45,7 @@ fn repeated_type_rejection_stops_only_after_two_failed_steps_in_the_same_revisio
             .executed_step_results
             .push(crate::executor::StepExecutionResult {
                 step_id: format!("step_{i}"),
-                skill: "subagent".into(),
+                skill: crate::agent_engine::skill_execution::SUBAGENT_SKILL.into(),
                 status: crate::executor::StepExecutionStatus::Error,
                 output: Some(
                     json!({"owner_layer":"subagent_runtime","failure_phase":"pre_dispatch",

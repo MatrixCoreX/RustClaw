@@ -69,7 +69,7 @@ pub(super) fn append_scope_repair(prompt: &mut String, state: &LoopState) {
     let Some(step) = state.executed_step_results.last() else {
         return;
     };
-    if step.skill != "subagent" || step.is_ok() {
+    if step.skill != crate::agent_engine::skill_execution::SUBAGENT_SKILL || step.is_ok() {
         return;
     }
     let Some(record) = step
