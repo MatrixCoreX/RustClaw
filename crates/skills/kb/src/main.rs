@@ -19,6 +19,7 @@ const MAX_QUERY_CHARS: usize = 8_192;
 const MAX_PATH_CHARS: usize = 4_096;
 type KbProgressCallback<'a> = dyn FnMut(u64, u64) -> Result<()> + 'a;
 
+mod context_filter;
 mod ingest;
 mod ingest_extract;
 mod ingest_scan;
@@ -654,6 +655,7 @@ fn do_search(runtime: &KbRuntime, args: &Value) -> Result<Value> {
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.source_ref.cmp(&b.source_ref))
     });
+    context_filter::refine(&mut hits);
     hits = select_document_diverse_hits(hits, s.top_k);
     let rerank_ms = elapsed_ms(rerank_started);
     let selected_hit_ids = hits

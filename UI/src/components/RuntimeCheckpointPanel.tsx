@@ -35,8 +35,13 @@ export function RuntimeCheckpointPanel({ t, apiFetch, requestScope }: { t: (zh: 
   const needsService = currentError === "checkpoint_service_not_running";
   const retryTime = run?.next_retry_at_ts;
   const capacityBytes = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? formatBytes(value) : t("未知", "unknown");
+  const capacity = view.report?.capacity;
+  const nearLimit = capacity?.status === "ready" && typeof capacity.reserve_bytes === "number"
+    && typeof capacity.source_available_bytes === "number" && capacity.source_available_bytes < capacity.reserve_bytes + 4 * 1024 ** 3;
   const failure = ["checkpoint_foreground_not_idle", "checkpoint_distributed_work_active"].includes(currentError ?? "")
     ? t("正在执行任务，本次备份已延后。原有备份会保留。", "Work is in progress; this checkpoint was deferred. The previous checkpoint is retained.")
+    : ["checkpoint_online_source_changed", "checkpoint_database_busy"].includes(currentError ?? "")
+      ? t("备份期间有数据更新，系统稍后会重试。服务继续运行，原备份已保留。", "Data changed during backup. The service stays online and the previous backup is kept until retry.")
     : currentError === "checkpoint_read_fence_timeout"
       ? t("数据压缩超过备份时限，请联系管理员调整时间预算。原有备份会保留。", "Compression exceeded the checkpoint time budget. Ask an administrator to adjust it. The previous checkpoint is retained.")
     : currentError === "checkpoint_snapshot_space_or_quota_unavailable"
@@ -48,6 +53,10 @@ export function RuntimeCheckpointPanel({ t, apiFetch, requestScope }: { t: (zh: 
     {view.report?.status === "verified_remote" && <p className="mt-2 text-xs opacity-65">{t("异机副本也已通过校验。", "The copy on another host also passed verification.")}</p>}
     {view.report?.status === "verified_local_remote_failed" && <p role="alert" className="mt-2 text-sm">{t("本地备份可用，异机复制尚未完成。请检查服务器连接。", "The local checkpoint is available, but the remote copy did not complete. Check the server connection.")}</p>}
     {ready && <p className="mt-2 text-xs opacity-65">{formatUnixDateTime(view.report?.created_at_ts, t("zh-CN", "en-US"))} · {formatBytes(view.report?.bytes ?? 0)}</p>}
+    {nearLimit && <p role="status" className="mt-2 text-sm">{t(
+      `运行磁盘剩余 ${capacityBytes(capacity?.source_available_bytes)}，接近备份预留空间。请优先检查可清理的构建缓存。`,
+      `The runtime disk has ${capacityBytes(capacity?.source_available_bytes)} left and is nearing its backup reserve. Review build caches first.`,
+    )}</p>}
     {view.report?.capacity?.status === "insufficient" && <div role="status" className="mt-3 space-y-1 text-sm">
       {(view.report.capacity.destination_shortfall_bytes ?? 0) > 0 && <p>{t(`备份工作区可用 ${capacityBytes(view.report.capacity.destination_available_bytes)}，本次预计需要 ${capacityBytes(view.report.capacity.required_available_bytes)}，还差 ${capacityBytes(view.report.capacity.destination_shortfall_bytes)}。`, `The backup workspace has ${capacityBytes(view.report.capacity.destination_available_bytes)} available; this run needs ${capacityBytes(view.report.capacity.required_available_bytes)}, leaving a shortfall of ${capacityBytes(view.report.capacity.destination_shortfall_bytes)}.`)}</p>}
       {(view.report.capacity.source_shortfall_bytes ?? 0) > 0 && <p>{t(`运行磁盘可用 ${capacityBytes(view.report.capacity.source_available_bytes)}，备份期间需保留 ${capacityBytes(view.report.capacity.reserve_bytes)}。`, `The runtime disk has ${capacityBytes(view.report.capacity.source_available_bytes)} available; backups must retain ${capacityBytes(view.report.capacity.reserve_bytes)}.`)}</p>}

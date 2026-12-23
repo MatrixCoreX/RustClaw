@@ -20,7 +20,7 @@ import tomllib
 import urllib.request
 
 from runtime_checkpoint_storage import backup_files, compress_file, restore_checkpoint, verify_checkpoint, write_json, selected_files
-from runtime_checkpoint_snapshot import snapshot_parent, freeze, pin_databases, validate_pin, signature
+from runtime_checkpoint_snapshot import snapshot_parent, freeze, pin_databases, validate_pin, signature, snapshot_online
 
 
 def database_paths(root):
@@ -115,7 +115,8 @@ def idle(root):
         if active:raise RuntimeError('checkpoint_foreground_not_idle')
 
 
-def create(root, destination, *, mode, unit, retain=1, reserve=2*1024**3, offline=False, read_fence_seconds=1800):
+def create(root, destination, *, mode, unit, retain=1, reserve=2*1024**3, offline=False, read_fence_seconds=1800, online=False):
+    if online and offline:raise RuntimeError("checkpoint_mode_invalid")
     if type(read_fence_seconds) is not int or not 1<=read_fence_seconds<=3600:
         raise RuntimeError('checkpoint_read_fence_budget_invalid')
     if sys.platform not in ('linux','darwin'):raise RuntimeError('checkpoint_platform_unsupported')
@@ -142,6 +143,9 @@ def create(root, destination, *, mode, unit, retain=1, reserve=2*1024**3, offlin
         try:
             databases=database_paths(root);files=selected_files(root)
             required=sum(p.stat().st_size for p in files)
+            if online:
+                required += sum(p.stat().st_size + (Path(str(p)+'-wal').stat().st_size
+                    if Path(str(p)+'-wal').is_file() else 0) for p in databases)
             frozen=Path(tempfile.mkdtemp(prefix='runtime-checkpoint-',dir=snapshot_parent(required))).resolve()
             revision=running_revision(root) if not offline else subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()
             staging=Path(tempfile.mkdtemp(prefix='.pending-',dir=destination))
@@ -155,22 +159,35 @@ def create(root, destination, *, mode, unit, retain=1, reserve=2*1024**3, offlin
                 try:
                     if not offline:
                         if not controller(mode,unit,'is-active'):raise RuntimeError('checkpoint_service_not_running')
+                    if not offline and not online:
                         write_json(root/'data/runtime-checkpoint-resume.json',{'schema_version':1,'service_mode':mode,'service_unit':unit})
                         stopped=True
                         controller(mode,unit,'stop')
                         idle(root)
-                    pins=pin_databases(databases,database_lifetime)
-                    freeze(root,frozen,files)
                     fence_deadline=time.monotonic()+read_fence_seconds
                     def guard():
                         if time.monotonic()>fence_deadline:raise RuntimeError('checkpoint_read_fence_timeout')
                         if not offline and shutil.disk_usage(root).free<reserve:raise RuntimeError('checkpoint_source_storage_pressure')
+                    if online:
+                        try:
+                            copies=snapshot_online(root,frozen,databases,files,selected_files,database_paths,guard)
+                        except sqlite3.OperationalError as exc:
+                            if getattr(exc,'sqlite_errorcode',0) & 255 in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED):
+                                raise RuntimeError('checkpoint_database_busy') from exc
+                            raise
+                        idle(root)
+                        if running_revision(root)!=revision:raise RuntimeError('checkpoint_cohort_mismatch')
+                        pins=pin_databases(copies,database_lifetime)
+                        manifest['capture_mode']='online'
+                    else:
+                        pins=pin_databases(databases,database_lifetime)
+                        freeze(root,frozen,files)
                     def pack(pin):
                         validate_pin(pin)
                         name='database-'+str(len(manifest['files']))+'.xz'
                         record=compress_file(pin['path'],staging/name,guard=guard)
                         if signature(pin['path'])!=pin['signature']:raise RuntimeError('checkpoint_database_file_changed')
-                        record.update(path=str(pin['path'].relative_to(root)),archive=name,kind='sqlite')
+                        record.update(path=str(pin['path'].relative_to(frozen if online else root)),archive=name,kind='sqlite')
                         manifest['files'].append(record)
                         pin['db'].close()
                     # Rollback-journal files need their read fences only during this small paused phase.
@@ -178,7 +195,7 @@ def create(root, destination, *, mode, unit, retain=1, reserve=2*1024**3, offlin
                         if pin['mode']!='wal':pack(pin);pin['db'].close()
                 finally:
                     if stopped:resume(root,mode,unit);stopped=False
-                manifest['runtime_pause_seconds']=round(time.monotonic()-paused_at,3) if not offline else 0
+                manifest['runtime_pause_seconds']=round(time.monotonic()-paused_at,3) if not (online or offline) else 0
                 if offline and revision!=subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip():
                     raise RuntimeError('checkpoint_source_changed')
                 # At end-mark zero the reader prevents main-file checkpoint writes, not WAL commits.

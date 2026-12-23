@@ -6,6 +6,7 @@
     "mrr": 1.0,
     "ndcg": 1.0,
     "no_answer_accuracy": 1.0,
+    "retrieval_precision_in_context": 0.6,
     "citation_precision": 1.0,
     "injection_violation_count": 0
   },

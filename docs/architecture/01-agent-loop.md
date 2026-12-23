@@ -220,3 +220,9 @@ on the blocking pool, keeping database waits off async executor threads. Each
 heartbeat/renewal loop waits for its current operation before scheduling another.
 An already-started database operation can finish after its async waiter is
 cancelled; durable claim fencing, not aborting a thread, rejects stale writes.
+
+## Deciding what remains
+
+Use the available plan revision, open steps, attempts and budget in `execution_progress_v1`. Keep verified work, repair rejected arguments within the original constraints and collect missing evidence. Preserve progress when approval is required or the budget runs out.
+
+An initial turn without observations omits guidance for later tool outcomes. Child result and verified-change guidance are included when their contracts are present. The host selects template sections before inserting user content. Admission and permissions remain independent of this projection.

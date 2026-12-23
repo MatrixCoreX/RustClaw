@@ -271,3 +271,13 @@ evidence. It describes the observed source bytes only and grants no authority. L
 are shortened before artifact identities and explicit machine continuations; bounded artifact
 previews report total/returned counts and completeness. Final snapshot publication, ownership and
 integrity verification still run through their existing contracts.
+
+## Recovering earlier files
+
+Use `artifact.search` within the account's visible history. The default `artifact.bundle` format is ZIP. Use `format=originals` for individual files. Each reuse checks ownership, path and integrity. An automatic hint requires the same account and conversation, identical text within an hour, no new uploads and an earlier delivery problem. It grants no permission to resend.
+
+| Report | Action |
+| --- | --- |
+| Pending | Wait for the worker. Reopening a report cannot reset a queued retry's backoff. |
+| Needs reconciliation | An interrupted batch may have no individual receipts. Check the original chat. A user acknowledgement is recorded separately from provider delivery proof. |
+| Partial failure | Retry only eligible failed parts. Accepted parts are skipped. |

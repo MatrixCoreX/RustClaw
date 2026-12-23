@@ -15,8 +15,6 @@ export type TasksPageProps = ActiveTasksPanelProps &
   TaskHistoryPanelProps &
   TaskResultPanelProps & {
     taskHistoryLoaded: boolean;
-    scheduleApiFetch?: (path: string, init?: RequestInit) => Promise<Response>;
-    scheduleRequestScope?: string;
     openInitialReport?: boolean;
     onInitialReportOpened?: () => void;
   };

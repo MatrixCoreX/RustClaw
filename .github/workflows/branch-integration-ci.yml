@@ -34,6 +34,8 @@ jobs:
       APP_PTY_SESSION_RUNNER: ${{ github.workspace }}/target/debug/pty-session-runner
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.13"
@@ -121,6 +123,11 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p test_skill_action_doc_sections.py -v
           python3 -m unittest discover -s scripts/tests -p test_deployment_staging_deduplication.py -v
           npm ci --ignore-scripts --prefix UI
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            python3 -m pip install --only-binary=:all: markdown-it-py==4.0.0 mdurl==0.1.2
+            python3 scripts/check_documentation.py --base HEAD^ --diagrams "$RUNNER_TEMP/diagrams.json"
+            GUIDE_CHROME_CHANNEL=chrome node UI/test/guide-diagrams.mjs "$RUNNER_TEMP/diagrams.json"
+          fi
           npm run lint --prefix UI
           npm test --prefix UI
           bash scripts/product_identity_tests.sh --with-ui

@@ -14,6 +14,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -99,13 +100,24 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="remove verified inactive compiler intermediates")
     parser.add_argument("--json", action="store_true", help="print the preview/result and filesystem space as JSON")
+    parser.add_argument("--low-space-only", action="store_true",
+                        help="only consider build caches older than 24h on a low-space volume")
     args = parser.parse_args(argv)
+    cutoff = time.time() - 86400
+    def low_space():
+        usage = shutil.disk_usage(ROOT)
+        return usage.free < min(8 * 1024**3, usage.total // 10)
+    def stale(path, files):
+        return path.stat().st_mtime < cutoff and all(p.stat().st_mtime < cutoff for p in files)
     report: dict = {"schema_version": 1, "mode": "apply" if args.apply else "preview",
                     "targets": [], "removed": [], "error_code": None}
     try:
-        targets = default_targets()
-        for path in targets:
+        targets = []
+        for path in default_targets() if not args.low_space_only or low_space() else []:
             files = verified_files(path)
+            if args.low_space_only and not stale(path, files):
+                continue
+            targets.append(path)
             report["targets"].append({"path": str(path.relative_to(ROOT)),
                                       "bytes": sum(p.stat().st_size for p in files)})
         if args.apply:
@@ -113,7 +125,11 @@ def main(argv: list[str]) -> int:
             for path in targets:
                 if path not in default_targets():
                     raise RuntimeError("cleanup_target_changed")
-                verified_files(path)
+                if args.low_space_only and not low_space():
+                    break
+                files = verified_files(path)
+                if args.low_space_only and not stale(path, files):
+                    continue
                 require_idle([path])
                 if path.is_dir():
                     shutil.rmtree(path)
@@ -124,6 +140,7 @@ def main(argv: list[str]) -> int:
         report["error_code"] = str(error) if isinstance(error, RuntimeError) else "cleanup_audit_failed"
     space = shutil.disk_usage(ROOT)
     report["filesystem"] = {"total_bytes": space.total, "used_bytes": space.used, "free_bytes": space.free}
+    report["low_space"] = space.free < min(8 * 1024**3, space.total // 10)
     report["candidate_bytes"] = sum(row["bytes"] for row in report["targets"])
     if args.json:
         print(json.dumps(report))

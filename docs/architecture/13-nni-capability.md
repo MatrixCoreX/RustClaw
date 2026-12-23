@@ -275,3 +275,9 @@ poll. Large artifact transfer requires a separate broker contract.
 
 Linux and macOS use the same no-chip and simulated contracts. Physical signer validation belongs
 to supported hardware hosts such as the Raspberry Pi; desktop tests do not claim a physical chip.
+
+## Simulation and enrollment
+
+After the user enables simulation and binds the asset, the device can apply automatically. The coordinator checks the fingerprint, session and signatures and deduplicates requests. The console shows simulated reward weight as 1/100 of hardware weight. Admission and settlement depend on the coordinator. A fingerprint helps deduplication but cannot attest to an unmodified program.
+
+Work polling and reward heartbeats have separate schedules. Polling observes coordinator cooldowns. A successful heartbeat does not grant access to an application's tasks.

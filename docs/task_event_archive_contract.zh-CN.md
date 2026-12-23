@@ -46,3 +46,7 @@ Agent Runtime 把实时事件交付与持久回放分开：
 ## 保留与删除
 
 Archive 遵循任务保留策略。只有任务行被配置的 task retention policy 删除后，cleanup 才删除 hot event、archive row、snapshot 和 event artifact。Replay export 是显式 operator artifact，不能用作 runtime 权限、路由或任务状态。
+
+## 对照精简报告
+
+当 `trace_storage.truncated` 为真时，核对摘要统计和实际保留的步骤条数。使用已登录账号请求 `GET /v1/tasks/{task_id}/events?cursor=0&follow=false`。只处理该任务的事件。按序列号去重，按 `tool_step.payload.step_id` 分组，保留最后一次状态和出现次数。游标过期、序列缺口、缺少终态或超过展示上限时明确标为部分历史。

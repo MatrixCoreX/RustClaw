@@ -32,6 +32,8 @@ mod child_native_argument_fields;
 mod execution_brief;
 #[path = "planning/native_capability_tools.rs"]
 mod native_capability_tools;
+#[path = "planning/context_sections.rs"]
+mod context_sections;
 #[path = "planning/native_context_index.rs"]
 mod native_context_index;
 #[path = "planning/native_ledger_projection.rs"]
@@ -365,8 +367,14 @@ pub(super) async fn plan_round_actions(
         NATIVE_TURN_CONTEXT_PROMPT_LOGICAL_PATH,
     )
     .map_err(|error| error.to_string())?;
+    let contract = crate::repo::child_tasks::child_result_contract_for_task(task);
+    let verified = verified_change_handoff(loop_state);
+    let sections = context_sections::Sections::new(
+        loop_state, boundary_envelope_for_prompt, contract.is_some(), verified.is_some(),
+    );
+    let active_protocol = sections.project(&native_protocol.template);
     let native_system_prompt = crate::render_prompt_template(
-        &native_protocol.template,
+        &active_protocol,
         &[
             ("__TOOL_SPEC__", &tool_spec_template),
             ("__SKILL_PLAYBOOKS__", skill_playbooks),
@@ -389,7 +397,7 @@ pub(super) async fn plan_round_actions(
     let native_attempt_ledger =
         native_ledger_projection::project(&attempt_ledger, &native_last_output);
     let mut native_user_prompt = crate::render_prompt_template(
-        &native_turn_context.template,
+        &sections.project(&native_turn_context.template),
         &[
             ("__USER_REQUEST__", &user_request_for_prompt),
             ("__GOAL__", goal),
@@ -405,7 +413,7 @@ pub(super) async fn plan_round_actions(
     execution_brief::append(&mut native_user_prompt, state, task, loop_state);
     // A material result must return control to the planner. Give it the
     // host's current validation verdict, including on the first resumed turn.
-    if let Some(handoff) = verified_change_handoff(loop_state) {
+    if let Some(handoff) = verified {
         native_user_prompt.push_str(&format!("\n\nverified_change_handoff_v1={handoff}"));
     }
     if let Some(budget) =
@@ -415,7 +423,7 @@ pub(super) async fn plan_round_actions(
     {
         native_user_prompt.push_str(&format!("\n\nchild_capability_budget_v1={budget}"));
     }
-    if let Some(contract) = crate::repo::child_tasks::child_result_contract_for_task(task) {
+    if let Some(contract) = contract {
         native_user_prompt.push_str(&format!("\n\nchild_result_contract_v1={contract}"));
     }
     if let Some(constraints) =
@@ -424,7 +432,11 @@ pub(super) async fn plan_round_actions(
         native_user_prompt.push_str(&format!("\n\nchild_argument_constraints_v1={constraints}"));
     }
     if let Some(handoff) = super::observed_output::latest_child_result_handoff(loop_state) {
-        native_user_prompt.push_str(&format!("\n\nchild_result_handoff_v1={handoff}"));
+        if handoff != native_last_output {
+            native_user_prompt.push_str(&format!("\n\nchild_result_handoff_v1={handoff}"));
+        } else {
+            native_user_prompt.push_str("\n\nchild_result_handoff_v1=see LAST_TOOL_OR_MODEL_OUTPUT");
+        }
     }
     crate::log_prompt_render_with_version(
         state,
@@ -449,7 +461,7 @@ pub(super) async fn plan_round_actions(
         &[
             crate::prompt_budget::PromptSection {
                 name: "native_protocol_template",
-                text: &native_protocol.template,
+                text: &active_protocol,
                 cacheability: "stable_prefix",
                 provenance: "prompt_registry",
                 omission_reason: None,

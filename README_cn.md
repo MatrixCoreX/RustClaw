@@ -61,3 +61,9 @@
 ## 架构与运行时流程
 
 [Agent Loop 架构](README.zh-CN.md#agent-loop-架构)包含架构导语、运行时流程图、LLM 请求流程图和逐项说明。
+
+## 常用入口
+
+- [操作与排障](USAGE.md) · [控制台](UI/README.md)
+- [架构章节](docs/architecture/README.md) · [飞书接入](docs/architecture/18-feishu-integration.zh-CN.md) · [远程访问](docs/architecture/19-remote-access.zh-CN.md)
+- [文件交付与补发](docs/architecture/11-task-artifact-delivery.zh-CN.md) · [知识检索](docs/architecture/17-rag-knowledge-retrieval.zh-CN.md)

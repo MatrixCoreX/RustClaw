@@ -97,3 +97,9 @@ test("completed runs never present old retry times as upcoming", async () => {
   const pending = await show({status:"verified",backup_run:{phase:"deferred",next_retry_at_ts:4102444800}});
   assert.match(pending,/Next automatic retry/);
 });
+
+test("low headroom prompts early review without blocking an admitted backup", async () => {
+  const text = await show({status:"verified",capacity:{status:"ready",source_available_bytes:3*1024**3,reserve_bytes:2*1024**3}});
+  assert(text.includes("Review build caches"));
+  assert(text.includes("passed verification"));
+});

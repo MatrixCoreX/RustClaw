@@ -5,7 +5,8 @@
 
 <!-- ai-learning-navigation:start -->
 Previous: [Runtime resource admission and recovery](16-runtime-resource-recovery.md) |
-[Architecture index](README.md)
+[Architecture index](README.md) |
+Next [Feishu and Lark](18-feishu-integration.md)
 <!-- ai-learning-navigation:end -->
 
 The knowledge-base path turns user-managed documents into bounded, attributable evidence. The
@@ -157,3 +158,9 @@ When diagnosing a problem, inspect in this order:
 The deterministic release benchmark covers multilingual/token-boundary cases, typed PDF and Office
 locations, filter-before-limit, no-answer, injection content, citation validity, tenant isolation,
 update/reindex/delete lifecycle, 10k/100k scale, latency, RSS, and database growth.
+
+## Reducing unrelated context
+
+A second lexical pass can recover candidates within the original scope. After ranking, a strong lexical and overall leader allows the knowledge base to drop weak matches. Close scores and strong semantic matches remain eligible. Repeated chunk sets from the same document collapse to one citation. The requested count is an upper bound.
+
+Personal memory handles irrelevant feedback separately. It lowers the rank of the matching revision for that owner for up to seven days. Edited revisions participate independently. Knowledge base source documents remain unchanged.

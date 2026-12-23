@@ -628,3 +628,36 @@ fn interrupted_batch_confirmation_does_not_invent_provider_receipts() {
         0
     );
 }
+
+#[test]
+fn fresh_snapshot_cannot_restart_an_already_queued_retry() {
+    let (state, id, identity) = fixture();
+    let mut db = state.core.db.get().unwrap();
+    let d = decision(&db, &id, Operation::RetryUnknown);
+    reconcile(&mut db, &id, &identity, &d, 10).unwrap();
+    db.execute("UPDATE channel_terminal_delivery_outbox SET next_attempt_at_ts=500,attempt_count=2 WHERE task_id=?1", [&id]).unwrap();
+    let view = inspect(&db, &id, 11).unwrap();
+    assert_eq!(view["status"], "pending");
+    assert_eq!(view["can_reconcile"], false);
+    let again = decision(&db, &id, Operation::RetryFailed);
+    assert_eq!(
+        reconcile(&mut db, &id, &identity, &again, 12)
+            .unwrap_err()
+            .to_string(),
+        "delivery_dispatch_active"
+    );
+    let next: i64 = db
+        .query_row(
+            "SELECT next_attempt_at_ts FROM channel_terminal_delivery_outbox WHERE task_id=?1",
+            [&id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(next, 500);
+    db.execute(
+        "UPDATE channel_terminal_delivery_outbox SET state='failed' WHERE task_id=?1",
+        [&id],
+    )
+    .unwrap();
+    assert_eq!(inspect(&db, &id, 13).unwrap()["can_reconcile"], true);
+}

@@ -1,10 +1,8 @@
 # Agent Runtime Documentation / Agent Runtime 文档索引
 
-The documents intentionally tracked in Git are maintained as English and
-Simplified Chinese pairs. Machine tokens, commands, paths, API routes and
-schema fields remain unchanged between languages.
+The architecture guide has English and Simplified Chinese editions. Individual runbooks, examples, vendor files and historical records can be single-language. Commands, paths and field names retain their original spelling.
 
-Git 中明确跟踪的文档均维护英文和简体中文配对。机器 token、命令、路径、API 路由和 schema 字段在两种语言中保持不变。
+架构手册提供中英文版。部分操作说明、示例、依赖文档和历史记录仅提供一种语言。命令、路径和字段名保持原样。
 
 ## Architecture / 架构
 
@@ -14,6 +12,9 @@ previous/next navigation:
 详细架构文档已经提供英文、中文及上一页/下一页导航：
 
 - [Architecture index / 架构索引](architecture/README.md)
+- [Feishu and Lark](architecture/18-feishu-integration.md) · [飞书接入与办公协作](architecture/18-feishu-integration.zh-CN.md)
+- [Remote access](architecture/19-remote-access.md) · [远程访问](architecture/19-remote-access.zh-CN.md)
+- [操作与排障](../USAGE.md) · [控制台](../UI/README.md)
 
 ## Agent Runtime / Agent 运行时
 

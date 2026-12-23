@@ -78,6 +78,22 @@ class CleanupTests(unittest.TestCase):
                 if nested:
                     target.rmdir()
 
+    def test_automatic_mode_keeps_new_and_healthy_caches(self):
+        import os
+        old = self.file("target/debug/deps/old.rmeta")
+        new = self.file("target/debug/deps/new.rmeta")
+        os.utime(old, (1000, 1000))
+        with patch.object(cleanup, "require_idle"), patch.object(cleanup.shutil, "disk_usage") as space:
+            space.return_value = cleanup.shutil._ntuple_diskusage(10000, 5000, 5000)
+            self.assertEqual(self.run_cleanup("--apply", "--low-space-only")[1]["removed"], [])
+            space.return_value = cleanup.shutil._ntuple_diskusage(10000, 9990, 10)
+            code, result = self.run_cleanup("--apply", "--low-space-only")
+            self.assertEqual(code, 0)
+            self.assertTrue(result["low_space"])
+            self.assertEqual(result["removed"], ["target/debug/deps/old.rmeta"])
+        self.assertTrue(new.exists())
+        self.assertFalse(old.exists())
+
     def test_busy_or_unavailable_audit_never_deletes(self):
         cached = self.file("target/debug/incremental/unit/object.o")
         with patch.object(cleanup, "require_idle", side_effect=RuntimeError("cleanup_cache_in_use")):

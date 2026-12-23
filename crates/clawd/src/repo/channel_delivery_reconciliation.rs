@@ -232,6 +232,24 @@ fn digest(value: &impl Serialize) -> anyhow::Result<String> {
     Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(value)?)))
 }
 
+// A fresh client can read a new snapshot after another client authorized a retry.
+// Do not reset the worker's lease, attempt count or backoff in that window.
+fn queued_recovery(db: &Connection, task_id: &str) -> anyhow::Result<bool> {
+    if !exists(db, "channel_delivery_reconciliations")?
+        || !exists(db, "channel_terminal_delivery_outbox")?
+    {
+        return Ok(false);
+    }
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM channel_terminal_delivery_outbox o
+         WHERE o.task_id=?1 AND o.state IN ('pending','dispatching')
+         AND EXISTS(SELECT 1 FROM channel_delivery_reconciliations d
+                    WHERE d.task_id=o.task_id AND d.operation IN ('retry_failed','retry_unknown')))",
+        [task_id],
+        |row| row.get(0),
+    )?)
+}
+
 fn status_without_dispatch(
     db: &Connection,
     task_id: &str,
@@ -321,10 +339,13 @@ fn inspect_snapshot(db: &Connection, task_id: &str, now: i64) -> anyhow::Result<
     let unstarted_count = interrupted_indexes(&s).len();
     let hash = digest(&s)?;
     let acknowledged = unstarted_count > 0 && confirmed_snapshot(db, task_id, &hash)?;
+    let queued = accepted_count < count && queued_recovery(db, task_id)?;
     let status = if acknowledged {
         "user_confirmed"
     } else if in_progress {
         "in_progress"
+    } else if queued {
+        "pending"
     } else if unknown_count > 0 || (unknown(&s.parent, now) && accepted_count < count) {
         "query_required"
     } else if accepted_count == count {
@@ -343,7 +364,7 @@ fn inspect_snapshot(db: &Connection, task_id: &str, now: i64) -> anyhow::Result<
     Ok(
         json!({"schema_version":1,"status":status,"part_count":count,"accepted_count":accepted_count,
         "unknown_count":unknown_count,"retryable_count":retryable_count,"unstarted_count":unstarted_count,
-        "can_reconcile":!in_progress && !acknowledged && (unknown_count>0 || retryable_count>0 || unstarted_count>0),
+        "can_reconcile":!queued && !in_progress && !acknowledged && (unknown_count>0 || retryable_count>0 || unstarted_count>0),
         "snapshot_digest":hash,"provider_query":"callback_only_or_unsupported","user_confirmation_recorded":user_confirmed,
         "parts":s.parts.iter().enumerate().map(|(i,p)| json!({"part_index":i,"status":if accepted(p){"accepted"}else if unknown(p,now){"unknown"}else if active(p,now){"in_progress"}else if p.receipt.is_none(){"pending"}else{"failed"},"retryable":retryable(p)})).collect::<Vec<_>>() }),
     )
@@ -441,7 +462,10 @@ pub(crate) fn reconcile(
     if digest(&s)? != decision.snapshot_digest {
         anyhow::bail!("delivery_snapshot_changed");
     }
-    if active(&s.parent, now) || s.parts.iter().any(|p| active(p, now)) {
+    if queued_recovery(&tx, task_id)?
+        || active(&s.parent, now)
+        || s.parts.iter().any(|p| active(p, now))
+    {
         anyhow::bail!("delivery_dispatch_active");
     }
     let mut changed_indexes = interrupted_indexes(&s);

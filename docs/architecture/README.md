@@ -25,6 +25,8 @@ GitHub 的 README 不支持真正的页内分页。Agent Runtime 因此在仓库
 | 15 | [AiAPP development guide](15-aipp-development-guide.md) | [AiAPP 开发手册](15-aipp-development-guide.zh-CN.md) |
 | 16 | [Runtime resource admission and recovery](16-runtime-resource-recovery.md) | [运行期资源准入与恢复](16-runtime-resource-recovery.zh-CN.md) |
 | 17 | [RAG knowledge retrieval](17-rag-knowledge-retrieval.md) | [RAG 知识检索](17-rag-knowledge-retrieval.zh-CN.md) |
+| 18 | [Feishu and Lark](18-feishu-integration.md) | [飞书接入与办公协作](18-feishu-integration.zh-CN.md) |
+| 19 | [Remote access](19-remote-access.md) | [远程访问](19-remote-access.zh-CN.md) |
 
 These files are also the source documents rendered by the UI's Learning / Maintenance
 page. Edit a diagram here instead of copying it into UI source.

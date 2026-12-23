@@ -191,3 +191,47 @@ class Checkpoints(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+class OnlineSnapshotTests(unittest.TestCase):
+    def test_scheduled_snapshot_includes_wal_without_service_stop(self):
+        fixture = Checkpoints()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        original = Path.stat
+
+        def stat(path, *a, **kw):
+            value = original(path, *a, **kw)
+            if path == fixture.destination:
+                values = list(value)
+                values[2] += 1
+                return os.stat_result(values)
+            return value
+
+        with contextlib.closing(sqlite3.connect(fixture.root/'data/tasks.db')) as writer:
+            writer.execute('PRAGMA journal_mode=WAL')
+            writer.execute("UPDATE tasks SET body='new WAL evidence'")
+            writer.commit()
+            with patch.object(checkpoint, 'running_revision', return_value='a'*40), \
+                    patch.object(Path, 'stat', stat), patch.object(checkpoint, 'controller', return_value=True) as service:
+                result = checkpoint.create(fixture.root, fixture.destination, mode='systemd-system',
+                                           unit='fixture.service', online=True, reserve=0)
+                service.assert_called_once_with('systemd-system','fixture.service','is-active')
+            self.assertEqual(result['runtime_pause_seconds'], 0)
+            writer.execute("UPDATE tasks SET body='later write'")
+            writer.commit()
+            restore_checkpoint(Path(result['checkpoint']), fixture.base/'readback')
+            with contextlib.closing(sqlite3.connect(fixture.base/'readback/data/tasks.db')) as db:
+                self.assertEqual(db.execute('SELECT body FROM tasks').fetchone()[0], 'new WAL evidence')
+
+    def test_concurrent_commit_rejects_mixed_snapshot(self):
+        fixture = Checkpoints()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        path = fixture.root/'data/tasks.db'
+        output = fixture.base/'snapshot'
+        def mutate(root):
+            with contextlib.closing(sqlite3.connect(path)) as writer, writer:
+                writer.execute("UPDATE tasks SET body='changed'")
+            return []
+        with self.assertRaisesRegex(RuntimeError, 'checkpoint_online_source_changed'):
+            checkpoint.snapshot_online(fixture.root, output, [path], [], mutate, lambda root: [path], lambda: None)

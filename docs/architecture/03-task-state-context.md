@@ -349,3 +349,9 @@ Terminal child results also project bounded `execution_receipts` from their own 
 Valid typed delegation argument restrictions in a rejected plan are retained by logical node and instruction revision. Admission rejects dropping or changing those restrictions before allocating a child or budget; it returns the exact required constraint for repair. This bounded host state survives checkpoint/resume independently of compacted plan arguments. A new explicit instruction revision starts a new repair scope; retained restrictions never grant a capability or authorize execution.
 
 Frozen closed argument schemas also narrow the fields advertised by child native tools, including nested objects and array items. Closed alternatives retain their union of allowed fields; an open alternative remains open. Undeclared native arguments are rejected as a planning schema error before a capability attempt is dispatched. Explicit JSON Schema closure is respected without changing legacy open-object defaults, final child policy enforcement, or attempt budgets.
+
+## Reading a compact report
+
+The journal reports `step_count` separately from the byte-limited `trace.step_results`. Truncation may affect only long strings. Retries and resumed work can produce different event, distinct step and summary counts.
+
+If a download succeeded before delivery stopped, retain the original file and inspect receipts for the outstanding parts. The report reads archived events on demand and shows the last state per step ID without rerunning the task.

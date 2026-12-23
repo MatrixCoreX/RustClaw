@@ -6,6 +6,12 @@
 
 [安装指南](https://rustclaw.matrixai.one/zh/installation/)提供了[64 位树莓派](https://rustclaw.matrixai.one/zh/raspberry-pi-install/)、[Ubuntu x86_64](https://rustclaw.matrixai.one/zh/installation/#ubuntu) 和 [macOS（Apple 芯片或 Intel）](https://rustclaw.matrixai.one/zh/installation/#macos) 的安装步骤。手动下载时，在 [GitHub 发布列表](https://github.com/MatrixCoreX/RustClaw/releases) 中按操作系统和 CPU 架构选择最新的匹配版本，再按[签名发布包说明](docs/release_installation.zh-CN.md)验证安装包。
 
+**试试这三个操作**
+
+- 找回文件时，可以说“把上周采集的穿搭视频找出来，按原文件发给我”。需要合并下载时再要求打包。系统会核对文件归属和完整性。
+- 检查两份资料时，可以要求“分别检查两份资料，最后列出差异”。能独立进行的只读检查可并行执行，任务报告可查看各项进度和用量。
+- 如果任务完成但聊天端没收到结果，先看任务报告的投送状态。核对原聊天后再决定是否补发。操作步骤见[使用手册](USAGE.md)。
+
 通过 MCP（模型上下文协议）接入外部工具，通过 RAG（检索增强生成）让 Agent 查阅你导入的知识库。比如，Agent 可以调用工具查订单状态，也可以从售后手册里找规则并给出出处。
 
 [MCP 接入指南](https://rustclaw.matrixai.one/zh/mcp/) · [RAG 知识库指南](https://rustclaw.matrixai.one/zh/rag/) · [订单售后案例](https://rustclaw.matrixai.one/zh/order-support/)
@@ -577,9 +583,11 @@ GitHub README 不支持真正的页内分页。详细流程图按顺序维护为
 15. [AiAPP 开发手册](docs/architecture/15-aipp-development-guide.zh-CN.md)
 16. [运行期资源准入与恢复](docs/architecture/16-runtime-resource-recovery.zh-CN.md)
 17. [RAG 知识检索](docs/architecture/17-rag-knowledge-retrieval.zh-CN.md)
+18. [飞书接入与办公协作](docs/architecture/18-feishu-integration.zh-CN.md)
+19. [远程访问](docs/architecture/19-remote-access.zh-CN.md)
 
 可从[架构索引](docs/architecture/README.md)选择语言并使用上一页/下一页导航。
-完整的[文档索引](docs/README.md)提供全部工程文档的英文与简体中文入口。
+完整的[文档索引](docs/README.md)列出了工程文档及可用的语言版本。
 <!-- ai-learning-exclude:end -->
 
 <!-- ai-learning-stage: safety-operations -->

@@ -148,9 +148,16 @@ export function useTaskRuntime({
       if (!response.ok || !body.ok) throw new Error(body.error || "task_delivery_reconciliation_failed");
       setTaskControlMessage(operation === "confirm_received"
         ? t("已记录你的收取确认。", "Your receipt confirmation was recorded.")
-        : t("补发已授权，后台将处理可补发部分；请刷新查看投送状态。", "Retry is authorized. The worker will process eligible parts; refresh to inspect delivery status."));
-      const refreshed = await fetchTaskById(taskId);
-      if (isCurrentScope() && selectedTaskIdRef.current === taskId) setTaskResult(refreshed);
+        : t("补发已排队。刷新后可查看投送状态。", "Retry queued. Refresh to check delivery."));
+      // A successful owner decision stands even if the subsequent read fails.
+      try {
+        const refreshed = await fetchTaskById(taskId);
+        if (isCurrentScope() && selectedTaskIdRef.current === taskId) setTaskResult(refreshed);
+      } catch {
+        if (isCurrentScope() && selectedTaskIdRef.current === taskId) {
+          setTaskControlMessage(t("操作已记录。状态刷新失败，请稍后刷新，不要重复提交。", "Decision recorded. Refresh later without submitting again."));
+        }
+      }
     } catch (error) {
       if (isCurrentScope()) setTaskControlError(formatUiError(error, t, "投送核查未完成，请刷新状态后重试。", "Reconciliation did not complete. Refresh the status before retrying."));
     } finally {

@@ -47,6 +47,7 @@ import {
 import { buildTaskCostGovernance, formatUsdNanos } from "../lib/task-cost";
 import { formatUiError } from "../lib/ui-error";
 import type { TaskApprovalDecision, TaskLlmDebugResponse, TaskQueryResponse } from "../types/api";
+import { TaskStepReplay } from "./TaskStepReplay";
 import { TaskLlmTracePanel } from "./TaskLlmTracePanel";
 import { TaskStatusFacts } from "./TaskStatusFacts";
 import { TaskDeliveryRecovery, type DeliveryAction } from "./TaskDeliveryRecovery";
@@ -73,6 +74,8 @@ export interface TaskResultPanelProps {
   taskControlError: string | null;
   onTaskIdChange: (value: string) => void;
   onQueryTask: () => unknown | Promise<unknown>;
+  scheduleApiFetch?: (path: string, init?: RequestInit) => Promise<Response>;
+  scheduleRequestScope?: string;
   onReconcileDelivery?: DeliveryAction;
   onQueryTaskLlmDebug: (taskId?: string, offset?: number) => unknown | Promise<unknown>;
   onResumeDraftChange: (taskId: string, value: string) => void;
@@ -378,7 +381,7 @@ export function TaskResultPanel({
   onControlSubagent,
   onViewTask,
   onControlTaskGoal,
-  onReconcileDelivery,
+  onReconcileDelivery, scheduleApiFetch, scheduleRequestScope,
 }: TaskResultPanelProps) {
   const taskOutcome = taskResult ? buildTaskOutcome(taskResult, lang) : null;
   const taskGoalView = taskResult ? buildTaskGoalView(taskResult, lang) : null;
@@ -1043,10 +1046,9 @@ export function TaskResultPanel({
               ) : null}
             </div>
           ) : null}
-          {partialTrace ? (
-            <p className="mt-3 text-xs text-white/70">
-              {t("任务过程较长，这里仅显示部分记录。请以任务结果为准。", "Only part of this long task history is shown. See the task result for the outcome.")}
-            </p>
+          {partialTrace && taskResult ? (
+            <TaskStepReplay key={JSON.stringify([scheduleRequestScope, taskResult.task_id])}
+              task={taskResult} lang={lang} fetcher={scheduleApiFetch} />
           ) : null}
           {taskEvents.length > 0 ? (
             <details className="mt-4 rounded-lg border border-white/10 bg-[#12151f] p-3">

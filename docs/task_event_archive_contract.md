@@ -61,3 +61,7 @@ snapshots, and event artifacts only after their owning task row has been
 deleted by the configured task retention policy. Replay exports are explicit
 operator artifacts and are not used as runtime permission, routing, or task
 state.
+
+## Checking a compact report
+
+When `trace_storage.truncated` is true, compare the summary with the retained detail count. Request `GET /v1/tasks/{task_id}/events?cursor=0&follow=false` with the owner's session. Accept events for that task only. Deduplicate by sequence and group tool steps by `payload.step_id`, retaining the latest state and occurrence count. Mark the view partial on cursor expiration, sequence gaps, missing final events or display limits.

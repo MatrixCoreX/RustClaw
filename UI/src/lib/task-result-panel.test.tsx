@@ -226,3 +226,30 @@ test("failed child has separate recovery and measured cost while the parent is a
   base.taskResult.status = "failed";
   assert.doesNotMatch(view(), /单独重试/);
 });
+
+test("compacted report discloses step counts and defers authenticated replay", () => {
+  const base = props();
+  base.scheduleApiFetch = async () => { throw new Error("unexpected request"); };
+  base.taskResult = {task_id:"x", status:"succeeded", error_text:null, result_json:{
+    task_journal:{summary:{step_count:33},trace:{trace_storage:{truncated:true},step_results:[{},{}]}}
+  }};
+  const html = renderToStaticMarkup(<TaskResultPanel {...base} />);
+  assert.match(html, /摘要统计 33 步，保留了 2 条步骤详情/);
+  assert.match(html, /查看归档步骤/);
+});
+
+test("replay groups repeated steps, exposes gaps and rejects a different task", async () => {
+  const { readTaskSteps } = await import("./task-step-replay.ts");
+  const frame = (task_id: string, seq: number, status: string) =>
+    "data: "+JSON.stringify({schema_version:1,task_id,seq,event_kind:"tool_step",payload:{step_id:"one",status}})+"\n\n";
+  const signal = new AbortController().signal;
+  const replay = await readTaskSteps(async (url) => {
+    assert.match(url,/cursor=0&follow=false/);
+    return new Response(frame("abc",1,"error")+frame("abc",3,"ok"));
+  }, "abc", signal);
+  assert.equal(replay.steps.length,1);
+  assert.equal(replay.steps[0].occurrences,2);
+  assert.equal(replay.steps[0].status,"ok");
+  assert.equal(replay.partial,true);
+  await assert.rejects(readTaskSteps(async () => new Response(frame("other",1,"ok")), "abc", signal));
+});

@@ -39,6 +39,7 @@ class ScheduleTests(unittest.TestCase):
         with patch.object(schedule.checkpoint,'create',side_effect=lambda *args,**kwargs:self.create_unpublished(self.settings)) as create,patch.object(runtime_checkpoint_remote,'sync',return_value={'status':'verified'}):
             result=schedule.run_cycle(self.settings)
         self.assertEqual(result['status'],'verified');self.assertEqual(create.call_count,1)
+        self.assertTrue(create.call_args.kwargs["online"])
         status=json.loads((self.root/'data/runtime-checkpoint-status.json').read_text())
         self.assertEqual(status['checkpoint'],self.state()['checkpoint']);self.assertEqual(status['status'],'verified_remote')
     def test_crash_after_directory_publication_before_status_or_journal_update_reuses_it(self):

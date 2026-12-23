@@ -75,3 +75,58 @@ def freeze(root, output, files):
         if not source.resolve().is_relative_to(root) or source.is_symlink():raise RuntimeError('checkpoint_source_escaped')
         target=output/relative;target.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
         shutil.copyfile(source,target);target.chmod(source.stat().st_mode&0o700)
+
+
+def snapshot_online(root, output, databases, files, list_files, list_databases, guard):
+    """Copy committed pages (including WAL) without checkpointing the live DBs.
+
+    Each source has a read-only observer. Versions are compared on the same
+    connection *after* all copies, so their stable intervals overlap. File
+    signatures fence replacements, including credential and package rotations.
+    """
+    changed = 'checkpoint_online_source_changed'
+
+    def identities(paths):
+        return {path: signature(path) for path in paths}
+
+    def version(db):
+        return db.execute('PRAGMA data_version').fetchone()[0]
+
+    def on_page(status, remaining, total):
+        guard()
+        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            raise RuntimeError('checkpoint_database_busy')
+
+    before = identities(files)
+    freeze(root, output, files)
+    guard()
+    # Inventory scans can be expensive. Run the second scan before opening
+    # observers for the busiest databases, then check all identities again.
+    database_signatures = identities(databases)
+    if list_databases(root) != databases:
+        raise RuntimeError(changed)
+    observers = []
+    copies = []
+    with contextlib.ExitStack() as lifetime:
+        for path in sorted(databases, key=lambda p: database_signatures[p][2]):
+            guard()
+            if path.is_symlink() or not path.resolve().is_relative_to(root):
+                raise RuntimeError('checkpoint_source_escaped')
+            source = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=0.2)
+            lifetime.callback(source.close)
+            observers.append((source, version(source)))
+            target = output / path.relative_to(root)
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if target.exists():
+                raise RuntimeError('checkpoint_online_path_collision')
+            with contextlib.closing(sqlite3.connect(target)) as copy:
+                source.backup(copy, pages=512, progress=on_page, sleep=0.01)
+            copies.append(target)
+        if (identities(list_files(root)) != before or identities(databases) != database_signatures
+                or any(version(db) != value for db, value in observers)):
+            raise RuntimeError(changed)
+    # Verify the database set straddled the common snapshot point, including
+    # newly installed skills. Subsequent writes to existing sources are fine.
+    if list_databases(root) != databases:
+        raise RuntimeError(changed)
+    return copies
