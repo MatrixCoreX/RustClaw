@@ -432,6 +432,21 @@ fn subagent_native_schemas_bind_roles_from_runtime_policy() {
             ["items"]["properties"]["role"]["enum"],
         Value::Array(expected)
     );
+    let mut inspected = 0;
+    for schema in group.capability_argument_schemas.values() {
+        for path in ["/properties/budget", "/properties/children/items/properties/budget"] {
+            if let Some(budget) = schema.pointer(path) {
+                inspected += 1;
+                let fields = &budget["properties"];
+                assert!(fields.get("max_context_chars").is_none());
+                assert_eq!(fields["max_tokens"]["type"], "integer");
+                assert_eq!(fields["max_tokens"]["minimum"], 1);
+                assert_eq!(fields["capability_call_limits"]["type"], "array");
+                assert!(budget["description"].as_str().unwrap().contains("host allocation"));
+            }
+        }
+    }
+    assert!(inspected >= 2);
 }
 
 #[test]

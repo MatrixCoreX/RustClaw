@@ -5,6 +5,10 @@ an execution contract, not a semantic router: the model proposes roles,
 objectives, dependencies, and structured scope, while the runtime validates and
 enforces trusted role policy, permissions, ownership, readiness, and lifecycle.
 
+## Child budgets
+
+By default each child inherits the host allocation. A short answer still requires the full input prompt and room for the model response. Use `budget.max_tokens` only for an explicit total limit that covers all attempts and verification. A read limit belongs in `budget.capability_call_limits`. Durable tasks use `context_refs` for context selection. The host still enforces permissions and explicit limits before any model call.
+
 ## Correcting argument types
 
 If the proposed scope uses a string for an integer field, admission rejects it before starting any child. For unambiguous integers the planner receives the affected paths and a typed example. The planner must preserve the intended limits and resubmit for validation. Three consecutive rejections with the same enum type diagnostics in a single instruction revision end automatic repair. A new instruction revision starts a fresh count.

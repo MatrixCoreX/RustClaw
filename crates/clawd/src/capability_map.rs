@@ -574,6 +574,26 @@ fn bind_runtime_argument_schema(state: &AppState, skill: &str, mut schema: Value
     if skill != "subagent" {
         return schema;
     }
+    // Both native delegation paths enqueue durable children. Keep the general
+    // registry schema intact for other callers, including the inline adapter.
+    for pointer in [
+        "/properties/budget",
+        "/properties/children/items/properties/budget",
+    ] {
+        if let Some(budget) = schema.pointer_mut(pointer).and_then(Value::as_object_mut) {
+            if let Some(fields) = budget.get_mut("properties").and_then(Value::as_object_mut) {
+                fields.remove("max_context_chars");
+                if let Some(tokens) = fields.get_mut("max_tokens").and_then(Value::as_object_mut) {
+                    tokens.insert("description".into(), Value::String(
+                        "Omit by default. Supply only an explicitly requested total token ceiling. Includes input, reserved output, all retries and verification.".into(),
+                    ));
+                }
+                budget.insert("description".into(), Value::String(
+                    "Optional. Inherit the host allocation by omitting this object. Include only explicitly required limits. Never estimate a token count from the requested answer length.".into(),
+                ));
+            }
+        }
+    }
     let roles = crate::agent_runtime_contract::load_subagent_role_definitions(
         &state
             .skill_rt
