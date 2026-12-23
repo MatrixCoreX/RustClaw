@@ -51,6 +51,8 @@ fn state_with_tasks() -> AppState {
     )
     .unwrap();
     crate::repo::ensure_conversation_input_schema(&db).unwrap();
+    crate::repo::ensure_conversation_reply_item_schema(&db).unwrap();
+    crate::db_init::task_read_indexes::ensure_schema(&db).unwrap();
     drop(db);
     state
 }
@@ -718,4 +720,103 @@ fn conversation_body_ranges_are_owner_scoped_and_snapshot_bound() {
         .to_string(),
         "conversation_body_not_found"
     );
+}
+
+#[test]
+fn history_page_counts_visible_keys_and_groups_replies_under_equal_timestamps() {
+    let state = state_with_tasks();
+    for (n, conversation_id) in [
+        (4, "invalid id"),
+        (3, "third"),
+        (2, "second"),
+        (1, "first"),
+        (0, "also invalid"),
+    ] {
+        insert_turn(
+            &state,
+            TurnFixture {
+                task_id: Uuid::from_u128(n),
+                user_id: 42,
+                user_key: "owner-key",
+                conversation_id,
+                text: "Input",
+                answer: "Answer",
+                updated_at: 370,
+            },
+        );
+    }
+    let db = state.core.db.get().unwrap();
+    for (n, principal, reply) in [
+        (2, "principal-test-owner", "B"),
+        (3, "principal-test-owner", "C"),
+        (3, "another-principal", "hidden"),
+        (1, "principal-test-owner", "A"),
+    ] {
+        db.execute(
+            "INSERT INTO conversation_reply_items (
+                reply_id, task_id, owner_principal_id, instruction_revision, execution_epoch,
+                relation, lifecycle_stage, text, content_digest, created_at_ts
+             ) VALUES (?1, ?2, ?3, 1, 1, 'clarification', 'accepted', ?1, ?1, 371)",
+            rusqlite::params![reply, Uuid::from_u128(n).to_string(), principal],
+        )
+        .unwrap();
+    }
+    let plan = db
+        .prepare(concat!(
+            "EXPLAIN QUERY PLAN ",
+            include_str!("conversation_history_keys.sql")
+        ))
+        .unwrap()
+        .query_map(
+            rusqlite::params!["principal-test-owner", "owner-key", 42, 370, "id"],
+            |row| row.get::<_, String>(3),
+        )
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+        .join("\n");
+    assert!(plan.contains("idx_tasks_conversation_page"), "{plan}");
+    assert!(!plan.contains("TEMP B-TREE FOR ORDER BY"), "{plan}");
+    drop(db);
+
+    let first = list_conversation_history(&state, &identity("user"), Some(2), None).unwrap();
+    assert_eq!(first.turns.len(), 2);
+    assert!(first.truncated);
+    let last = list_conversation_history(
+        &state,
+        &identity("user"),
+        Some(1),
+        first.next_cursor.as_deref(),
+    )
+    .unwrap();
+    assert_eq!(last.turns.len(), 1);
+    assert!(!last.truncated);
+    assert!(last.next_cursor.is_none());
+    for (turn, expected) in first.turns.iter().chain(&last.turns).zip(["C", "B", "A"]) {
+        assert_eq!(turn.conversation_replies.len(), 1);
+        assert_eq!(turn.conversation_replies[0].text, expected);
+    }
+}
+
+#[test]
+fn history_projection_skips_traces_and_keeps_fallback_text_and_attachment_contract() {
+    let raw = json!({
+        "text": "  手记  ",
+        "task_journal": {"summary": {"final_answer": "secondary", "trace": "x".repeat(200_000)}},
+        "task_lifecycle": {"checkpoint": "y".repeat(200_000)},
+        "artifacts": [{"artifact_id":"a"}],
+        "artifact_delivery": {"schema_version":1, "truncated":false}
+    });
+    let item = history_result(&raw.to_string()).unwrap();
+    assert_eq!(visible_result_text(&item), Some("手记"));
+    assert_eq!(item["artifacts"], raw["artifacts"]);
+    assert_eq!(item["artifact_delivery"], raw["artifact_delivery"]);
+    assert!(item.to_string().len() < 512);
+    let legacy = history_result(r#"{"text":"as written","task_journal":false}"#).unwrap();
+    assert_eq!(visible_result_text(&legacy), Some("as written"));
+    let journal =
+        history_result(r#"{"task_journal":{"summary":{"final_answer":"older"}}}"#).unwrap();
+    assert_eq!(visible_result_text(&journal), Some("older"));
+    assert!(history_result(r#"["not a result",null,null]"#).is_none());
+    assert!(history_result("not json").is_none());
 }

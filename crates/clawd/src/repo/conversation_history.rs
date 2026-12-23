@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use claw_core::{conversation_input::ConversationInputContent, types::AuthIdentity};
 use rusqlite::params;
@@ -165,14 +165,30 @@ pub(crate) fn list_conversation_history(
 ) -> anyhow::Result<ConversationHistoryPage> {
     let limit = limit.unwrap_or(DEFAULT_PAGE_LIMIT).clamp(1, MAX_PAGE_LIMIT);
     let cursor = cursor.map(parse_cursor).transpose()?;
-    let db = state
+    let mut db = state
         .core
         .db
         .get()
         .map_err(|error| anyhow::anyhow!("conversation_history_db_pool_failed:{error}"))?;
-    crate::repo::conversation_reply_items::ensure_conversation_reply_item_schema(&db)?;
-    let mut stmt = db.prepare(
-        "SELECT tasks.task_id, tasks.external_chat_id, tasks.payload_json, tasks.status,
+    // Keep ownership, archive visibility and follow-ups in the same read snapshot.
+    let tx = db.transaction()?;
+    let mut keys = page_keys(&tx, identity, cursor.as_ref(), limit)?;
+    let truncated = keys.len() > limit;
+    keys.truncate(limit);
+    let next_cursor = if truncated {
+        keys.last()
+            .map(|key| format!("{}:{}", key.created_at, key.task_id))
+    } else {
+        None
+    };
+    let mut turns = Vec::with_capacity(keys.len());
+    if !keys.is_empty() {
+        let page = serde_json::to_string(&keys.iter().map(|k| &k.task_id).collect::<Vec<_>>())?;
+        let mut inputs = load_page_inputs(&tx, identity, &page)?;
+        let mut replies = load_page_replies(&tx, identity, &page)?;
+        let mut by_task = HashMap::with_capacity(keys.len());
+        let mut stmt = tx.prepare_cached(
+            "SELECT tasks.task_id, tasks.external_chat_id, tasks.payload_json, tasks.status,
                 tasks.result_json, tasks.error_text,
                 CAST(COALESCE(NULLIF(tasks.created_at, ''), '0') AS INTEGER),
                 CAST(COALESCE(NULLIF(tasks.updated_at, ''), tasks.created_at, '0') AS INTEGER),
@@ -191,81 +207,40 @@ pub(crate) fn list_conversation_history(
                     ORDER BY CAST(COALESCE(NULLIF(updated_at, ''), '0') AS INTEGER) DESC
                     LIMIT 1
                 )
-         FROM tasks
-         WHERE tasks.kind = 'ask'
-           AND json_valid(tasks.payload_json)
-           AND json_type(tasks.payload_json, '$.conversation_id') = 'text'
-           AND (
-                tasks.principal_id = ?1
-                OR (
-                    tasks.principal_id IS NULL
-                    AND (tasks.user_key = ?2 OR (tasks.user_key IS NULL AND tasks.user_id = ?3))
-                )
-           )
-           AND NOT EXISTS (
-                SELECT 1
-                FROM conversation_archives
-                WHERE (
-                        owner_principal_id = ?1
-                        OR (owner_principal_id IS NULL AND owner_user_key = ?2)
-                      )
-                  AND conversation_id = json_extract(tasks.payload_json, '$.conversation_id')
-           )
-           AND (
-                ?4 IS NULL
-                OR CAST(COALESCE(NULLIF(tasks.created_at, ''), '0') AS INTEGER) < ?4
-                OR (
-                    CAST(COALESCE(NULLIF(tasks.created_at, ''), '0') AS INTEGER) = ?4
-                    AND tasks.task_id < ?5
-                )
-           )
-         ORDER BY CAST(COALESCE(NULLIF(tasks.created_at, ''), '0') AS INTEGER) DESC,
-                  tasks.task_id DESC
-         LIMIT ?6",
-    )?;
-    let cursor_ts = cursor.as_ref().map(|cursor| cursor.created_at);
-    let cursor_task_id = cursor.as_ref().map(|cursor| cursor.task_id.as_str());
-    let rows = stmt.query_map(
-        params![
-            identity.principal_id,
-            identity.user_key,
-            identity.user_id,
-            cursor_ts,
-            cursor_task_id,
-            (limit + 1) as i64,
-        ],
-        |row| {
-            Ok(HistoryRow {
-                task_id: row.get(0)?,
-                external_chat_id: row.get(1)?,
-                payload_json: row.get(2)?,
-                status: row.get(3)?,
-                result_json: row.get(4)?,
-                error_text: row.get(5)?,
-                created_at: row.get(6)?,
-                updated_at: row.get(7)?,
-                conversation_title: row.get(8)?,
-            })
-        },
-    )?;
-    let mut collected = rows.collect::<Result<Vec<_>, _>>()?;
-    let truncated = collected.len() > limit;
-    collected.truncate(limit);
-    let next_cursor = if truncated {
-        collected
-            .last()
-            .map(|row| format!("{}:{}", row.created_at, row.task_id))
-    } else {
-        None
-    };
-    let mut turns = Vec::with_capacity(collected.len());
-    for row in collected {
-        let inputs = load_conversation_inputs_for_task(&db, identity, &row.task_id)?;
-        let replies = load_conversation_replies_for_task(&db, identity, &row.task_id)?;
-        if let Some(turn) = project_turn(row, inputs, replies) {
-            turns.push(turn);
+             FROM tasks WHERE task_id IN (SELECT value FROM json_each(?3))",
+        )?;
+        let rows = stmt.query_map(
+            params![identity.principal_id, identity.user_key, page],
+            |row| {
+                Ok(HistoryRow {
+                    task_id: row.get(0)?,
+                    external_chat_id: row.get(1)?,
+                    payload_json: row.get(2)?,
+                    status: row.get(3)?,
+                    result_json: row.get(4)?,
+                    error_text: row.get(5)?,
+                    created_at: row.get(6)?,
+                    updated_at: row.get(7)?,
+                    conversation_title: row.get(8)?,
+                })
+            },
+        )?;
+        // Project one result at a time. Never retain a page of execution journals.
+        for row in rows {
+            let row = row?;
+            let followups = inputs.remove(&row.task_id).unwrap_or_default();
+            let side_replies = replies.remove(&row.task_id).unwrap_or_default();
+            if let Some(turn) = project_turn(row, followups, side_replies) {
+                by_task.insert(turn.task_id.clone(), turn);
+            }
         }
+        turns.extend(
+            keys.into_iter()
+                .filter_map(|key| by_task.remove(&key.task_id)),
+        );
     }
+    tx.commit()?;
+    drop(db);
     let content_sha256 = format!("{:x}", Sha256::digest(serde_json::to_vec(&turns)?));
     Ok(ConversationHistoryPage {
         schema_version: 1,
@@ -275,6 +250,38 @@ pub(crate) fn list_conversation_history(
         truncated,
         content_sha256,
     })
+}
+
+// Select only small keys before fetching any result JSON. Stop after one
+// *visible* lookahead so invalid identifiers never exhaust a page or its cursor.
+fn page_keys(
+    db: &rusqlite::Connection,
+    identity: &AuthIdentity,
+    cursor: Option<&HistoryCursor>,
+    limit: usize,
+) -> rusqlite::Result<Vec<HistoryCursor>> {
+    let mut stmt = db.prepare_cached(include_str!("conversation_history_keys.sql"))?;
+    let mut rows = stmt.query(params![
+        identity.principal_id,
+        identity.user_key,
+        identity.user_id,
+        cursor.map(|key| key.created_at),
+        cursor.map(|key| key.task_id.as_str()),
+    ])?;
+    let mut keys = Vec::with_capacity(limit + 1);
+    while let Some(row) = rows.next()? {
+        if bounded_machine_ref(&row.get::<_, String>(2)?).is_none() {
+            continue;
+        }
+        keys.push(HistoryCursor {
+            task_id: row.get(0)?,
+            created_at: row.get(1)?,
+        });
+        if keys.len() > limit {
+            break;
+        }
+    }
+    Ok(keys)
 }
 
 pub(crate) fn read_conversation_body_range(
@@ -328,9 +335,7 @@ pub(crate) fn read_conversation_body_range(
         Err(error) => return Err(error.into()),
     };
     let payload = serde_json::from_str::<Value>(&payload_json)?;
-    let result = result_json
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+    let result = result_json.as_deref().and_then(history_result);
     let body = match field {
         ConversationBodyField::User => payload.get("text").and_then(Value::as_str),
         ConversationBodyField::Assistant => result.as_ref().and_then(visible_result_text),
@@ -553,10 +558,7 @@ fn project_turn(
         )
     });
     let (attachment_count, attachment_kinds) = attachment_projection(&payload);
-    let result = row
-        .result_json
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+    let result = row.result_json.as_deref().and_then(history_result);
     let assistant_body = result.as_ref().and_then(visible_result_text);
     let assistant_text = assistant_body.map(|text| bounded_text(text, MAX_ASSISTANT_TEXT_BYTES));
     let assistant_text_result = assistant_body.map(|text| {
@@ -629,68 +631,76 @@ fn project_turn(
     })
 }
 
-fn load_conversation_replies_for_task(
+fn load_page_replies(
     db: &rusqlite::Connection,
     identity: &AuthIdentity,
-    task_id: &str,
-) -> anyhow::Result<Vec<ConversationHistoryReply>> {
-    let mut statement = db.prepare(
+    page: &str,
+) -> anyhow::Result<HashMap<String, Vec<ConversationHistoryReply>>> {
+    let mut statement = db.prepare_cached(
         "SELECT reply_id, input_id, relation, lifecycle_stage, text,
-                instruction_revision, execution_epoch, created_at_ts
+                instruction_revision, execution_epoch, created_at_ts, task_id
          FROM conversation_reply_items
-         WHERE task_id = ?1 AND owner_principal_id = ?2
+         WHERE task_id IN (SELECT value FROM json_each(?1)) AND owner_principal_id = ?2
            AND relation IN ('side_reply', 'clarification')
            AND LENGTH(TRIM(text)) > 0
-         ORDER BY created_at_ts ASC, reply_id ASC",
+         ORDER BY task_id, created_at_ts ASC, reply_id ASC",
     )?;
-    let rows = statement.query_map(params![task_id, identity.principal_id], |row| {
-        Ok(ConversationHistoryReply {
-            schema_version: 1,
-            reply_id: row.get(0)?,
-            input_id: row.get(1)?,
-            relation: row.get(2)?,
-            lifecycle_stage: row.get(3)?,
-            text: bounded_text(row.get::<_, String>(4)?.trim(), MAX_ASSISTANT_TEXT_BYTES),
-            instruction_revision: u64::try_from(row.get::<_, i64>(5)?).map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    5,
-                    rusqlite::types::Type::Integer,
-                    Box::new(error),
-                )
-            })?,
-            execution_epoch: u64::try_from(row.get::<_, i64>(6)?).map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    6,
-                    rusqlite::types::Type::Integer,
-                    Box::new(error),
-                )
-            })?,
-            created_at: i64::try_from(row.get::<_, u64>(7)?).map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    7,
-                    rusqlite::types::Type::Integer,
-                    Box::new(error),
-                )
-            })?,
-        })
+    let rows = statement.query_map(params![page, identity.principal_id], |row| {
+        Ok((
+            row.get::<_, String>(8)?,
+            ConversationHistoryReply {
+                schema_version: 1,
+                reply_id: row.get(0)?,
+                input_id: row.get(1)?,
+                relation: row.get(2)?,
+                lifecycle_stage: row.get(3)?,
+                text: bounded_text(row.get::<_, String>(4)?.trim(), MAX_ASSISTANT_TEXT_BYTES),
+                instruction_revision: u64::try_from(row.get::<_, i64>(5)?).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        5,
+                        rusqlite::types::Type::Integer,
+                        Box::new(error),
+                    )
+                })?,
+                execution_epoch: u64::try_from(row.get::<_, i64>(6)?).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        6,
+                        rusqlite::types::Type::Integer,
+                        Box::new(error),
+                    )
+                })?,
+                created_at: i64::try_from(row.get::<_, u64>(7)?).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        7,
+                        rusqlite::types::Type::Integer,
+                        Box::new(error),
+                    )
+                })?,
+            },
+        ))
     })?;
-    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    let mut grouped = HashMap::new();
+    for item in rows {
+        let (task_id, item) = item?;
+        grouped.entry(task_id).or_insert_with(Vec::new).push(item);
+    }
+    Ok(grouped)
 }
 
-fn load_conversation_inputs_for_task(
+fn load_page_inputs(
     db: &rusqlite::Connection,
     identity: &AuthIdentity,
-    task_id: &str,
-) -> anyhow::Result<Vec<ConversationHistoryInput>> {
-    let mut statement = db.prepare(
+    page: &str,
+) -> anyhow::Result<HashMap<String, Vec<ConversationHistoryInput>>> {
+    let mut statement = db.prepare_cached(
         "SELECT input_id, client_message_id, input_seq, content_json, disposition,
-                decision_ref, instruction_revision, accepted_at_ts, updated_at_ts
+                decision_ref, instruction_revision, accepted_at_ts, updated_at_ts, target_task_id
          FROM conversation_inputs
-         WHERE target_task_id = ?1 AND owner_principal_id = ?2
+         WHERE target_task_id IN (SELECT value FROM json_each(?1)) AND owner_principal_id = ?2
            AND COALESCE(applied_checkpoint_ref, '') != 'initial_task_payload'
-         ORDER BY input_seq ASC",
+         ORDER BY target_task_id, input_seq ASC",
     )?;
-    let rows = statement.query_map(params![task_id, identity.principal_id], |row| {
+    let rows = statement.query_map(params![page, identity.principal_id], |row| {
         let content_json = row.get::<_, String>(3)?;
         let content = serde_json::from_str::<Vec<ConversationInputContent>>(&content_json)
             .map_err(|error| {
@@ -708,32 +718,40 @@ fn load_conversation_inputs_for_task(
             })
             .collect::<Vec<_>>()
             .join("\n");
-        Ok(ConversationHistoryInput {
-            schema_version: 1,
-            input_id: row.get(0)?,
-            client_message_id: row.get(1)?,
-            input_seq: u64::try_from(row.get::<_, i64>(2)?).map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    2,
-                    rusqlite::types::Type::Integer,
-                    Box::new(error),
-                )
-            })?,
-            text: bounded_text(text.trim(), MAX_USER_TEXT_BYTES),
-            disposition: row.get(4)?,
-            decision_ref: row.get(5)?,
-            instruction_revision: u64::try_from(row.get::<_, i64>(6)?).map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    6,
-                    rusqlite::types::Type::Integer,
-                    Box::new(error),
-                )
-            })?,
-            accepted_at: row.get(7)?,
-            updated_at: row.get(8)?,
-        })
+        Ok((
+            row.get::<_, String>(9)?,
+            ConversationHistoryInput {
+                schema_version: 1,
+                input_id: row.get(0)?,
+                client_message_id: row.get(1)?,
+                input_seq: u64::try_from(row.get::<_, i64>(2)?).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        2,
+                        rusqlite::types::Type::Integer,
+                        Box::new(error),
+                    )
+                })?,
+                text: bounded_text(text.trim(), MAX_USER_TEXT_BYTES),
+                disposition: row.get(4)?,
+                decision_ref: row.get(5)?,
+                instruction_revision: u64::try_from(row.get::<_, i64>(6)?).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        6,
+                        rusqlite::types::Type::Integer,
+                        Box::new(error),
+                    )
+                })?,
+                accepted_at: row.get(7)?,
+                updated_at: row.get(8)?,
+            },
+        ))
     })?;
-    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    let mut grouped = HashMap::new();
+    for item in rows {
+        let (task_id, item) = item?;
+        grouped.entry(task_id).or_insert_with(Vec::new).push(item);
+    }
+    Ok(grouped)
 }
 
 fn normalized_conversation_title(value: &str) -> Option<String> {
@@ -742,6 +760,34 @@ fn normalized_conversation_title(value: &str) -> Option<String> {
         return None;
     }
     Some(title.to_string())
+}
+
+// Current rows already carry the answer in "text". Skip checkpoints and
+// traces while decoding them. Rows without a string answer still use the
+// original journal fallback, including its handling of legacy field types.
+fn history_result(raw: &str) -> Option<Value> {
+    #[derive(Deserialize)]
+    struct ResultFields {
+        text: String,
+        #[serde(default)]
+        artifacts: Value,
+        #[serde(default)]
+        artifact_delivery: Value,
+    }
+
+    // A derived struct could also deserialize a positional array. Only
+    // objects have named fields in the original task result contract.
+    if !raw.trim_start().starts_with('{') {
+        return None;
+    }
+    match serde_json::from_str::<ResultFields>(raw) {
+        Ok(fields) => Some(Value::Object(serde_json::Map::from_iter([
+            ("text".into(), Value::String(fields.text)),
+            ("artifacts".into(), fields.artifacts),
+            ("artifact_delivery".into(), fields.artifact_delivery),
+        ]))),
+        Err(_) => serde_json::from_str(raw).ok(),
+    }
 }
 
 fn visible_result_text(value: &Value) -> Option<&str> {

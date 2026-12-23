@@ -23,6 +23,9 @@ pub(crate) fn ensure_schema(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(&format!(
         "CREATE INDEX IF NOT EXISTS idx_tasks_observability_updated
            ON tasks({TASK_UPDATED_AT});
+         CREATE INDEX IF NOT EXISTS idx_tasks_conversation_page
+           ON tasks(principal_id, CAST(COALESCE(NULLIF(created_at, ''), '0') AS INTEGER) DESC, task_id DESC)
+           WHERE kind = 'ask';
          CREATE INDEX IF NOT EXISTS idx_tasks_transcript_history
            ON tasks(principal_id) WHERE {transcript_filter};"
     ))

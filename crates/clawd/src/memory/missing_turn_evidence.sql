@@ -1,3 +1,10 @@
+-- The job uniqueness index starts with job kind, not the source task.
+-- Probe each candidate once even when a chat has many nearby messages.
+CREATE INDEX IF NOT EXISTS idx_memory_jobs_source_task
+ON memory_jobs(source_task_id) WHERE source_task_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_memories_turn_window
+ON memories(principal_id, chat_id, created_at_ts);
+
 -- Record only the ownership scope and time window needed to invalidate a
 -- failed historical pairing. Message content and credentials stay in their source.
 CREATE TABLE IF NOT EXISTS memory_turn_evidence_deferrals (

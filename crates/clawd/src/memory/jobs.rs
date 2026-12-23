@@ -1264,24 +1264,7 @@ fn classify_unpaired(db: &Connection) -> anyhow::Result<()> {
 fn missing_turn_task_ids(db: &Connection) -> anyhow::Result<Vec<String>> {
     db.execute_batch(include_str!("missing_turn_evidence.sql"))?;
     classify_unpaired(db)?;
-    let mut stmt = db.prepare(
-        "SELECT DISTINCT t.task_id
-         FROM tasks t
-         JOIN memories m ON m.principal_id = t.principal_id AND m.chat_id = t.chat_id
-         WHERE t.status = 'succeeded' AND t.kind = 'ask'
-           AND CASE WHEN json_valid(t.payload_json) THEN
-               json_type(t.payload_json)='object'
-               AND json_extract(t.payload_json,'$.memory_mode') IS NOT 'isolated'
-               AND json_extract(t.payload_json,'$.task_role') IS NOT 'subagent_child'
-             ELSE 0 END
-           AND NOT EXISTS (SELECT 1 FROM memory_turn_evidence_deferrals d WHERE d.task_id=t.task_id)
-           AND m.created_at_ts >= COALESCE(CAST(t.updated_at AS INTEGER), 0) - 5
-           AND m.created_at_ts <= COALESCE(CAST(t.updated_at AS INTEGER), 0) + 5
-           AND NOT EXISTS (
-             SELECT 1 FROM memory_jobs j WHERE j.source_task_id = t.task_id
-           )
-         ORDER BY CAST(t.updated_at AS INTEGER) DESC, t.task_id DESC LIMIT 100",
-    )?;
+    let mut stmt = db.prepare(include_str!("missing_turn_candidates.sql"))?;
     let task_ids = stmt
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;

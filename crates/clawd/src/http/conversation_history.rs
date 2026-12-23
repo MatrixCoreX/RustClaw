@@ -37,6 +37,23 @@ pub(crate) async fn list_conversation_history(
     headers: HeaderMap,
     Query(query): Query<ConversationHistoryQuery>,
 ) -> (StatusCode, Json<ApiResponse<ConversationHistoryPage>>) {
+    match tokio::task::spawn_blocking(move || read_history_page(state, headers, query)).await {
+        Ok(reply) => reply,
+        Err(error) => {
+            tracing::error!(%error, "conversation_history_query_failed");
+            crate::api_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "conversation_history_query_failed",
+            )
+        }
+    }
+}
+
+fn read_history_page(
+    state: AppState,
+    headers: HeaderMap,
+    query: ConversationHistoryQuery,
+) -> (StatusCode, Json<ApiResponse<ConversationHistoryPage>>) {
     let Some(raw_key) = crate::auth_key_from_headers(&headers)
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -80,6 +97,29 @@ pub(crate) async fn get_conversation_body_range(
     headers: HeaderMap,
     axum::extract::Path((task_id, field)): axum::extract::Path<(String, String)>,
     Query(query): Query<ConversationBodyQuery>,
+) -> (StatusCode, Json<ApiResponse<ConversationBodyPage>>) {
+    match tokio::task::spawn_blocking(move || {
+        read_body_range(state, headers, task_id, field, query)
+    })
+    .await
+    {
+        Ok(reply) => reply,
+        Err(error) => {
+            tracing::error!(%error, "conversation_body_query_failed");
+            crate::api_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "conversation_body_query_failed",
+            )
+        }
+    }
+}
+
+fn read_body_range(
+    state: AppState,
+    headers: HeaderMap,
+    task_id: String,
+    field: String,
+    query: ConversationBodyQuery,
 ) -> (StatusCode, Json<ApiResponse<ConversationBodyPage>>) {
     let Some(raw_key) = crate::auth_key_from_headers(&headers)
         .map(str::trim)

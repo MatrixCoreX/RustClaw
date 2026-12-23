@@ -947,6 +947,564 @@
     },
     {
       "adapter_kind": null,
+      "capability": "feishu.add_chat_members",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.add_whiteboard_nodes",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.append_document_blocks",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.approve_approval_task",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.capabilities",
+      "execution_mode": "sync_short",
+      "isolation_profile": "read_only",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.create_approval",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.create_base_record",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.create_calendar_event",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.create_document",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.create_mail_draft",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.create_minutes_followup",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.create_project_item",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.create_task",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.download_document_media",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.download_drive_file",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.get_application",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.get_approval",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.get_chat",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.get_contact",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.get_department",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.get_helpdesk_ticket",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.get_mail",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.get_meeting",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.get_minutes",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.get_okrs",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.get_recording",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.get_task",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.get_wiki_node",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.list_audit_events",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.list_base_workflows",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.list_calendar_events",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.list_drive_files",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.list_meeting_rooms",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.list_sheets",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.list_tasks",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.list_wiki_nodes",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.preview_minutes_followups",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.query_attendance",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.query_freebusy",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.read_document",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.read_document_blocks",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.read_minutes_transcript",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.read_project_items",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.read_sheet_cells",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.read_whiteboard",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.reject_approval_task",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.rename_department",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.search_base_records",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.search_documents",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.search_employees",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.send_mail_draft",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.set_base_workflow_state",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.set_recording_viewer",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.share_drive_file",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.start_recording",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.stop_recording",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.subscribe_minutes_events",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.unsubscribe_minutes_events",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.update_helpdesk_ticket",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.upload_document_media",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.upload_drive_file",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
+      "capability": "feishu.write_sheet_cells",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "feishu_office",
+      "timeout_seconds": 40
+    },
+    {
+      "adapter_kind": null,
       "capability": "artifact.read_range",
       "execution_mode": "sync_short",
       "isolation_profile": "read_only",
@@ -2053,6 +2611,24 @@
       "timeout_seconds": 20
     },
     {
+      "adapter_kind": "local_process_poll",
+      "capability": "media_discovery.account_logout",
+      "execution_mode": "async_preferred",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "native_progress",
+      "skill": "media_discovery",
+      "timeout_seconds": 86400
+    },
+    {
+      "adapter_kind": null,
+      "capability": "media_discovery.account_status",
+      "execution_mode": "sync_short",
+      "isolation_profile": "read_only",
+      "progress_contract": "native_progress",
+      "skill": "media_discovery",
+      "timeout_seconds": 15
+    },
+    {
       "adapter_kind": null,
       "capability": "media_discovery.capabilities",
       "execution_mode": "sync_short",
@@ -2179,6 +2755,24 @@
       "timeout_seconds": 30
     },
     {
+      "adapter_kind": "local_process_poll",
+      "capability": "media_download.account_logout",
+      "execution_mode": "async_preferred",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "native_progress",
+      "skill": "media_download",
+      "timeout_seconds": 86400
+    },
+    {
+      "adapter_kind": null,
+      "capability": "media_download.account_status",
+      "execution_mode": "sync_short",
+      "isolation_profile": "read_only",
+      "progress_contract": "native_progress",
+      "skill": "media_download",
+      "timeout_seconds": 15
+    },
+    {
       "adapter_kind": null,
       "capability": "media_download.capabilities",
       "execution_mode": "sync_short",
@@ -2190,6 +2784,15 @@
     {
       "adapter_kind": "local_process_poll",
       "capability": "media_download.download",
+      "execution_mode": "async_preferred",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "native_progress",
+      "skill": "media_download",
+      "timeout_seconds": 86400
+    },
+    {
+      "adapter_kind": "local_process_poll",
+      "capability": "media_download.download_collection",
       "execution_mode": "async_preferred",
       "isolation_profile": "local_current_workspace",
       "progress_contract": "native_progress",
@@ -3395,6 +3998,24 @@
     },
     {
       "adapter_kind": null,
+      "capability": "artifact.bundle",
+      "execution_mode": "sync_short",
+      "isolation_profile": "local_current_workspace",
+      "progress_contract": "not_long_tail",
+      "skill": "task_files",
+      "timeout_seconds": 90
+    },
+    {
+      "adapter_kind": null,
+      "capability": "artifact.search",
+      "execution_mode": "sync_short",
+      "isolation_profile": "read_only",
+      "progress_contract": "not_long_tail",
+      "skill": "task_files",
+      "timeout_seconds": 90
+    },
+    {
+      "adapter_kind": null,
       "capability": "task.plan_read",
       "execution_mode": "sync_short",
       "isolation_profile": null,
@@ -3635,15 +4256,15 @@
     "configs/agent_guard.toml"
   ],
   "summary": {
-    "capability_count": 403,
+    "capability_count": 472,
     "execution_modes": {
-      "async_preferred": 75,
+      "async_preferred": 78,
       "async_required": 9,
-      "sync_short": 319
+      "sync_short": 385
     },
     "progress_contracts": {
-      "native_progress": 56,
-      "not_long_tail": 285,
+      "native_progress": 61,
+      "not_long_tail": 349,
       "poll_status": 62
     },
     "remote_executor_capability_count": 0

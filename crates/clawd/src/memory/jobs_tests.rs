@@ -756,3 +756,44 @@ fn delegated_turns_never_enter_user_memory_even_after_resume() {
         }
     }
 }
+
+#[test]
+fn turn_recovery_probes_source_and_time_indexes_without_duplicate_candidates() {
+    let db = setup_db();
+    ensure_memory_job_schema(&db).unwrap();
+    db.execute_batch(
+        "INSERT INTO tasks(task_id,user_id,chat_id,user_key,principal_id,channel,kind,
+                           payload_json,status,created_at,updated_at)
+         VALUES ('a',1,2,'key','p','ui','ask','{}','succeeded','100','100'),
+                ('b',1,2,'key','p','ui','ask','{}','succeeded','100','100'),
+                ('wrong-chat',1,3,'key','p','ui','ask','{}','succeeded','100','100'),
+                ('wrong-owner',1,2,'key','q','ui','ask','{}','succeeded','100','100'),
+                ('late',1,2,'key','p','ui','ask','{}','succeeded','111','111');
+         INSERT INTO memories(memory_id,user_id,chat_id,user_key,principal_id,scope_kind,
+                              scope_ref,channel,role,content,created_at,created_at_ts)
+         VALUES ('m1',1,2,'key','p','principal','p','ui','user','first','95',95),
+                ('m2',1,2,'key','p','principal','p','ui','assistant','second','105',105);",
+    )
+    .unwrap();
+    for _ in 0..2 {
+        assert_eq!(missing_turn_task_ids(&db).unwrap(), vec!["b", "a"]);
+    }
+    let plan = db
+        .prepare(concat!(
+            "EXPLAIN QUERY PLAN ",
+            include_str!("missing_turn_candidates.sql")
+        ))
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(3))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+        .join("\n");
+    for index in ["idx_memory_jobs_source_task", "idx_memories_turn_window"] {
+        assert!(
+            plan.lines()
+                .any(|line| line.contains("SEARCH") && line.contains(index)),
+            "{plan}"
+        );
+    }
+}

@@ -5,11 +5,11 @@ fn repeated_schema_setup_indexes_both_reads_and_handles_legacy_json() -> rusqlit
     let db = Connection::open_in_memory()?;
     db.execute_batch(
         r#"CREATE TABLE tasks(principal_id TEXT, kind TEXT, channel TEXT, payload_json TEXT,
-             status TEXT, result_json TEXT, updated_at TEXT, created_at TEXT);
+             status TEXT, result_json TEXT, updated_at TEXT, created_at TEXT, task_id TEXT);
          INSERT INTO tasks VALUES
-             ('owner','ask','ui','bad json','failed',NULL,'','2'),
-             ('owner','ask','ui','{}','succeeded','{"transcription_delivery":true}', '3','2'),
-             ('other','ask','ui','{}','succeeded','{"transcription_delivery":true}',NULL,'4');"#,
+             ('owner','ask','ui','bad json','failed',NULL,'','2','a'),
+             ('owner','ask','ui','{}','succeeded','{"transcription_delivery":true}', '3','2','b'),
+             ('other','ask','ui','{}','succeeded','{"transcription_delivery":true}',NULL,'4','c');"#,
     )?;
     ensure_schema(&db)?;
     ensure_schema(&db)?;
