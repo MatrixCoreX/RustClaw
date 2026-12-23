@@ -266,6 +266,7 @@ pub(in crate::agent_engine) fn record_subagent_step_execution(
             | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_UNSUPPORTED_CONTEXT_BUDGET
             | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_BATCH_TOO_LARGE
             | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_QUEUE_FULL
+            | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_ARGUMENT_REPAIR_EXHAUSTED
         ) {
             // Preserve host-produced field diagnostics in the standard error envelope too.
             if let Ok(mut error) = serde_json::from_str::<Value>(&output) {

@@ -62,3 +62,53 @@ impl Sections {
 #[cfg(test)]
 #[path = "context_sections_tests.rs"]
 mod tests;
+
+// Only host-produced, current-revision diagnostics can populate this prompt.
+// Do not forward a rejected call, tool output, or any raw error prose.
+pub(super) fn append_scope_repair(prompt: &mut String, state: &LoopState) {
+    let Some(step) = state.executed_step_results.last() else {
+        return;
+    };
+    if step.skill != "subagent" || step.is_ok() {
+        return;
+    }
+    let Some(record) = step
+        .output
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+    else {
+        return;
+    };
+    if record["owner_layer"] != "subagent_runtime"
+        || record["error_code"]
+            != super::super::subagent_runtime::SUBAGENT_STOP_SIGNAL_INVALID_ARGUMENT_CONSTRAINTS
+        || record["failure_phase"] != "pre_dispatch"
+        || record["input_revision"].as_u64() != Some(state.conversation_input_revision)
+        || record["provider_called"] != false
+        || record["side_effect_applied"] != false
+    {
+        return;
+    }
+    let hints: Vec<_> = record["field_issues"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| item["reason"] == "enum_value_incompatible_with_capability_type")
+        .take(16)
+        .map(|item| {
+            let mut hint =
+                serde_json::json!({"path":item["path"],"expected_type":item["expected_type"]});
+            if let Some(values) = item.get("suggested_enum") {
+                hint["suggested_enum"] = values.clone();
+            }
+            hint
+        })
+        .collect();
+    if !hints.is_empty() {
+        let data =
+            serde_json::json!({"repeat_identical_request":false,"field_issues":hints}).to_string();
+        if data.len() <= 8192 {
+            prompt.push_str(&format!("\n\nchild_scope_repair_v1={data}"));
+        }
+    }
+}

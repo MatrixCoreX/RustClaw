@@ -13,6 +13,9 @@ use crate::child_task_contract::{
 use crate::repo::child_tasks::{enqueue_child_task_specs, ChildTaskParentContext};
 use crate::{AppState, ClaimedTask};
 
+#[path = "subagent_argument_repair.rs"]
+mod argument_repair;
+
 #[path = "subagent_runtime_persistent_resume.rs"]
 mod resume;
 
@@ -187,7 +190,6 @@ fn schedule_child_task_specs(
             return Err(SUBAGENT_STOP_SIGNAL_INVALID_ROLE);
         }
         Err(signal) => {
-            record_persistent_schedule_error(loop_state, global_step, step_in_round, signal, None);
             let recoverable = matches!(
                 signal,
                 SUBAGENT_STOP_SIGNAL_INVALID_RESULT_CONTRACT
@@ -257,8 +259,14 @@ fn schedule_child_task_specs(
             } else if signal == SUBAGENT_STOP_SIGNAL_UNSUPPORTED_CONTEXT_BUDGET {
                 field_issues.push(json!({"path":"budget.max_context_chars","reason":"unsupported_for_durable_child"}));
             }
+            let exhausted = signal == super::SUBAGENT_STOP_SIGNAL_INVALID_ARGUMENT_CONSTRAINTS
+                && argument_repair::exhausted(loop_state, &field_issues);
+            let signal = if exhausted { super::SUBAGENT_STOP_SIGNAL_ARGUMENT_REPAIR_EXHAUSTED } else { signal };
+            let recoverable = recoverable && !exhausted;
+            record_persistent_schedule_error(loop_state, global_step, step_in_round, signal, None);
             loop_state.task_observations.push(
                 json!({"schema_version":1,"owner_layer":"subagent_runtime",
+                "input_revision":loop_state.conversation_input_revision,
                 "status":"rejected","error_code":signal,"requested_budget":args.get("budget"),
                 "message_key":"subagent.admission_rejected",
                 "effective_budget":null,"side_effect_applied":false,"retryable":recoverable,

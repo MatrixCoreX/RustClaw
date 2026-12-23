@@ -10,6 +10,14 @@ fn numeric_strings_are_rejected_without_coercing_the_constraint() {
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0]["path"], "/properties/line/enum");
     assert_eq!(errors[0]["expected_type"], "integer");
+    assert_eq!(errors[0]["suggested_enum"], json!([12]));
+    for value in ["012", "+1", "-0", " 1", "1.0", "1e2", "9223372036854775808"] {
+        assert_eq!(integer_enum_example(&[json!(value)]), None);
+    }
+    assert_eq!(
+        integer_enum_example(&[json!(7), json!("-1")]),
+        Some(vec![json!(7), json!(-1)])
+    );
     assert_eq!(proposal, original);
     errors.clear();
     compare(

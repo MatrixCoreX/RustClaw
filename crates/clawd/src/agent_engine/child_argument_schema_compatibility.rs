@@ -73,6 +73,28 @@ fn accepts_type(value: &Value, kind: &str) -> bool {
     }
 }
 
+// An advisory example only. No constraint or grant is ever rewritten.
+// Don't interpret identifiers, whitespace, floating-point text or padded values.
+fn integer_enum_example(values: &[Value]) -> Option<Vec<Value>> {
+    if values.is_empty() || values.len() > 8 {
+        return None;
+    }
+    values
+        .iter()
+        .map(|value| {
+            if accepts_type(value, "integer") {
+                return Some(value.clone());
+            }
+            let text = value.as_str()?;
+            if text.len() > 20 {
+                return None;
+            }
+            let number = text.parse::<i64>().ok()?;
+            (number.to_string() == text).then(|| json!(number))
+        })
+        .collect()
+}
+
 fn compare(constraint: &Value, host: &Value, path: &str, depth: usize, issues: &mut Vec<Value>) {
     if depth > 8 || issues.len() >= 16 {
         return;
@@ -96,7 +118,13 @@ fn compare(constraint: &Value, host: &Value, path: &str, depth: usize, issues: &
                 .iter()
                 .any(|v| !kinds.iter().any(|kind| accepts_type(v, kind)))
         {
-            issues.push(json!({"path":format!("{path}/enum"),"reason":"enum_value_incompatible_with_capability_type","expected_type":types}));
+            let mut issue = json!({"path":format!("{path}/enum"),"reason":"enum_value_incompatible_with_capability_type","expected_type":types});
+            if types.as_str() == Some("integer") {
+                if let Some(example) = integer_enum_example(values) {
+                    issue["suggested_enum"] = json!(example);
+                }
+            }
+            issues.push(issue);
         }
     }
     if let Some(properties) = constraint.get("properties").and_then(Value::as_object) {

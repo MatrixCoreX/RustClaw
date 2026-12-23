@@ -411,6 +411,7 @@ pub(super) async fn plan_round_actions(
         ],
     );
     execution_brief::append(&mut native_user_prompt, state, task, loop_state);
+    context_sections::append_scope_repair(&mut native_user_prompt, loop_state);
     // A material result must return control to the planner. Give it the
     // host's current validation verdict, including on the first resumed turn.
     if let Some(handoff) = verified {

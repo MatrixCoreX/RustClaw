@@ -33,3 +33,37 @@ fn projection_keeps_inputs_and_recovers_contracts_on_later_turns() {
     let incomplete = "keep <!-- context:materialized -->everything";
     assert_eq!(sections.project(incomplete), incomplete);
 }
+
+#[test]
+fn rejected_pre_dispatch_types_reach_the_parent_without_raw_arguments() {
+    let mut state = LoopState::new();
+    state
+        .executed_step_results
+        .push(crate::executor::StepExecutionResult {
+            step_id: "step_1".into(),
+            skill: "subagent".into(),
+            status: crate::executor::StepExecutionStatus::Error,
+            output: Some(
+                serde_json::json!({"owner_layer":"subagent_runtime",
+            "error_code":"subagent_argument_constraints_invalid",
+            "failure_phase":"pre_dispatch","input_revision":state.conversation_input_revision,
+            "provider_called":false,"side_effect_applied":false,"extra":"untrusted",
+            "field_issues":[{"reason":"enum_value_incompatible_with_capability_type",
+            "path":"/children/0/properties/line/enum","expected_type":"integer",
+            "suggested_enum":[25],"raw":"untrusted"}]})
+                .to_string(),
+            ),
+            error: None,
+            started_at: 0,
+            finished_at: 0,
+        });
+    let mut prompt = String::new();
+    append_scope_repair(&mut prompt, &state);
+    assert!(prompt.contains("child_scope_repair_v1="));
+    assert!(prompt.contains(r#""suggested_enum":[25]"#));
+    assert!(!prompt.contains("untrusted"));
+    state.conversation_input_revision += 1;
+    prompt.clear();
+    append_scope_repair(&mut prompt, &state);
+    assert!(prompt.is_empty());
+}

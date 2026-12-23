@@ -16,6 +16,8 @@ pub(super) const SUBAGENT_STOP_SIGNAL_INVALID_RESULT_CONTRACT: &str =
     "subagent_result_contract_invalid";
 pub(super) const SUBAGENT_STOP_SIGNAL_INVALID_ARGUMENT_CONSTRAINTS: &str =
     "subagent_argument_constraints_invalid";
+pub(super) const SUBAGENT_STOP_SIGNAL_ARGUMENT_REPAIR_EXHAUSTED: &str =
+    "subagent_argument_repair_exhausted";
 pub(super) const SUBAGENT_STOP_SIGNAL_UNSUPPORTED_CONTEXT_BUDGET: &str =
     "subagent_durable_max_context_chars_unsupported";
 pub(super) const SUBAGENT_STOP_SIGNAL_BATCH_TOO_LARGE: &str = "subagent_queue_batch_too_large";
