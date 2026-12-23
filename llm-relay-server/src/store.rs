@@ -283,7 +283,7 @@ impl RelayStore {
              CREATE TEMP TABLE relay_auto_challenges (
                  challenge_id TEXT PRIMARY KEY, device_pubkey TEXT NOT NULL,
                  challenge TEXT NOT NULL, expires_at_epoch INTEGER NOT NULL,
-                 daily_limit INTEGER NOT NULL, device_limit INTEGER NOT NULL
+                 daily_limit INTEGER NOT NULL, device_limit INTEGER
              );
              CREATE INDEX IF NOT EXISTS relay_enrollment_challenges_expiry_idx
                  ON relay_enrollment_challenges(expires_at_epoch);",
@@ -498,13 +498,13 @@ impl RelayStore {
         &self,
         device_pubkey: &str,
     ) -> Result<EnrollmentChallenge, StoreError> {
-        self.begin_enrollment(device_pubkey, 0, 0)
+        self.begin_enrollment(device_pubkey, Some(0), 0)
     }
 
     pub fn begin_enrollment(
         &self,
         device_pubkey: &str,
-        device_limit: u32,
+        device_limit: Option<u32>,
         daily_limit: u32,
     ) -> Result<EnrollmentChallenge, StoreError> {
         let device_pubkey =
@@ -524,7 +524,7 @@ impl RelayStore {
         if allowed == Some(false) {
             return Err(StoreError::DeviceBlocked);
         }
-        if allowed.is_none() && (device_limit == 0 || daily_limit == 0) {
+        if allowed.is_none() && (device_limit == Some(0) || daily_limit == 0) {
             return Err(StoreError::DeviceNotAllowed);
         }
         let challenge_id = Uuid::new_v4().to_string();
@@ -666,7 +666,7 @@ impl RelayStore {
                 "DELETE FROM relay_auto_challenges WHERE challenge_id=?1
             AND device_pubkey=?2 AND expires_at_epoch>=?3 RETURNING daily_limit,device_limit",
                 params![challenge_id, device_pubkey, now],
-                |r| Ok((r.get::<_, u32>(0)?, r.get::<_, u32>(1)?)),
+                |r| Ok((r.get::<_, u32>(0)?, r.get::<_, Option<u32>>(1)?)),
             )
             .optional()?;
         if let Some((daily_limit, device_limit)) = auto {
@@ -675,8 +675,8 @@ impl RelayStore {
             let added = tx.execute(
                 "INSERT INTO relay_device_allowlist
                  (device_pubkey,label,enabled,daily_request_limit,created_at_epoch,auto_configured)
-                 SELECT ?1,?2,1,?3,?4,1 WHERE
-                 (SELECT COUNT(*) FROM relay_device_allowlist WHERE auto_configured=1) < ?5
+                 SELECT ?1,?2,1,?3,?4,1 WHERE CASE WHEN ?5 IS NULL THEN 1
+                 ELSE (SELECT COUNT(*) FROM relay_device_allowlist WHERE auto_configured=1) < ?5 END
                  ON CONFLICT(device_pubkey) DO NOTHING",
                 params![
                     device_pubkey,

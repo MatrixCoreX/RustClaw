@@ -18,6 +18,45 @@ use crate::{
 
 const TEST_PEPPER: &str = "test-only-pepper-with-at-least-thirty-two-bytes";
 
+#[test]
+fn unlimited_enrollment_preserves_proof_quota_and_revocation() {
+    use crate::config::auto_device_limit;
+    assert_eq!(auto_device_limit("0").unwrap(), Some(0));
+    assert_eq!(auto_device_limit("23").unwrap(), Some(23));
+    let limit = auto_device_limit("unlimited").unwrap();
+    assert_eq!(limit, None);
+    for invalid in ["", "-1", "4294967296", "unlimted"] {
+        assert!(auto_device_limit(invalid).is_err());
+    }
+    let directory = tempdir().unwrap();
+    let store = RelayStore::open(&directory.path().join("devices.db"), TEST_PEPPER).unwrap();
+    for n in 1..=12 {
+        let device = format!("{n:0128x}");
+        let task = store.begin_enrollment(&device, limit, 100).unwrap();
+        assert!(store.requires_android_proof(&device).unwrap());
+        assert!(store
+            .complete_enrollment(&task.challenge_id, &device, false)
+            .is_err());
+        let issued = store
+            .complete_enrollment(&task.challenge_id, &device, true)
+            .unwrap();
+        assert_eq!(issued.daily_request_limit, 100);
+        let key = store.authenticate(&issued.token).unwrap();
+        assert!(key.android_verified);
+        assert!(key.require_scope("chat.completions").is_ok());
+        assert!(key.require_scope("usage.admin.write").is_err());
+        assert!(store.revoke_device(&device).unwrap());
+        assert!(matches!(
+            store.begin_enrollment(&device, limit, 100),
+            Err(StoreError::DeviceBlocked)
+        ));
+    }
+    assert_eq!(
+        store.admin_allowlist_page(1, 20, "revoked").unwrap().total,
+        12
+    );
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn automatic_setup_is_signed_bounded_and_revocable() {
@@ -34,7 +73,7 @@ async fn automatic_setup_is_signed_bounded_and_revocable() {
     let db = directory.path().join("devices.db");
     let store = Arc::new(RelayStore::open(&db, TEST_PEPPER).unwrap());
     let mut config = test_config();
-    config.auto_device_limit = 1;
+    config.auto_device_limit = Some(1);
     config.verifier_socket = directory.path().join("verifier.sock");
     let listener = tokio::net::UnixListener::bind(&config.verifier_socket).unwrap();
     let verifier = tokio::spawn(async move {
@@ -130,7 +169,7 @@ async fn automatic_setup_is_signed_bounded_and_revocable() {
         1
     );
     let other = "a1".repeat(64);
-    let occupied = store.begin_enrollment(&other, 1, 100).unwrap();
+    let occupied = store.begin_enrollment(&other, Some(1), 100).unwrap();
     assert!(matches!(
         store.complete_enrollment(&occupied.challenge_id, &other, true),
         Err(StoreError::EnrollmentCapacity)
@@ -177,7 +216,7 @@ async fn automatic_setup_is_signed_bounded_and_revocable() {
     assert!(matches!(
         RelayStore::open(&db, TEST_PEPPER)
             .unwrap()
-            .begin_enrollment(&device, 1, 100),
+            .begin_enrollment(&device, Some(1), 100),
         Err(StoreError::DeviceBlocked)
     ));
     assert!(toggle(&admin.token, false).await.is_ok());
@@ -718,7 +757,7 @@ fn provider_native_endpoint_urls_stay_under_the_configured_base() {
 
 fn test_config() -> RelayConfig {
     RelayConfig {
-        auto_device_limit: 10,
+        auto_device_limit: Some(10),
         require_android_proof: false,
         verifier_socket: "/run/android-proof/verify.sock".into(),
         listen_addr: "127.0.0.1:8796".parse().expect("listen address"),

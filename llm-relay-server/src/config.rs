@@ -25,7 +25,8 @@ pub struct RelayConfig {
     pub max_inflight: usize,
     pub max_inflight_per_key: u32,
     pub limits: QuotaLimits,
-    pub auto_device_limit: u32,
+    // Only an explicit "unlimited" disables the device count cap. Zero disables new admissions.
+    pub auto_device_limit: Option<u32>,
     pub require_android_proof: bool,
     pub verifier_socket: PathBuf,
 }
@@ -141,7 +142,7 @@ impl RelayConfig {
             max_inflight,
             max_inflight_per_key,
             limits: QuotaLimits::from_env()?,
-            auto_device_limit: env_u32("RELAY_AUTO_DEVICE_LIMIT", 0)?,
+            auto_device_limit: auto_device_limit(&env_or("RELAY_AUTO_DEVICE_LIMIT", "0"))?,
         })
     }
 
@@ -197,6 +198,16 @@ pub fn env_u64(name: &str, default_value: u64) -> anyhow::Result<u64> {
 pub fn env_u32(name: &str, default_value: u32) -> anyhow::Result<u32> {
     let value = env_u64(name, u64::from(default_value))?;
     u32::try_from(value).map_err(|_| anyhow!("{name} is too large"))
+}
+
+pub(crate) fn auto_device_limit(value: &str) -> anyhow::Result<Option<u32>> {
+    match value.trim() {
+        "unlimited" => Ok(None),
+        count => count
+            .parse::<u32>()
+            .map(Some)
+            .context("RELAY_AUTO_DEVICE_LIMIT must be a non-negative integer or unlimited"),
+    }
 }
 
 fn env_usize(name: &str, default_value: usize) -> anyhow::Result<usize> {

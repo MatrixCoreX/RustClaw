@@ -56,9 +56,10 @@ allowlist is valid during initial provisioning. Public binding additionally requ
 
 ## Device-key administration
 
-Set `RELAY_AUTO_DEVICE_LIMIT` to the approved number of distinct self-service public keys
-for this deployment. Zero (the default) preserves the existing allowlist policy. A positive
-value enables unattended setup within that budget. A key identifies an installation.
+Set `RELAY_AUTO_DEVICE_LIMIT=unlimited` to admit verified phones without a total
+installation cap. This can increase aggregate model costs. A positive integer caps
+the total number of self-service keys. Zero (the default) disables new admissions.
+Daily request limits, rate limits, proof checks and blocking apply in every mode. A key identifies an installation.
 Automatic issuance and renewal require server-verified hardware proof even when the request omits
 its setup flag. Hardware proof identifies a supported installation, and does not prove a phone is unique. Blocked entries still occupy their slot so unblocking never exceeds the cap.
 The limit applies to first admission. Lowering it does not revoke currently issued credentials.
