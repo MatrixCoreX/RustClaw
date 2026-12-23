@@ -437,6 +437,13 @@ pub(super) async fn plan_round_actions(
             native_user_prompt.push_str(&format!("\n\nchild_result_handoff_v1={handoff}"));
         } else {
             native_user_prompt.push_str("\n\nchild_result_handoff_v1=see LAST_TOOL_OR_MODEL_OUTPUT");
+            if let Some(count) =
+                child_result_review::reviewable_count(loop_state, &task.task_id, &handoff)
+            {
+                native_user_prompt.push_str(&format!(
+                    "\nread_only_child_review_v1={{\"reported_children\":{count},\"parent_review_required\":true}}"
+                ));
+            }
         }
     }
     crate::log_prompt_render_with_version(
@@ -1931,6 +1938,9 @@ mod repair_catalog_tests;
 #[cfg(test)]
 #[path = "planning/required_literal_args_tests.rs"]
 mod required_literal_args_tests;
+
+#[path = "planning/child_result_review.rs"]
+mod child_result_review;
 
 #[cfg(test)]
 #[path = "planning/child_result_handoff_tests.rs"]

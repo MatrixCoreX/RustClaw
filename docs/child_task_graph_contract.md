@@ -13,6 +13,12 @@ By default each child inherits the host allocation. A short answer still require
 
 If the proposed scope uses a string for an integer field, admission rejects it before starting any child. For unambiguous integers the planner receives the affected paths and a typed example. The planner must preserve the intended limits and resubmit for validation. Three consecutive rejections with the same enum type diagnostics in a single instruction revision end automatic repair. A new instruction revision starts a fresh count.
 
+## Reviewing read-only results
+
+For a parallel check, ask each child for the value and a short supporting extract. The parent checks both against the requested source before answering. It reads the source again if evidence is missing, inconsistent or stale, or if an independent check is required.
+
+The planner receives `read_only_child_review_v1` only for a complete, untruncated handoff from the current parent. Every child must have a distinct matching ID, a successful read-only result, recorded tool use, a structured payload and its own result reference. This hint confirms that reports are available. The parent still checks their contents and all existing verification rules apply.
+
 ## Persisted Records
 
 - `child_task_graphs` stores the parent task, schema version, graph status, and

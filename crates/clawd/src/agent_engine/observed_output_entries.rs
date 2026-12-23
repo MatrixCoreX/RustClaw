@@ -382,7 +382,11 @@ fn compact_capability_observation_value(
 
 fn explicit_model_observation_body(body: &str) -> Option<String> {
     let value = serde_json::from_str::<serde_json::Value>(body).ok()?;
-    let observation = crate::capability_result::explicit_model_observation(&value)?;
+    project_model_observation(&value)
+}
+
+fn project_model_observation(value: &serde_json::Value) -> Option<String> {
+    let observation = crate::capability_result::explicit_model_observation(value)?;
     serde_json::to_string(&compact_capability_observation_value(
         observation,
         0,
@@ -459,7 +463,8 @@ pub(in crate::agent_engine) fn latest_child_result_handoff(
                 .and_then(serde_json::Value::as_u64)
                 == Some(2)
     })?;
-    explicit_model_observation_body(&observation.to_string())
+    // Project directly from the stored event. The graph can dwarf the handoff.
+    project_model_observation(observation)
 }
 
 pub(in crate::agent_engine) fn observed_output_entries(loop_state: &LoopState) -> Vec<String> {
