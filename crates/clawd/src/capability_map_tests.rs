@@ -433,7 +433,20 @@ fn subagent_native_schemas_bind_roles_from_runtime_policy() {
         Value::Array(expected)
     );
     let mut inspected = 0;
+    let mut scopes = 0;
     for schema in group.capability_argument_schemas.values() {
+        for path in [
+            "/properties/capability_argument_constraints",
+            "/properties/children/items/properties/capability_argument_constraints",
+        ] {
+            if let Some(scope) = schema.pointer(path) {
+                scopes += 1;
+                let text = scope["description"].as_str().unwrap();
+                assert!(text.contains(r#""required":["path"]"#));
+                assert!(text.contains("JSON numbers"));
+                assert_eq!(scope["items"]["properties"]["allowed_args"]["type"], "array");
+            }
+        }
         for path in ["/properties/budget", "/properties/children/items/properties/budget"] {
             if let Some(budget) = schema.pointer(path) {
                 inspected += 1;
@@ -447,6 +460,7 @@ fn subagent_native_schemas_bind_roles_from_runtime_policy() {
         }
     }
     assert!(inspected >= 2);
+    assert!(scopes >= 3);
 }
 
 #[test]

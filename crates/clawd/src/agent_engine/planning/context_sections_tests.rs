@@ -50,7 +50,11 @@ fn rejected_pre_dispatch_types_reach_the_parent_without_raw_arguments() {
             "provider_called":false,"side_effect_applied":false,"extra":"untrusted",
             "field_issues":[{"reason":"enum_value_incompatible_with_capability_type",
             "path":"/children/0/properties/line/enum","expected_type":"integer",
-            "suggested_enum":[25],"raw":"untrusted"}]})
+            "suggested_enum":[25],"raw":"untrusted"},
+            {"reason":"expected_numeric_keyword","path":"/children/1/properties/count/minimum",
+            "expected_type":"number","suggested_value":7,"raw":"untrusted"},
+            {"reason":"expected_numeric_keyword","path":"/children/1/properties/count/maximum",
+            "expected_type":"number","suggested_value":"untrusted"}]})
                 .to_string(),
             ),
             error: None,
@@ -61,6 +65,8 @@ fn rejected_pre_dispatch_types_reach_the_parent_without_raw_arguments() {
     append_scope_repair(&mut prompt, &state);
     assert!(prompt.contains("child_scope_repair_v1="));
     assert!(prompt.contains(r#""suggested_enum":[25]"#));
+    assert!(prompt.contains(r#""suggested_value":7"#));
+    assert!(prompt.contains("/count/maximum"));
     assert!(!prompt.contains("untrusted"));
     state.conversation_input_revision += 1;
     prompt.clear();

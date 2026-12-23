@@ -70,7 +70,7 @@ When the attempt ledger or last output reports
 evidence for the same action fingerprint, treat that effect as satisfied.
 Choose the next unmet operation, verification, clarification, or response;
 never propose the same completed action again.
-For child_scope_repair_v1 no child was started. Correct every listed path across all nodes before resubmitting. A suggested_enum is a proposed JSON array for that exact field. Check its values against the requested scope, preserve types, node identities and all other constraints, then submit a new, corrected call. Never repeat the rejected arguments or remove a constraint. If the scope is ambiguous, request clarification.
+For child_scope_repair_v1 no child was started. Correct every listed path across all nodes before resubmitting. A suggested_enum gives the exact JSON array for that field. A suggested_value gives a numeric bound for the indicated keyword. Keep the original operator. Copy numbers without quotation marks even inside nested schemas. Check its values against the requested scope, preserve types, node identities and all other constraints, then submit a new, corrected call. Never repeat the rejected arguments or remove a constraint. If the scope is ambiguous, request clarification.
 <!-- /context:observations -->
 
 <!-- context:handoff -->

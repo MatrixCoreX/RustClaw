@@ -124,7 +124,19 @@ pub(super) fn diagnose(schema: &Value, path: &str, depth: usize, issues: &mut Ve
         if let Some(value) = map.get(key) {
             let integer = !matches!(key, "minimum" | "maximum");
             if (integer && value.as_u64().is_none()) || (!integer && value.as_f64().is_none()) {
-                issues.push(serde_json::json!({"path":format!("{path}/{key}"),"reason":"expected_numeric_keyword","expected_type":if integer {"unsigned_integer"} else {"number"}}));
+                let mut issue = serde_json::json!({
+                    "path":format!("{path}/{key}"), "reason":"expected_numeric_keyword",
+                    "expected_type":if integer {"unsigned_integer"} else {"number"}
+                });
+                // Example only. A rejected schema stays rejected, even for canonical digits.
+                if let Some(text) = value.as_str().filter(|text| text.len() <= 20) {
+                    if let Ok(n) = text.parse::<i64>() {
+                        if (!integer || n >= 0) && n.to_string() == text {
+                            issue["suggested_value"] = Value::from(n);
+                        }
+                    }
+                }
+                issues.push(issue);
             }
         }
     }
@@ -229,4 +241,27 @@ pub(super) fn matches(schema: &Value, value: &Value) -> bool {
         }
     }
     true
+}
+
+#[test]
+fn child_task_numeric_keyword_hints_are_advisory_and_lossless() {
+    use serde_json::json;
+    for (key, input, example) in [
+        ("minimum", "-7", json!(-7)),
+        ("maximum", "200", json!(200)),
+        ("minItems", "0", json!(0)),
+        ("maxLength", "-1", Value::Null),
+        ("minimum", "01", Value::Null),
+        ("minimum", " 1", Value::Null),
+        ("maximum", "1e3", Value::Null),
+        ("maximum", "9223372036854775808", Value::Null),
+    ] {
+        let schema = json!({(key):input});
+        let mut issues = vec![];
+        diagnose(&schema, "/scope", 0, &mut issues);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0]["reason"], "expected_numeric_keyword");
+        assert_eq!(issues[0]["suggested_value"], example);
+        assert_eq!(schema[key], input);
+    }
 }

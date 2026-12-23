@@ -577,6 +577,16 @@ fn bind_runtime_argument_schema(state: &AppState, skill: &str, mut schema: Value
     // Both native delegation paths enqueue durable children. Keep the general
     // registry schema intact for other callers, including the inline adapter.
     for pointer in [
+        "/properties/capability_argument_constraints",
+        "/properties/children/items/properties/capability_argument_constraints",
+    ] {
+        if let Some(fields) = schema.pointer_mut(pointer).and_then(Value::as_object_mut) {
+            fields.insert("description".into(), Value::String(
+                r#"Freeze each explicit restriction. For a whole-file read scoped only to one path, use allowed_args=[{"type":"object","required":["path"],"properties":{"path":{"enum":["file.ext"]}}}]. Leave read strategy to the child. Do not invent a line count, mode or range. Preserve all user, host and prior limits. For specified ranges bind both endpoints and mode. Numeric bounds and integer enum members are JSON numbers, never quoted."#.into(),
+            ));
+        }
+    }
+    for pointer in [
         "/properties/budget",
         "/properties/children/items/properties/budget",
     ] {

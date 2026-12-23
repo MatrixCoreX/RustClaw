@@ -13,6 +13,8 @@ By default each child inherits the host allocation. A short answer still require
 
 If the proposed scope uses a string for an integer field, admission rejects it before starting any child. For unambiguous integers the planner receives the affected paths and a typed example. The planner must preserve the intended limits and resubmit for validation. Three consecutive rejections with the same enum type diagnostics in a single instruction revision end automatic repair. A new instruction revision starts a fresh count.
 
+For a whole-file read restricted only by path, bind the exact path and let the child choose how to read it. Adding an arbitrary line limit can hide the requested value. Preserve all specified ranges and previously imposed restrictions. A rejected numeric bound can carry a typed example for the planner. The host never applies that suggestion automatically.
+
 ## Reviewing read-only results
 
 For a parallel check, ask each child for the value and a short supporting extract. The parent checks both against the requested source before answering. It reads the source again if evidence is missing, inconsistent or stale, or if an independent check is required.

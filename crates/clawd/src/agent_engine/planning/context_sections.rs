@@ -93,12 +93,19 @@ pub(super) fn append_scope_repair(prompt: &mut String, state: &LoopState) {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|item| item["reason"] == "enum_value_incompatible_with_capability_type")
+        .filter(|item| {
+            item["reason"] == "enum_value_incompatible_with_capability_type"
+                || item["reason"] == "expected_numeric_keyword"
+        })
         .take(16)
         .map(|item| {
             let mut hint =
                 serde_json::json!({"path":item["path"],"expected_type":item["expected_type"]});
-            if let Some(values) = item.get("suggested_enum") {
+            if item["reason"] == "expected_numeric_keyword" {
+                if let Some(number) = item.get("suggested_value").and_then(|v| v.as_i64()) {
+                    hint["suggested_value"] = number.into();
+                }
+            } else if let Some(values) = item.get("suggested_enum") {
                 hint["suggested_enum"] = values.clone();
             }
             hint
