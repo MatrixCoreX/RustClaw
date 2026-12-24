@@ -30,6 +30,8 @@ use tower_http::set_header::SetResponseHeaderLayer;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
+mod request_identity;
+
 const STREAM_BODY_OK: u8 = 0;
 const STREAM_BODY_TOO_LARGE: u8 = 1;
 const STREAM_BODY_TIMEOUT: u8 = 2;
@@ -232,6 +234,7 @@ async fn main() -> anyhow::Result<()> {
 }
 
 fn build_webd_router(state: AppState, ui_dist_dir: PathBuf) -> Router {
+    let cookie_name = state.cookie_name.clone();
     let ui_index_path = ui_dist_dir.join("index.html");
     let ui_service =
         get_service(ServeDir::new(ui_dist_dir).not_found_service(ServeFile::new(ui_index_path)))
@@ -258,6 +261,7 @@ fn build_webd_router(state: AppState, ui_dist_dir: PathBuf) -> Router {
         .route("/v1/*path", any(proxy_handler))
         .fallback_service(ui_service)
         .with_state(state)
+        .layer(middleware::from_fn_with_state(cookie_name, request_identity::guard))
         .layer(middleware::map_response(add_security_headers_to_response))
 }
 

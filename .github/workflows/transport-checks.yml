@@ -1,0 +1,40 @@
+name: Authentication and transport checks
+on:
+  push:
+    branches: ['ci/defense-in-depth-*']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [webd, relay, identity]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        if: matrix.component == 'identity'
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: matrix.component == 'identity'
+        with:
+          node-version: "22"
+      - if: matrix.component == 'identity'
+        run: |
+          python3 scripts/check_product_identity_coupling.py --self-test && python3 scripts/check_product_identity_coupling.py
+          python3 scripts/check_long_files.py
+          npm ci --ignore-scripts --prefix UI --no-fund --no-audit
+          bash scripts/product_identity_tests.sh --with-ui
+      - if: matrix.component == 'webd'
+        run: cargo test --locked -p webd
+      - if: matrix.component == 'relay'
+        run: cargo test --locked --manifest-path llm-relay-server/Cargo.toml
