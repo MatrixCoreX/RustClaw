@@ -144,7 +144,9 @@ fn scheduled_outbox_owned(db: &Connection, task_id: &str) -> anyhow::Result<bool
     }
     Ok(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM scheduled_job_runs WHERE task_id=?1
-            AND json_extract(result_json,'$.notification.delivery_owner')='terminal_outbox')",
+            AND CASE WHEN json_valid(result_json) THEN
+                json_extract(result_json,'$.notification.delivery_owner')='terminal_outbox'
+                ELSE 0 END)",
         [task_id],
         |row| row.get(0),
     )?)
@@ -250,6 +252,37 @@ fn queued_recovery(db: &Connection, task_id: &str) -> anyhow::Result<bool> {
     )?)
 }
 
+// Older scheduler records have no dispatch owner. The notification can
+// explain an unresolved delivery, but cannot authorize a replay or decision.
+fn historical_notification(db: &Connection, task_id: &str) -> anyhow::Result<&'static str> {
+    if !exists(db, "scheduled_job_runs")? || !exists(db, "channel_delivery_dispatch_claims")? {
+        return Ok("unavailable");
+    }
+    let status: Option<String> = db
+        .query_row(
+            "SELECT CASE WHEN json_valid(r.result_json) THEN
+             CASE WHEN json_type(r.result_json,'$.notification.delivery_owner') IS NULL
+               AND json_type(r.result_json,'$.notification.delivery_status')='text'
+             THEN json_extract(r.result_json,'$.notification.delivery_status') END END
+         FROM (SELECT task_id, task_status, result_json FROM scheduled_job_runs
+               WHERE task_id=?1 ORDER BY CAST(started_at AS INTEGER) DESC, run_id DESC LIMIT 1) r
+         JOIN tasks t ON t.task_id=r.task_id
+         WHERE r.task_status='succeeded' AND EXISTS (
+             SELECT 1 FROM channel_delivery_dispatch_claims c
+             WHERE c.delivery_id=?2 AND c.channel=t.channel AND c.state='receipt_recorded'
+         )",
+            params![task_id, format!("delivery:{task_id}:schedule-terminal")],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(match status.as_deref() {
+        Some("query_required") => "query_required",
+        Some("failed") => "failed",
+        _ => "unavailable",
+    })
+}
+
 fn status_without_dispatch(
     db: &Connection,
     task_id: &str,
@@ -279,6 +312,9 @@ fn status_without_dispatch(
             .optional()?;
         if matches!(status.as_deref(), Some("queued" | "running")) {
             return Ok("pending");
+        }
+        if status.as_deref() == Some("succeeded") {
+            return historical_notification(db, task_id);
         }
     }
     Ok("unavailable")

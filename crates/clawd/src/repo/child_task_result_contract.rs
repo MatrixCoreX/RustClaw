@@ -195,7 +195,7 @@ pub(crate) fn child_machine_result_valid_for_task(task: &crate::ClaimedTask, ans
 /// the complete original contract. Never return or deliver the decoded object.
 /// Missing facts, null required values, and unrelated schema errors stay rejected.
 pub(crate) fn child_result_encoding_repairable(task: &crate::ClaimedTask, answer: &str) -> bool {
-    if answer.len() > 32 * 1024 {
+    if answer.len() > MAX_STRUCTURED_RESULT_BYTES {
         return false;
     }
     let Ok(payload) = serde_json::from_str::<Value>(&task.payload_json) else {
@@ -257,7 +257,7 @@ pub(crate) fn child_result_candidate_validation_issues(
     let Some(contract) = child_result_contract_for_task(task) else {
         return Vec::new();
     };
-    if answer.len() > 32 * 1024 {
+    if answer.len() > MAX_STRUCTURED_RESULT_BYTES {
         return vec![json!({"path":"", "reason":"candidate_size_limit", "maximum_bytes":32*1024})];
     }
     let parsed = serde_json::from_str::<Value>(answer.trim())
@@ -364,12 +364,31 @@ pub(crate) fn child_result_contract_failure(payload: &Value, answer: &str) -> Op
         })
 }
 
+const MAX_STRUCTURED_RESULT_BYTES: usize = 32 * 1024;
+
+// Stop serializing as soon as the envelope is too large. This also bounds
+// direct objects before any projection clones their nested values.
+fn fits_result_budget(value: &Value) -> bool {
+    struct ByteBudget(usize);
+    impl std::io::Write for ByteBudget {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self
+                .0
+                .checked_sub(bytes.len())
+                .ok_or(std::io::ErrorKind::WriteZero)?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    serde_json::to_writer(ByteBudget(MAX_STRUCTURED_RESULT_BYTES), value).is_ok()
+}
+
 pub(crate) fn validated_child_structured_result(
     payload: &Value,
     result_json: &Value,
 ) -> Option<Value> {
-    const MAX_STRUCTURED_RESULT_BYTES: usize = 32 * 1024;
-
     let result_contract = payload.pointer("/child_task_contract/result_contract")?;
     if result_contract.get("output_format").and_then(Value::as_str) != Some("machine_json") {
         return None;
@@ -416,11 +435,12 @@ pub(crate) fn validated_child_structured_result(
     direct_candidates
         .into_iter()
         .flatten()
-        .cloned()
+        .map(std::borrow::Cow::Borrowed)
         .chain(
             candidate_strings
                 .into_iter()
                 .flatten()
+                .filter(|candidate| candidate.len() <= MAX_STRUCTURED_RESULT_BYTES)
                 .filter_map(|candidate| {
                     serde_json::from_str::<Value>(candidate.trim())
                         .ok()
@@ -428,16 +448,18 @@ pub(crate) fn validated_child_structured_result(
                             crate::extract_first_json_value_any(candidate)
                                 .and_then(|json| serde_json::from_str::<Value>(&json).ok())
                         })
-                }),
+                })
+                .map(std::borrow::Cow::Owned),
         )
         .find_map(|candidate| {
-            if candidate.to_string().len() > MAX_STRUCTURED_RESULT_BYTES {
+            let candidate = candidate.as_ref();
+            if !fits_result_budget(candidate) {
                 return None;
             }
             let source = candidate.as_object()?;
             if result_contract
                 .get("result_schema")
-                .is_some_and(|schema| !result_schema::matches(schema, &candidate))
+                .is_some_and(|schema| !result_schema::matches(schema, candidate))
             {
                 return None;
             }
@@ -478,8 +500,8 @@ pub(crate) fn validated_child_structured_result(
                 }
                 projected
             };
-            let value = Value::Object(projected);
-            (value.to_string().len() <= MAX_STRUCTURED_RESULT_BYTES).then_some(value)
+            // Projection only retains existing fields of the bounded object.
+            Some(Value::Object(projected))
         })
 }
 

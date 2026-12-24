@@ -428,6 +428,21 @@ fn child_specs(
     }
 }
 
+// Respect each ceiling, then distribute unused shares to the larger
+// requests. Ties receive the one-unit remainder in original child order.
+fn child_shares(mut available: u64, limits: impl Iterator<Item = u64>) -> Vec<u64> {
+    let mut pending = limits.enumerate().collect::<Vec<_>>();
+    pending.sort_unstable_by_key(|&(index, limit)| (limit, index));
+    let mut grants = vec![0; pending.len()];
+    for (rank, (index, limit)) in pending.into_iter().enumerate() {
+        let waiting = (grants.len() - rank) as u64;
+        let grant = limit.min(available.div_ceil(waiting));
+        grants[index] = grant;
+        available -= grant;
+    }
+    grants
+}
+
 pub(super) fn allocate_persistent_child_budgets(
     loop_state: &mut LoopState,
     specs: &mut [ChildTaskSpec],
@@ -435,36 +450,62 @@ pub(super) fn allocate_persistent_child_budgets(
     let Some(slice) = loop_state.task_budget_slice.as_mut() else {
         return Err(SUBAGENT_STOP_SIGNAL_CHILD_TASK_SCHEDULE_FAILED);
     };
-    let mut allocation_ids: Vec<String> = Vec::with_capacity(specs.len());
-    for spec in specs {
-        let allocation_id = format!("child:{}", spec.child_task_id);
-        let requested = crate::task_budget_contract::BudgetUnits {
-            model_turns: spec.budget.max_rounds,
-            tool_calls: spec.budget.max_tool_calls,
-            tokens: spec.budget.max_tokens,
-            elapsed_ms: spec.budget.runtime_deadline_ms.unwrap_or_default(),
-        };
-        let Some(allocation) = slice.allocate(
-            allocation_id.clone(),
-            format!("child_task:{}", spec.child_task_id),
-            crate::task_budget_contract::BudgetAllocationKind::ChildTask,
-            requested,
-        ) else {
-            for allocated in &allocation_ids {
-                slice.settle_allocation(
-                    allocated,
-                    crate::task_budget_contract::BudgetUnits::default(),
-                );
-            }
+    let remaining = slice.remaining_units();
+    let turns = child_shares(
+        remaining.model_turns,
+        specs.iter().map(|s| s.budget.max_rounds),
+    );
+    let tools = child_shares(
+        remaining.tool_calls,
+        specs.iter().map(|s| s.budget.max_tool_calls),
+    );
+    let tokens = child_shares(remaining.tokens, specs.iter().map(|s| s.budget.max_tokens));
+    let deadlines = child_shares(
+        remaining.elapsed_ms,
+        specs
+            .iter()
+            .map(|s| s.budget.runtime_deadline_ms.unwrap_or_default()),
+    );
+
+    // Make the parent reservation and all child envelopes visible together.
+    let mut staged = slice.clone();
+    let mut grants = Vec::with_capacity(specs.len());
+    for (i, spec) in specs.iter().enumerate() {
+        if turns[i] == 0
+            || tools[i] == 0
+            || tokens[i] == 0
+            || (spec.budget.runtime_deadline_ms.is_some() && deadlines[i] < 1_000)
+        {
             return Err(SUBAGENT_STOP_SIGNAL_CHILD_TASK_SCHEDULE_FAILED);
+        }
+        let requested = crate::task_budget_contract::BudgetUnits {
+            model_turns: turns[i],
+            tool_calls: tools[i],
+            tokens: tokens[i],
+            elapsed_ms: deadlines[i],
         };
-        spec.budget.max_rounds = allocation.granted.model_turns.max(1);
-        spec.budget.max_tool_calls = allocation.granted.tool_calls.max(1);
-        spec.budget.max_tokens = allocation.granted.tokens.max(1);
+        let allocation = staged
+            .allocate(
+                format!("child:{}", spec.child_task_id),
+                format!("child_task:{}", spec.child_task_id),
+                crate::task_budget_contract::BudgetAllocationKind::ChildTask,
+                requested,
+            )
+            .ok_or(SUBAGENT_STOP_SIGNAL_CHILD_TASK_SCHEDULE_FAILED)?;
+        grants.push(allocation);
+    }
+
+    *slice = staged;
+    let mut allocation_ids = Vec::with_capacity(specs.len());
+    for (spec, allocation) in specs.iter_mut().zip(grants) {
+        let allocation_id = allocation.allocation_id;
+        spec.budget.max_rounds = allocation.granted.model_turns;
+        spec.budget.max_tool_calls = allocation.granted.tool_calls;
+        spec.budget.max_tokens = allocation.granted.tokens;
         spec.budget.runtime_deadline_ms = spec
             .budget
             .runtime_deadline_ms
-            .map(|_| allocation.granted.elapsed_ms.max(1_000));
+            .map(|_| allocation.granted.elapsed_ms);
         if let Some(scope) = spec.scope.as_object_mut() {
             scope.insert(
                 "budget_allocation_id".to_string(),

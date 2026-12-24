@@ -432,3 +432,10 @@ fn bulk_clear_uses_preview_cas_and_consistency_checker_repairs_orphans() {
     let after = check_memory_consistency(&db, &principal_id, false, 202).expect("recheck");
     assert_eq!(after.orphan_retrieval_rows, 0);
 }
+
+#[test]
+fn empty_privacy_queue_needs_no_writer() {
+    let (db, _) = setup_db();
+    db.execute_batch("PRAGMA query_only=ON").unwrap();
+    assert_eq!(scrub_expired_deletion_grace(&db, 501).unwrap(), 0);
+}

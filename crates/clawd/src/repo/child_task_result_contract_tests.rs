@@ -355,3 +355,29 @@ fn invalid_schema_diagnostics_have_a_bounded_issue_count() {
     assert!(!child_result_contract_supported(&contract));
     assert_eq!(child_result_contract_validation_issues(&contract).len(), 16);
 }
+
+#[test]
+fn child_result_bounds_envelopes_before_parsing_or_projection() {
+    let payload = json!({"task_role":"subagent_child","child_task_contract":{"result_contract":{
+        "output_format":"machine_json","required_keys":["status"],"allow_partial":false}}});
+    let valid = json!({"status":"ok"});
+    let padding = " ".repeat(MAX_STRUCTURED_RESULT_BYTES - valid.to_string().len());
+    let at_limit = format!("{padding}{valid}");
+    assert_eq!(
+        validated_child_structured_result(&payload, &json!({"text":at_limit})),
+        Some(valid.clone())
+    );
+    let too_long = format!(" {at_limit}");
+    assert!(validated_child_structured_result(&payload, &json!({"text":too_long})).is_none());
+    let large = json!({"status":"ok","extra":"x".repeat(MAX_STRUCTURED_RESULT_BYTES)});
+    assert!(
+        validated_child_structured_result(&payload, &json!({"structured_result":large})).is_none()
+    );
+    assert_eq!(
+        validated_child_structured_result(
+            &payload,
+            &json!({"structured_result":large,"text":valid.to_string()})
+        ),
+        Some(valid)
+    );
+}

@@ -794,30 +794,30 @@ fn restore_deleted_memory(
 
 pub(crate) fn scrub_expired_deletion_grace(db: &Connection, now_ts: i64) -> anyhow::Result<usize> {
     require_memory_ux_schema(db)?;
-    let transaction = db.unchecked_transaction()?;
-    let revision_ids = {
-        let mut statement = transaction.prepare(
-            "SELECT r.revision_id
-             FROM memory_revisions r
-             JOIN memory_privacy_purge_queue p
-               ON p.principal_id = r.principal_id AND p.memory_id = r.memory_id
-             WHERE p.status = 'grace' AND p.purge_after_ts <= ?1
-               AND r.operation = 'delete'",
-        )?;
-        let rows = statement
-            .query_map([now_ts], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        rows
-    };
-    for revision_id in &revision_ids {
-        transaction.execute(
-            "UPDATE memory_revisions
-             SET previous_snapshot_json = '{\"schema_version\":1,\"purged\":true}',
-                 undo_expires_at_ts = NULL
-             WHERE revision_id = ?1",
-            [revision_id],
-        )?;
+    let due: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM memory_privacy_purge_queue
+         WHERE status='grace' AND purge_after_ts <= ?1)",
+        [now_ts],
+        |row| row.get(0),
+    )?;
+    if !due {
+        return Ok(0);
     }
+    // Check eligibility again under the writer lock. A concurrent undo
+    // between the read-only preflight and this transaction must win.
+    let transaction =
+        rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+    let scrubbed = transaction.execute(
+        r#"UPDATE memory_revisions
+           SET previous_snapshot_json = '{"schema_version":1,"purged":true}',
+               undo_expires_at_ts = NULL
+           WHERE revision_id IN (
+               SELECT r.revision_id FROM memory_privacy_purge_queue p
+               JOIN memory_revisions r ON p.principal_id=r.principal_id AND p.memory_id=r.memory_id
+               WHERE p.status='grace' AND p.purge_after_ts <= ?1 AND r.operation='delete'
+           )"#,
+        [now_ts],
+    )?;
     transaction.execute(
         "UPDATE memory_privacy_purge_queue
          SET status = 'purged', completed_at_ts = ?1
@@ -825,7 +825,7 @@ pub(crate) fn scrub_expired_deletion_grace(db: &Connection, now_ts: i64) -> anyh
         [now_ts],
     )?;
     transaction.commit()?;
-    Ok(revision_ids.len())
+    Ok(scrubbed)
 }
 
 pub(crate) fn clear_preview(

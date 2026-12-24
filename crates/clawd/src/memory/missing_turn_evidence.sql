@@ -46,3 +46,18 @@ AFTER UPDATE OF principal_id,chat_id,user_key,role,content,created_at_ts ON memo
     WHERE principal_id=NEW.principal_id AND chat_id=NEW.chat_id
       AND finished_at BETWEEN NEW.created_at_ts-5 AND NEW.created_at_ts+5;
 END;
+
+-- Historical builds also deferred isolated and delegated tasks. Retire only
+-- their bookkeeping or a deferral whose owner already has a bound job.
+DELETE FROM memory_turn_evidence_deferrals AS d
+WHERE EXISTS (
+    SELECT 1 FROM tasks t
+    WHERE t.task_id=d.task_id AND t.principal_id=d.principal_id AND t.chat_id=d.chat_id
+      AND CASE WHEN json_valid(t.payload_json) THEN
+          json_extract(t.payload_json,'$.task_role')='subagent_child'
+          OR json_extract(t.payload_json,'$.memory_mode')='isolated'
+      ELSE 0 END
+) OR EXISTS (
+    SELECT 1 FROM memory_jobs j
+    WHERE j.source_task_id=d.task_id AND j.principal_id=d.principal_id
+);

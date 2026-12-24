@@ -137,10 +137,22 @@ fn outbox_reconciliation_uses_the_canonical_task_schema_and_terminal_status() {
         r#"{"task_role":"subagent_child"}"#,
         r#"{"task_role":"subagent_child","memory_mode":"read_only"}"#,
     ] {
-        db.execute("UPDATE tasks SET payload_json=?1", [payload]).unwrap();
+        db.execute("UPDATE tasks SET payload_json=?1", [payload])
+            .unwrap();
+        db.execute("INSERT INTO memory_turn_evidence_deferrals VALUES ('task-reconcile','principal-fixture',2,100,'memory_pair_not_unique_or_mismatch')", []).unwrap();
         assert!(missing_turn_task_ids(&db).unwrap().is_empty());
+        assert_eq!(
+            db.query_row(
+                "SELECT COUNT(*) FROM memory_turn_evidence_deferrals",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
     }
-    db.execute("UPDATE tasks SET payload_json='{}'", []).unwrap();
+    db.execute("UPDATE tasks SET payload_json='{}'", [])
+        .unwrap();
     db.execute(
         "UPDATE tasks SET status = 'failed' WHERE task_id = 'task-reconcile'",
         [],

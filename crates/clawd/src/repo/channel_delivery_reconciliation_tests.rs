@@ -661,3 +661,39 @@ fn fresh_snapshot_cannot_restart_an_already_queued_retry() {
     .unwrap();
     assert_eq!(inspect(&db, &id, 13).unwrap()["can_reconcile"], true);
 }
+
+#[test]
+fn legacy_schedule_is_read_only_and_requires_matching_dispatch_evidence() {
+    let (state, id, _) = fixture();
+    let db = state.core.db.get().unwrap();
+    db.execute(
+        "INSERT INTO scheduled_job_runs
+         (run_id,job_id,task_id,thread_ref,task_status,result_json,started_at,created_at,updated_at)
+         VALUES ('old','fixture-job',?1,'fixture-thread','succeeded',?2,'1','1','1')",
+        params![
+            id,
+            r#"{"notification":{"delivery_status":"query_required"}}"#
+        ],
+    )
+    .unwrap();
+    db.execute("UPDATE channel_delivery_dispatch_claims SET delivery_id='other' WHERE idempotency_key='parent'", []).unwrap();
+    assert_eq!(inspect(&db, &id, 10).unwrap()["status"], "unavailable");
+    db.execute(
+        "UPDATE channel_delivery_dispatch_claims SET delivery_id=?1, state='receipt_recorded' WHERE idempotency_key='parent'",
+        [format!("delivery:{id}:schedule-terminal")],
+    ).unwrap();
+    db.execute_batch("PRAGMA query_only=ON").unwrap();
+    let view = inspect(&db, &id, 10).unwrap();
+    assert_eq!(view["status"], "query_required");
+    assert_eq!(view["can_reconcile"], false);
+    assert!(view.get("snapshot_digest").is_none());
+    db.execute_batch("PRAGMA query_only=OFF").unwrap();
+    db.execute(
+        "INSERT INTO scheduled_job_runs
+         (run_id,job_id,task_id,thread_ref,task_status,result_json,started_at,created_at,updated_at)
+         VALUES ('new','fixture-job-2',?1,'fixture-thread','succeeded','{}','2','2','2')",
+        [&id],
+    )
+    .unwrap();
+    assert_eq!(inspect(&db, &id, 10).unwrap()["status"], "unavailable");
+}

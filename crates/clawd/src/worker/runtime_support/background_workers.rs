@@ -9,6 +9,9 @@ use uuid::Uuid;
 
 use crate::{now_ts, now_ts_u64, repo, schedule_service, AppState, ScheduledJobDue};
 
+#[path = "maintenance_write.rs"]
+mod maintenance_write;
+
 const CHANNEL_TERMINAL_DELIVERY_LEASE_SECONDS: u64 = 300;
 const CHANNEL_TERMINAL_DELIVERY_MAX_ATTEMPTS: u32 = 96;
 const CHANNEL_TERMINAL_DELIVERY_MAX_RETRY_DELAY_SECONDS: u64 = 300;
@@ -752,7 +755,9 @@ fn cleanup_once(state: &AppState) -> anyhow::Result<()> {
         now,
         state.policy.maintenance.tasks_retention_days,
     );
-    db.execute(
+    maintenance_write::execute(
+        &db,
+        "task_age",
         &format!(
             "DELETE FROM tasks WHERE task_id IN (
              SELECT task_id FROM tasks
@@ -765,7 +770,9 @@ fn cleanup_once(state: &AppState) -> anyhow::Result<()> {
         rusqlite::params![task_cutoff, MAINTENANCE_DELETE_BATCH_SIZE, edition_refs],
     )?;
 
-    db.execute(
+    maintenance_write::execute(
+        &db,
+        "task_count",
         &format!(
             "DELETE FROM tasks WHERE task_id IN (
              SELECT task_id FROM tasks
@@ -780,7 +787,9 @@ fn cleanup_once(state: &AppState) -> anyhow::Result<()> {
             edition_refs
         ],
     )?;
-    db.execute(
+    maintenance_write::execute(
+        &db,
+        "mutation_ledger",
         "DELETE FROM task_mutation_ledger WHERE rowid IN (
              SELECT task_mutation_ledger.rowid FROM task_mutation_ledger
              WHERE NOT EXISTS (
@@ -789,9 +798,11 @@ fn cleanup_once(state: &AppState) -> anyhow::Result<()> {
              )
              LIMIT ?1
          )",
-        [MAINTENANCE_DELETE_BATCH_SIZE],
+        rusqlite::params![MAINTENANCE_DELETE_BATCH_SIZE],
     )?;
-    db.execute(
+    maintenance_write::execute(
+        &db,
+        "cost_ledger",
         "DELETE FROM llm_cost_ledger WHERE rowid IN (
              SELECT llm_cost_ledger.rowid FROM llm_cost_ledger
              WHERE NOT EXISTS (
@@ -800,7 +811,7 @@ fn cleanup_once(state: &AppState) -> anyhow::Result<()> {
              )
              LIMIT ?1
          )",
-        [MAINTENANCE_DELETE_BATCH_SIZE],
+        rusqlite::params![MAINTENANCE_DELETE_BATCH_SIZE],
     )?;
     crate::task_event_archive::delete_orphaned_records(
         &db,
@@ -825,7 +836,9 @@ fn cleanup_once(state: &AppState) -> anyhow::Result<()> {
             now,
             state.policy.maintenance.audit_retention_days,
         );
-        audit_db.execute(
+        maintenance_write::execute(
+            &audit_db,
+            "audit_age",
             "DELETE FROM audit_logs WHERE id IN (
                  SELECT id FROM audit_logs
                  WHERE CAST(ts AS INTEGER) < ?1
@@ -835,7 +848,9 @@ fn cleanup_once(state: &AppState) -> anyhow::Result<()> {
             rusqlite::params![audit_cutoff, MAINTENANCE_DELETE_BATCH_SIZE],
         )?;
 
-        audit_db.execute(
+        maintenance_write::execute(
+            &audit_db,
+            "audit_count",
             "DELETE FROM audit_logs WHERE id IN (
                  SELECT id FROM audit_logs
                  ORDER BY id DESC
@@ -896,9 +911,12 @@ fn cleanup_once(state: &AppState) -> anyhow::Result<()> {
         Ok(_) => {}
         Err(error) => warn!(%error, "event_hot_cache_prune_failed"),
     }
-    let memory_cleanup =
-        crate::memory::retention::cleanup_memory_data(&db, &state.policy.memory, now)?;
-    crate::memory::ux::scrub_expired_deletion_grace(&db, now)?;
+    let memory_cleanup = maintenance_write::write("memory_retention", || {
+        crate::memory::retention::cleanup_memory_data(&db, &state.policy.memory, now)
+    })?;
+    maintenance_write::write("memory_privacy", || {
+        crate::memory::ux::scrub_expired_deletion_grace(&db, now)
+    })?;
     let principal_ids = {
         let mut statement = db.prepare(
             "SELECT DISTINCT principal_id FROM (

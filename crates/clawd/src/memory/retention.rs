@@ -19,7 +19,8 @@ pub(crate) fn cleanup_memory_data(
 ) -> anyhow::Result<MemoryRetentionReport> {
     super::jobs::require_memory_job_schema(db)?;
     super::indexing::ensure_retrieval_schema(db)?;
-    let transaction = db.unchecked_transaction()?;
+    let transaction =
+        rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
     let source_cutoff = crate::retention_policy::cutoff_timestamp(now_ts, config.retention_days);
     let long_term_cutoff =
         crate::retention_policy::cutoff_timestamp(now_ts, config.long_term_retention_days);

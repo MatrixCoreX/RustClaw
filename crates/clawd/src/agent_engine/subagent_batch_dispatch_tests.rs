@@ -452,6 +452,51 @@ fn persistent_child_specs_keep_twenty_nodes_and_allocate_each_budget_slice() {
     .expect("materialize every child spec");
     assert_eq!(specs.len(), 20);
 
+    let mut limited = LoopState::new();
+    install_test_task_budget(&mut limited);
+    let mut competing = specs.clone();
+    competing[19].budget.max_tokens = 10;
+    limited
+        .task_budget_slice
+        .as_mut()
+        .unwrap()
+        .hard_ceilings
+        .total_tokens = 19;
+    let original = limited.task_budget_slice.clone();
+    assert!(
+        super::subagent_runtime_persistent::allocate_persistent_child_budgets(
+            &mut limited,
+            &mut competing
+        )
+        .is_err()
+    );
+    assert_eq!(limited.task_budget_slice, original);
+    assert_eq!(competing[0].scope, specs[0].scope);
+    assert_eq!(competing[0].budget.max_tokens, specs[0].budget.max_tokens);
+
+    limited
+        .task_budget_slice
+        .as_mut()
+        .unwrap()
+        .hard_ceilings
+        .total_tokens = 19_010;
+    super::subagent_runtime_persistent::allocate_persistent_child_budgets(
+        &mut limited,
+        &mut competing,
+    )
+    .unwrap();
+    assert_eq!(competing[19].budget.max_tokens, 10);
+    assert!(competing[..19].iter().all(|s| s.budget.max_tokens == 1000));
+    assert_eq!(
+        limited
+            .task_budget_slice
+            .as_ref()
+            .unwrap()
+            .remaining_units()
+            .tokens,
+        0
+    );
+
     let mut loop_state = LoopState::new();
     install_test_task_budget(&mut loop_state);
     let allocations = super::subagent_runtime_persistent::allocate_persistent_child_budgets(
