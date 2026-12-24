@@ -7,12 +7,13 @@ import {
   CircleDollarSign,
   Coins,
   History,
+  Handshake,
   RefreshCw,
   SendHorizontal,
   Settings2,
   WalletCards,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type {
   NniAssetTransferHistoryRecord,
@@ -41,7 +42,9 @@ import {
   type AssetHistorySourceFilter,
 } from "../lib/asset-transfer-history";
 import { NniPublicKeyDisplay } from "./NniPublicKeyDisplay";
-import { formatNniOwnerPublicKey } from "../lib/nni-owner-public-key";
+import { formatNniOwnerPublicKey, validateNniOwnerPublicKey } from "../lib/nni-owner-public-key";
+import { AssetC2c } from "./AssetC2c";
+import { amount, detail, payment, scaled, sendSigned, service, sign, type Payment } from "../lib/asset-c2c";
 import { AssetTransferDialog } from "./AssetTransferDialog";
 import type { AssetTransferInput } from "../hooks/useAssetTransferRuntime";
 import { FinancialServiceNodeSelector } from "./FinancialServiceNodeSelector";
@@ -183,6 +186,7 @@ function WalletAmount({ value, suffix }: { value: string; suffix: string }) {
 
 export function AssetsPage({
   t,
+  apiFetch,
   account,
   market,
   assetOwnerPubkey,
@@ -212,6 +216,7 @@ export function AssetsPage({
   onOpenNni,
 }: {
   t: Translate;
+  apiFetch?: (path: string, init?: RequestInit) => Promise<Response>;
   account: NniBancorAccountResponse | null;
   market: NniBancorMarketResponse | null;
   assetOwnerPubkey?: string | null;
@@ -250,6 +255,18 @@ export function AssetsPage({
   const [preferredAssetAccountId, setPreferredAssetAccountId] = useState(
     assetAccountOptions[0]?.id ?? "",
   );
+  const [trading, setTrading] = useState(false);
+  const [settlement, setSettlement] = useState<Payment | null>(null);
+  const [checkingListing, setCheckingListing] = useState(false);
+  const [listingError, setListingError] = useState("");
+  const [settled, setSettled] = useState("");
+  const [completedPayments, setCompletedPayments] = useState(0);
+  const fetchRef = useRef(apiFetch);
+  fetchRef.current = apiFetch;
+  const call = useMemo(() => service((url, init) => {
+    if (!fetchRef.current) return Promise.reject(new Error());
+    return fetchRef.current(url, init);
+  }), []);
   const [transferDialogOpen, setTransferDialogOpen] = useState(false);
   const [transferAsset, setTransferAsset] = useState<AssetTransferAsset>("AIC");
   const [historySource, setHistorySource] = useState<AssetHistorySourceFilter>("all");
@@ -260,6 +277,8 @@ export function AssetsPage({
   ) ?? assetAccountOptions[0] ?? null;
   const selectedUsesLoadedAccount = selectedAssetAccount?.source === "local_binding"
     && selectedAssetAccount.publicKey === assetOwnerPubkey?.trim();
+  const key = validateNniOwnerPublicKey(selectedUsesLoadedAccount ? selectedAssetAccount?.publicKey ?? "" : "");
+  const owner = key.ok ? key.normalized : "";
   const selectedAccount = selectedUsesLoadedAccount ? account : null;
   const portfolio = selectedAccount && market
     ? calculateAssetPortfolioValues(selectedAccount, market)
@@ -290,7 +309,9 @@ export function AssetsPage({
     matchingHistoryScope?.total_transactions ?? 0,
   );
 
-  const openTransferDialog = (asset: AssetTransferAsset) => {
+  const openTransferDialog = (asset: AssetTransferAsset, value: Payment | null = null) => {
+    setSettlement(value);
+    setListingError("");
     onClearTransferFeedback();
     setTransferAsset(asset);
     setTransferDialogOpen(true);
@@ -333,7 +354,36 @@ export function AssetsPage({
   ]);
 
   const submitTransfer = async (input: AssetTransferInput) => {
+    if (settlement) {
+      setCheckingListing(true);
+      setListingError("");
+      try {
+        const row = await detail(call, settlement.listing);
+        const expected = payment(row, owner, input.recipientPublicKey);
+        if (settlement.owner !== owner || expected.recipient !== settlement.recipient ||
+            row.contact !== settlement.listing.contact || row.method !== settlement.listing.method ||
+            input.asset !== "USD" || scaled(input.amount) !== row.quantity ||
+            input.authorizationMode !== "asset_owner" || !input.ownerPrivateKey) throw new Error();
+      } catch {
+        setListingError(t("无法核对最新订单，未发起转账。请返回列表刷新。", "Could not verify this listing. No transfer was started. Refresh the list."));
+        return null;
+      } finally { setCheckingListing(false); }
+    }
     const result = await onTransfer(input);
+    if (result && settlement) {
+      let message = t("转账成功。", "Transfer completed.");
+      if (settlement.listing.side === "sell") {
+        setCheckingListing(true);
+        try {
+          await sendSigned(call, sign(owner, input.ownerPrivateKey!, settlement.listing.id));
+          message = t("转账成功，卖单已下架。", "Transfer completed and listing removed.");
+        } catch {
+          message = t("转账已成功，请勿重复转账。卖单下架未确认，请在「我的发布」中核对。", "Transfer completed. Do not resend. Check removal in My posts.");
+        } finally { setCheckingListing(false); }
+      }
+      setSettled(message);
+      setCompletedPayments(n => n + 1);
+    }
     if (result && selectedAssetAccount) {
       void onLoadTransferHistory(selectedAssetAccount.publicKey, {
         source: historySource,
@@ -383,6 +433,12 @@ export function AssetsPage({
 
   return (
     <div className="space-y-5" data-assets-page="true">
+      {trading ? <section className="theme-panel overflow-hidden text-sm text-[var(--theme-text-strong)]" data-asset-c2c="true">
+        {settled && <p className="px-5 pt-4" role="status">{settled}</p>}
+        <AssetC2c key={JSON.stringify([owner, assetServiceNodeUrl, completedPayments])} t={t} owner={owner} call={call}
+          onBack={() => { setTrading(false); setSettled(""); }}
+          onPayment={value => { setSettled(""); openTransferDialog("USD", value); }} />
+      </section> : <>
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-[var(--theme-icon-accent-color)]">
@@ -394,6 +450,10 @@ export function AssetsPage({
           <button type="button" className="theme-secondary-btn px-3 py-2 text-sm" onClick={onOpenNni}>
             <Settings2 className="h-4 w-4" />
             {t("管理账户", "Manage account")}
+          </button>
+          <button type="button" className="theme-secondary-btn px-3 py-2 text-sm" data-open-c2c="true" onClick={() => setTrading(true)}>
+            <Handshake className="h-4 w-4" />
+            {t("C2C 交易", "C2C Trading")}
           </button>
           <button type="button" className="theme-accent-btn px-3 py-2 text-sm" onClick={onOpenBancor}>
             <ArrowLeftRight className="h-4 w-4" />
@@ -789,18 +849,21 @@ export function AssetsPage({
         onAddNode={addAssetServiceNode}
       />
 
+      </>}
       <AssetTransferDialog
+        key={settlement?.listing.id ?? "ordinary"}
+        preset={settlement ? { amount: amount(settlement.listing.quantity), recipient: settlement.recipient } : undefined}
         open={transferDialogOpen}
         asset={transferAsset}
         t={t}
         sourcePublicKey={selectedUsesLoadedAccount ? selectedAssetAccount?.publicKey ?? "" : ""}
         aicBalance={selectedAccount?.aic_balance ?? "0.00000000"}
         usdBalance={selectedAccount?.usd_balance ?? "0.00000000"}
-        signingDeviceReady={signingDeviceReady}
-        loading={transferLoading}
-        remoteError={transferError}
+        signingDeviceReady={!settlement && signingDeviceReady}
+        loading={transferLoading || checkingListing}
+        remoteError={listingError || transferError}
         onClose={() => {
-          if (!transferLoading) setTransferDialogOpen(false);
+          if (!transferLoading && !checkingListing) { setTransferDialogOpen(false); setSettlement(null); }
         }}
         onSubmit={submitTransfer}
       />

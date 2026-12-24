@@ -2388,6 +2388,7 @@ export default function App() {
           {isAdminIdentity && currentPage === "assets" ? (
             <AssetsPage
               key={assetRequestScope}
+              apiFetch={apiFetch}
               t={t}
               account={nniAssetOwnerPubkey ? assetOverviewRuntime.account : null}
               market={assetOverviewRuntime.market}
