@@ -439,3 +439,43 @@ fn empty_privacy_queue_needs_no_writer() {
     db.execute_batch("PRAGMA query_only=ON").unwrap();
     assert_eq!(scrub_expired_deletion_grace(&db, 501).unwrap(), 0);
 }
+
+#[test]
+fn consistency_keeps_valid_legacy_fact_references_and_skips_idle_writes() {
+    let (db, owner) = setup_db();
+    insert_fact(&db, &owner, "opaque-id", "retained", 100);
+    let id = db
+        .query_row(
+            "SELECT id FROM memory_facts WHERE memory_id='opaque-id'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap();
+    for reference in [
+        format!("memory_fact:{id}"),
+        id.to_string(),
+        "opaque-id".to_owned(),
+        format!("memory_fact:{id}x"),
+    ] {
+        db.execute("INSERT INTO memory_retrieval_index(principal_id,user_key,user_id,chat_id,source_kind,source_ref,memory_kind,role,search_text,scope_kind,scope_ref) VALUES (?1,'ux-key',1,2,'memory_fact',?2,'knowledge_fact','user','fixture','principal',?1)",params![owner,reference]).unwrap();
+    }
+    let report = check_memory_consistency(&db, &owner, true, 150).unwrap();
+    assert_eq!(report.orphan_retrieval_rows, 1);
+    assert_eq!(report.repaired_rows, 1);
+    db.execute_batch("PRAGMA query_only=ON").unwrap();
+    assert_eq!(
+        check_memory_consistency(&db, &owner, true, 151)
+            .unwrap()
+            .repaired_rows,
+        0
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT COUNT(*) FROM memory_retrieval_index WHERE principal_id=?1",
+            [&owner],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        3
+    );
+}

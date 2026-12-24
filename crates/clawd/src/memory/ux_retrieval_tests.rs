@@ -3,7 +3,9 @@ use super::*;
 fn fixture(with_fts: bool) -> Connection {
     let db = Connection::open_in_memory().unwrap();
     db.execute_batch(
-        "CREATE TABLE memory_facts(id INTEGER PRIMARY KEY,principal_id TEXT);
+        "CREATE TABLE memory_facts(id INTEGER PRIMARY KEY,principal_id TEXT,memory_id TEXT);
+         CREATE UNIQUE INDEX idx_memory_facts_memory_id ON memory_facts(memory_id)
+           WHERE memory_id IS NOT NULL;
          CREATE TABLE memories(id INTEGER PRIMARY KEY,principal_id TEXT);
          CREATE TABLE memory_retrieval_index(
             id INTEGER PRIMARY KEY,principal_id TEXT,source_kind TEXT,source_ref TEXT,
@@ -119,7 +121,7 @@ fn orphan_fact_checks_use_primary_key_lookup_without_scanning_all_facts() {
         .prepare(&format!("EXPLAIN QUERY PLAN {ORPHAN_TARGETS}"))
         .unwrap();
     let rows = statement
-        .query_map(params!["owner-a", MEMORY_FACT_SOURCE_REF_PREFIX], |row| {
+        .query_map(params![MEMORY_FACT_SOURCE_REF_PREFIX, "owner-a"], |row| {
             row.get::<_, String>(3)
         })
         .unwrap();
@@ -127,6 +129,11 @@ fn orphan_fact_checks_use_primary_key_lookup_without_scanning_all_facts() {
     assert!(
         plan.iter()
             .any(|detail| detail.contains("SEARCH f USING INTEGER PRIMARY KEY")),
+        "{plan:?}"
+    );
+    assert!(
+        plan.iter()
+            .any(|detail| detail.contains("idx_memory_facts_memory_id")),
         "{plan:?}"
     );
     assert!(

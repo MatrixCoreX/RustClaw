@@ -1200,6 +1200,7 @@ async fn run(allocator_tuning: runtime_memory::AllocatorTuning) -> anyhow::Resul
 
     let state = AppState {
         core: crate::CoreServices {
+            database_volumes: runtime::storage_pressure::database_volumes(&db_pool, &audit_db_pool)?,
             db: db_pool,
             audit_db: audit_db_pool,
             skill_storage,

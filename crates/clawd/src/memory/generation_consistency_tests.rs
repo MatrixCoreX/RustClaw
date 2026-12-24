@@ -85,6 +85,14 @@ async fn truly_missing_or_mismatched_sources_still_cancel_only_affected_jobs() {
         .unwrap();
         assert_eq!(report.stale_jobs, 2, "{mutation}");
         assert_eq!(report.repaired_rows, 2, "{mutation}");
+        let repeated = check_memory_consistency(
+            &db,
+            &fixture.fixture.principal,
+            true,
+            crate::now_ts_u64() as i64,
+        )
+        .unwrap();
+        assert_eq!(repeated.repaired_rows, 0, "{mutation}");
         drop(db);
         assert_eq!(
             fixture.scalar("SELECT COUNT(*) FROM memory_jobs WHERE cancel_requested=1"),

@@ -12,6 +12,56 @@ pub(crate) struct MemoryRetentionReport {
     pub(crate) observed_bytes: u64,
 }
 
+// Read each range once. Reuse the same bounded ID list for vector tombstones,
+// pending embeddings, FTS and index removal within the retention transaction.
+fn retire_missing_projections(db: &Connection) -> anyhow::Result<usize> {
+    const MISSING: &str = concat!(
+        "SELECT i.id FROM memory_retrieval_index i WHERE i.id >= ?2 AND (",
+        include_str!("missing_retrieval_source.sql"),
+        " OR (i.source_kind = 'preference' AND i.source_ref IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM user_preferences p
+            WHERE p.principal_id = i.principal_id AND p.pref_key = i.source_ref
+        ))) ORDER BY i.id LIMIT 512"
+    );
+    let mut cursor = i64::MIN;
+    let mut deleted = 0;
+    let mut select = db.prepare(MISSING)?;
+    loop {
+        let ids = select
+            .query_map(
+                params![super::MEMORY_FACT_SOURCE_REF_PREFIX, cursor],
+                |row| row.get::<_, i64>(0),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let Some(&last) = ids.last() else {
+            break;
+        };
+        deleted += super::projection_retirement::remove(
+            db,
+            "SELECT value FROM json_each(?1)",
+            params![serde_json::to_string(&ids)?],
+        )?;
+        let Some(next) = last.checked_add(1) else {
+            break;
+        };
+        cursor = next;
+    }
+    // A host without FTS can still maintain the plain index. If FTS exists,
+    // propagate write failures so that all affected tables roll back together.
+    let has_fts: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_retrieval_index_fts')",
+        [], |row|row.get(0),
+    )?;
+    if has_fts {
+        db.execute(
+            "DELETE FROM memory_retrieval_index_fts
+             WHERE rowid NOT IN (SELECT id FROM memory_retrieval_index)",
+            [],
+        )?;
+    }
+    Ok(deleted)
+}
+
 pub(crate) fn cleanup_memory_data(
     db: &Connection,
     config: &MemoryConfig,
@@ -78,41 +128,9 @@ pub(crate) fn cleanup_memory_data(
         [config.raw_candidate_max_rows_per_principal.max(1) as i64],
     )?;
 
-    transaction.execute(
-        "UPDATE memory_evidence SET availability = 'source_unavailable', redacted_excerpt = NULL
-         WHERE availability = 'available' AND source_type = 'memory'
-           AND NOT EXISTS (
-             SELECT 1 FROM memories m
-             WHERE CAST(m.id AS TEXT) = memory_evidence.source_ref
-           )",
-        [],
-    )?;
+    transaction.execute(include_str!("retire_missing_evidence.sql"), [])?;
     super::facts::expire_due_memory_facts(&transaction, now_ts)?;
-    let deleted_index_rows = transaction.execute(
-        "DELETE FROM memory_retrieval_index
-         WHERE (source_kind = 'memory' AND source_memory_id IS NOT NULL
-                AND NOT EXISTS (SELECT 1 FROM memories m WHERE m.id = source_memory_id))
-            OR (source_kind = 'preference' AND source_ref IS NOT NULL
-                AND NOT EXISTS (
-                    SELECT 1 FROM user_preferences p
-                    WHERE p.principal_id = memory_retrieval_index.principal_id
-                      AND p.pref_key = memory_retrieval_index.source_ref
-                ))
-            OR (source_kind = 'memory_fact' AND source_ref IS NOT NULL
-                AND NOT EXISTS (
-                    SELECT 1 FROM memory_facts f
-                    WHERE f.principal_id = memory_retrieval_index.principal_id
-                      AND (CAST(f.id AS TEXT) = memory_retrieval_index.source_ref
-                        OR f.memory_id = memory_retrieval_index.source_ref
-                        OR ?1 || CAST(f.id AS TEXT) = memory_retrieval_index.source_ref)
-                ))",
-        [super::MEMORY_FACT_SOURCE_REF_PREFIX],
-    )?;
-    let _ = transaction.execute(
-        "DELETE FROM memory_retrieval_index_fts
-         WHERE rowid NOT IN (SELECT id FROM memory_retrieval_index)",
-        [],
-    );
+    let deleted_index_rows = retire_missing_projections(&transaction)?;
 
     // Successful commits remove staging immediately. Preserve live retries;
     // closed-job remnants share the existing candidate retention policy.

@@ -208,6 +208,7 @@ pub(crate) struct ReloadContext {
 ///   * 未来 memory pool 拆分（P2.2 Stage 2 memory）也只动这个簇。
 #[derive(Clone)]
 pub(crate) struct CoreServices {
+    pub(crate) database_volumes: Arc<[Option<PathBuf>; 2]>,
     pub(crate) db: crate::db_init::DbPool,
     /// Phase 2.2 Stage 2: 独立 audit pool（独立 SQLite 文件）。
     /// audit_logs 走这个池，主 pool 只承载任务/调度/记忆等热路径。
@@ -240,6 +241,7 @@ impl CoreServices {
             .map(|agent| (agent.runtime_digest.clone(), agent.clone()))
             .collect();
         Self {
+            database_volumes: Default::default(), // Both fixture databases are in memory.
             db: crate::db_init::test_pool(),
             audit_db: crate::db_init::test_audit_pool(),
             skill_storage: Arc::new(crate::skill_storage::SkillStorageRuntime::test_default()),

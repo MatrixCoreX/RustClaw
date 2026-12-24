@@ -7,15 +7,10 @@ use crate::memory::{
     RETRIEVAL_SOURCE_MEMORY_FACT, RETRIEVAL_SOURCE_PREFERENCE,
 };
 
-const ORPHAN_TARGETS: &str = "SELECT i.id FROM memory_retrieval_index i
-     WHERE i.principal_id = ?1
-       AND ((i.source_kind = 'memory' AND i.source_memory_id IS NOT NULL AND NOT EXISTS(
-             SELECT 1 FROM memories m
-             WHERE m.id = i.source_memory_id AND m.principal_id = i.principal_id))
-         OR (i.source_kind = 'memory_fact' AND NOT EXISTS(
-             SELECT 1 FROM memory_facts f
-             WHERE f.id = CAST(SUBSTR(i.source_ref, LENGTH(?2) + 1) AS INTEGER)
-               AND f.principal_id = i.principal_id AND ?2 || CAST(f.id AS TEXT) = i.source_ref)))";
+const ORPHAN_TARGETS: &str = concat!(
+    "SELECT i.id FROM memory_retrieval_index i WHERE i.principal_id = ?2 AND ",
+    include_str!("missing_retrieval_source.sql")
+);
 
 pub(super) struct RetrievalIdentity {
     source_kind: &'static str,
@@ -155,7 +150,7 @@ pub(crate) fn check_memory_consistency(
     )?;
     let orphan_retrieval_rows = db.query_row(
         &format!("SELECT COUNT(*) FROM ({ORPHAN_TARGETS})"),
-        params![principal_id, MEMORY_FACT_SOURCE_REF_PREFIX],
+        params![MEMORY_FACT_SOURCE_REF_PREFIX, principal_id],
         |row| row.get::<_, i64>(0),
     )?;
     // Generation source ranges are canonical memories.id values. The per-turn
@@ -163,7 +158,7 @@ pub(crate) fn check_memory_consistency(
     let stale_jobs = db.query_row(
         "SELECT COUNT(*) FROM memory_jobs j WHERE j.principal_id = ?1
            AND j.status IN ('queued', 'retry_wait', 'running')
-           AND j.source_task_id IS NOT NULL
+           AND j.cancel_requested = 0 AND j.source_task_id IS NOT NULL
            AND NOT EXISTS(
              SELECT 1 FROM memory_source_events e
               WHERE e.principal_id = j.principal_id
@@ -175,26 +170,31 @@ pub(crate) fn check_memory_consistency(
         |row| row.get::<_, i64>(0),
     )?;
     let mut repaired_rows = 0i64;
-    if repair {
-        let transaction = db.unchecked_transaction()?;
-        repaired_rows += remove_targets(
-            &transaction,
-            ORPHAN_TARGETS,
-            params![principal_id, MEMORY_FACT_SOURCE_REF_PREFIX],
-        )? as i64;
-        repaired_rows += transaction.execute(
-            "UPDATE memory_jobs SET cancel_requested = 1, updated_at_ts = ?2
-             WHERE principal_id = ?1 AND status IN ('queued', 'retry_wait', 'running')
-               AND source_task_id IS NOT NULL
-               AND NOT EXISTS(
-                 SELECT 1 FROM memory_source_events e
-                  WHERE e.principal_id = memory_jobs.principal_id
-                    AND e.source_task_id = memory_jobs.source_task_id
-                    AND e.source_memory_id BETWEEN COALESCE(memory_jobs.source_event_start, e.source_memory_id)
-                                              AND COALESCE(memory_jobs.source_event_end, e.source_memory_id)
-               )",
-            params![principal_id, now_ts],
-        )? as i64;
+    if repair && (orphan_retrieval_rows > 0 || stale_jobs > 0) {
+        let transaction =
+            rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+        if orphan_retrieval_rows > 0 {
+            repaired_rows += remove_targets(
+                &transaction,
+                ORPHAN_TARGETS,
+                params![MEMORY_FACT_SOURCE_REF_PREFIX, principal_id],
+            )? as i64;
+        }
+        if stale_jobs > 0 {
+            repaired_rows += transaction.execute(
+                "UPDATE memory_jobs SET cancel_requested = 1, updated_at_ts = ?2
+                 WHERE principal_id = ?1 AND status IN ('queued', 'retry_wait', 'running')
+                   AND cancel_requested = 0 AND source_task_id IS NOT NULL
+                   AND NOT EXISTS(
+                     SELECT 1 FROM memory_source_events e
+                      WHERE e.principal_id = memory_jobs.principal_id
+                        AND e.source_task_id = memory_jobs.source_task_id
+                        AND e.source_memory_id BETWEEN COALESCE(memory_jobs.source_event_start, e.source_memory_id)
+                                                  AND COALESCE(memory_jobs.source_event_end, e.source_memory_id)
+                   )",
+                params![principal_id, now_ts],
+            )? as i64;
+        }
         transaction.commit()?;
     }
     Ok(MemoryConsistencyReport {

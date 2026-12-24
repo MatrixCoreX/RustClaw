@@ -80,6 +80,29 @@ fn apply_temporary_probe(
     status
 }
 
+// SQLite pool destinations are fixed for the lifetime of CoreServices.
+// Resolve the real files once at startup. A saturated pool must never turn
+// a filesystem probe into a connection wait or a false low-space alarm.
+pub(crate) fn database_volumes(
+    primary: &crate::db_init::DbPool,
+    audit: &crate::db_init::DbPool,
+) -> anyhow::Result<std::sync::Arc<[Option<PathBuf>; 2]>> {
+    fn directory(pool: &crate::db_init::DbPool) -> anyhow::Result<Option<PathBuf>> {
+        let db = pool.get()?;
+        Ok(db.path().filter(|name| !name.is_empty()).map(|name| {
+            Path::new(name)
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."))
+                .to_path_buf()
+        }))
+    }
+    Ok(std::sync::Arc::new([
+        directory(primary)?,
+        directory(audit)?,
+    ]))
+}
+
 pub(crate) fn collect(state: &crate::AppState) -> StoragePressureHealth {
     let mut volumes = vec![
         // Protect the system filesystem even when TMPDIR and data live on another volume.
@@ -87,23 +110,13 @@ pub(crate) fn collect(state: &crate::AppState) -> StoragePressureHealth {
         sample("workspace", &state.skill_rt.workspace_root),
         sample_temporary(&std::env::temp_dir()),
     ];
-    for (role, pool) in [
-        ("database", &state.core.db),
-        ("audit_database", &state.core.audit_db),
-    ] {
-        match pool.get() {
-            Ok(db) => {
-                // SQLite memory databases have no filesystem path to reserve.
-                if let Some(path) = db.path().filter(|path| !path.is_empty()) {
-                    let path = PathBuf::from(path);
-                    let parent = path
-                        .parent()
-                        .filter(|p| !p.as_os_str().is_empty())
-                        .unwrap_or(Path::new("."));
-                    volumes.push(sample(role, parent));
-                }
-            }
-            Err(_) => volumes.push(volume(role, None, None)),
+    // Only paths are retained. Always read current space and quota state.
+    for (role, directory) in ["database", "audit_database"]
+        .into_iter()
+        .zip(state.core.database_volumes.iter())
+    {
+        if let Some(path) = directory {
+            volumes.push(sample(role, path));
         }
     }
     let status = if volumes.iter().any(|v| v.state == "critical") {
