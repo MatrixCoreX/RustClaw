@@ -1,0 +1,72 @@
+name: Asset listings
+on:
+  push:
+    branches: ['ci/assets-api-*', 'ci/assets-ui-*']
+permissions:
+  contents: read
+jobs:
+  api:
+    if: startsWith(github.ref_name, 'ci/assets-api-')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 55
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq protobuf-compiler libclang-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: listing-api
+          cache-on-failure: 'false'
+      - run: |
+          cargo test --locked -p clawd --bin clawd nni_c2c
+          cargo build --locked --release -p clawd --bin clawd
+          cp target/release/clawd .
+          echo "$GITHUB_SHA" > source-commit
+          sha256sum clawd > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: asset-api
+          path: |
+            clawd
+            source-commit
+            SHA256SUMS
+  web:
+    if: startsWith(github.ref_name, 'ci/assets-ui-')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/check_product_identity_coupling.py --self-test && python3 scripts/check_product_identity_coupling.py
+          python3 scripts/check_long_files.py
+          npm ci --ignore-scripts --prefix UI --no-fund --no-audit
+          npm run lint --prefix UI
+          npm test --prefix UI
+          bash scripts/product_identity_tests.sh --with-ui
+          npm run build --prefix UI
+          echo "$GITHUB_SHA" > source-commit
+          tar -czf web.tgz -C UI dist
+          sha256sum web.tgz > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: asset-ui
+          path: |
+            web.tgz
+            source-commit
+            SHA256SUMS

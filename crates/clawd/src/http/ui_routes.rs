@@ -56,6 +56,8 @@ use claw_core::{
 mod model_log_scan;
 #[path = "ui_routes/nni_owner_financial.rs"]
 mod nni_owner_financial;
+#[path = "ui_routes/nni_c2c.rs"]
+mod nni_c2c;
 use model_log_scan::{
     line_matches_task_ids, summarize_usage_task, UsageLogEntry, UsageTaskAccumulator,
 };
@@ -335,6 +337,7 @@ pub(crate) fn build_ui_router() -> Router<AppState> {
         .route("/nni/assets/account", get(nni_assets_account))
         .route("/nni/assets/transfer", post(nni_asset_transfer))
         .route("/nni/assets/transfers", get(nni_asset_transfer_history))
+        .route("/nni/assets/c2c", post(nni_c2c::request).layer(DefaultBodyLimit::max(8192)))
         .merge(nni_owner_financial::routes())
         .route(
             "/nni/heartbeat/errors/clear",
