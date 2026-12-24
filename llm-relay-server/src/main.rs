@@ -70,6 +70,14 @@ async fn main() -> anyhow::Result<()> {
     run_server().await
 }
 
+fn outbound_client(timeout: std::time::Duration) -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .referer(false)
+        .timeout(timeout)
+        .build()
+}
+
 async fn run_server() -> anyhow::Result<()> {
     let config = Arc::new(RelayConfig::from_env()?);
     let store = Arc::new(RelayStore::open_and_recover(
@@ -78,9 +86,7 @@ async fn run_server() -> anyhow::Result<()> {
     )?);
     let state = AppState {
         config: Arc::clone(&config),
-        http: reqwest::Client::builder()
-            .timeout(config.upstream_timeout)
-            .build()
+        http: outbound_client(config.upstream_timeout)
             .context("failed to build HTTP client")?,
         store,
         minute_rate: Arc::new(MinuteRateLimiter::new(config.limits.requests_per_minute)),
@@ -123,7 +129,9 @@ async fn run_server() -> anyhow::Result<()> {
         .with_state(state)
         .layer(DefaultBodyLimit::max(config.max_request_body_bytes))
         .layer(middleware::from_fn(response_security_headers))
-        .layer(TraceLayer::new_for_http());
+        .layer(TraceLayer::new_for_http().make_span_with(|request: &Request<Body>| {
+            tracing::info_span!("request", method = %request.method())
+        }));
 
     let listener = tokio::net::TcpListener::bind(config.listen_addr)
         .await
@@ -1061,8 +1069,7 @@ fn rewrite_sse_line(line: Vec<u8>, public_model: &str) -> (Vec<u8>, u64) {
 }
 
 fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<AuthenticatedKey, ApiError> {
-    let token = bearer_token(headers)
-        .or_else(|| header_value(headers, "x-relay-key"))
+    let token = request_token(headers)
         .ok_or_else(|| ApiError::unauthorized("missing_api_key", "proxy.missing_api_key"))?;
     let key = state
         .store
@@ -1075,6 +1082,16 @@ fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<AuthenticatedKe
         ));
     }
     Ok(key)
+}
+
+fn request_token(headers: &HeaderMap) -> Option<String> {
+    let mut values = headers.get_all("authorization").iter()
+        .chain(headers.get_all("x-relay-key").iter());
+    let first = values.next()?.to_str().ok()?;
+    if values.next().is_some() || first.contains(',') {
+        return None;
+    }
+    bearer_token(headers).or_else(|| header_value(headers, "x-relay-key"))
 }
 
 fn bearer_token(headers: &HeaderMap) -> Option<String> {
@@ -1326,3 +1343,6 @@ impl IntoResponse for ApiError {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod transport_tests;
