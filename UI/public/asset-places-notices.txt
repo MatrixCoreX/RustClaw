@@ -1,0 +1,65 @@
+Local city and region suggestions. Nearest-city data adapted from GeoNames cities15000 (2026-12-24), https://download.geonames.org/export/dump/ CC BY 4.0, locations rounded to two decimals.
+* GeoNames, https://www.geonames.org/ via https://github.com/datasets/world-cities, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Grouped by country and first-level region, omitting IDs and duplicate names. Country names mapped to codes with https://github.com/datasets/country-list.
+* https://github.com/modood/Administrative-divisions-of-China (WTFPL 2.0). Districts regrouped under municipalities.
+* https://github.com/airyland/china-area-data (MIT). Hong Kong and Macao districts.
+* https://github.com/donma/TaiwanAddressCityAreaRoadChineseEnglishJSON (MIT). City and district names.
+
+        DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE
+                    Version 2, December 2004
+
+ Copyright (C) 2004 Sam Hocevar <sam@hocevar.net>
+
+ Everyone is permitted to copy and distribute verbatim or modified
+ copies of this license document, and changing it is allowed as long
+ as the name is changed.
+
+            DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE
+   TERMS AND CONDITIONS FOR COPYING, DISTRIBUTION AND MODIFICATION
+
+  0. You just DO WHAT THE FUCK YOU WANT TO.
+
+The MIT License (MIT)
+
+Copyright (c) 2016 Airyland
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+
+本專案採用 MIT 授權。
+
+版權所有 (c) 2016 Donma
+
+茲授權任何取得本軟體及相關文件副本之人，得不受限制地使用本軟體，包括但不限於使用、複製、修改、合併、出版、散布、再授權及販售本軟體之副本，並允許接受本軟體之人為上述行為，但須符合下列條件：
+
+上述版權聲明及本授權聲明，應包含於本軟體之所有副本或重要部分中。
+
+本軟體係依現況提供，不附任何明示或默示之保證，包括但不限於適售性、特定用途適用性及不侵權之保證。在任何情況下，無論係因契約行為、侵權行為或其他原因所生之任何請求、損害或其他責任，著作權人或版權所有人均不負任何責任，即使該等責任係因本軟體或本軟體之使用或其他交易而起。
+
+---
+
+## 免責聲明
+
+本專案所提供之資料，主要作為開發、測試、研究與一般參考用途。
+
+雖然內容已盡量整理、校正與補充，但仍不保證所有資料在任何時間點都完全正確、完整、最新，亦不保證一定適用於特定商業、法律、郵務、地理或正式行政用途。
+
+使用者在正式環境、商業系統或重要流程中使用本資料前，應自行再次驗證內容正確性與適用性。
+
+因使用本專案、其資料內容、或依據本資料進行處理所造成之任何直接或間接損失、錯誤、資料問題、業務影響或其他責任，專案作者與貢獻者均不負擔任何責任。

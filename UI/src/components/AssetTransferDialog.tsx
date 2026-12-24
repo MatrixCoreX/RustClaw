@@ -54,6 +54,7 @@ export function AssetTransferDialog({
   asset,
   t,
   sourcePublicKey,
+  preset,
   aicBalance,
   usdBalance,
   signingDeviceReady,
@@ -66,6 +67,7 @@ export function AssetTransferDialog({
   asset: AssetTransferAsset;
   t: Translate;
   sourcePublicKey: string;
+  preset?: { amount: string; recipient: string };
   aicBalance: string;
   usdBalance: string;
   signingDeviceReady: boolean;
@@ -75,8 +77,8 @@ export function AssetTransferDialog({
   onSubmit: (input: AssetTransferInput) => Promise<unknown>;
 }) {
   const privateKeyOperationsAllowed = nniPrivateKeyOperationsAllowed();
-  const [amount, setAmount] = useState("");
-  const [recipientPublicKey, setRecipientPublicKey] = useState("");
+  const [amount, setAmount] = useState(preset?.amount ?? "");
+  const [recipientPublicKey, setRecipientPublicKey] = useState(preset?.recipient ?? "");
   const [memo, setMemo] = useState("");
   const [authorizationMode, setAuthorizationMode] = useState<AuthorizationMode>(
     signingDeviceReady || !privateKeyOperationsAllowed ? "delegated_hardware" : "asset_owner",
@@ -260,7 +262,7 @@ export function AssetTransferDialog({
             </div>
             <label className="grid gap-1.5">
               <span className="text-sm font-medium text-[var(--theme-text-strong)]">{t("转账金额", "Amount")}</span>
-              <input className="theme-input" inputMode="decimal" value={amount} placeholder="0.00000000" onChange={(event) => {
+              <input className="theme-input" inputMode="decimal" readOnly={!!preset} value={amount} placeholder="0.00000000" onChange={(event) => {
                 setAmount(event.target.value);
                 setLocalError(null);
               }} />
@@ -268,7 +270,7 @@ export function AssetTransferDialog({
             </label>
             <label className="grid max-w-md gap-1.5">
               <span className="text-sm font-medium text-[var(--theme-text-strong)]">{t("收款账户公钥", "Recipient public key")}</span>
-              <input className="theme-input font-mono text-xs" type="text" aria-label={t("收款账户公钥", "Recipient public key")} value={recipientPublicKey} spellCheck={false} autoComplete="off" onChange={(event) => {
+              <input className="theme-input font-mono text-xs" type="text" aria-label={t("收款账户公钥", "Recipient public key")} readOnly={!!preset} value={recipientPublicKey} spellCheck={false} autoComplete="off" onChange={(event) => {
                 setRecipientPublicKey(event.target.value);
                 setLocalError(null);
               }} />
