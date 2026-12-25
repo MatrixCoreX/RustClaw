@@ -45,9 +45,11 @@ fn spawn_nni_work_poll_worker(state: AppState) {
 
     nni_resume_work_worker(state.clone());
     let failures = Arc::new(AtomicU32::new(0));
+    let outage = Arc::new(std::sync::Mutex::new(None::<std::time::Instant>));
     let worker_state = state.clone();
     spawn_background_loop(&state, "nni_work_poll".into(), Duration::ZERO, move || {
         let failures = failures.clone();
+        let outage = outage.clone();
         let state = worker_state.clone();
         async move {
             // Do not abandon an issued signing challenge when a local job
@@ -56,6 +58,14 @@ fn spawn_nni_work_poll_worker(state: AppState) {
             let result = nni_work_poll_tick(&state).await;
             let delay = match &result {
                 Ok(true) => {
+                    let start = outage.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    if let Some(start) = start {
+                        append_nni_log_event_best_effort(
+                            &state,
+                            "distributed_work_transport_recovered",
+                            json!({"elapsed_seconds":start.elapsed().as_secs()}),
+                        );
+                    }
                     failures.store(0, Ordering::Relaxed);
                     background_tick_succeeded();
                     read_nni_local_work_state(&state)
@@ -65,11 +75,15 @@ fn spawn_nni_work_poll_worker(state: AppState) {
                         .map(|_| Duration::from_secs(20))
                 }
                 Ok(false) => {
+                    // A local idle tick says nothing about connectivity.
                     failures.store(0, Ordering::Relaxed);
-                    background_tick_succeeded();
                     Some(Duration::from_secs(5))
                 }
                 Err(error) => {
+                    outage
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get_or_insert_with(std::time::Instant::now);
                     let failure_count = failures.fetch_add(1, Ordering::Relaxed).saturating_add(1);
                     append_nni_log_event_best_effort(
                         &state,

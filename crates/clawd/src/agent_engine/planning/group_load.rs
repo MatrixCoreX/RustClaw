@@ -8,6 +8,12 @@ pub(super) fn action_from_native_capability_group_load(
         .as_object()
         .ok_or_else(|| "native_capability_group_load_arguments_not_object".to_string())?;
     let operation = arguments.get("op").and_then(Value::as_str);
+    // Reject ambiguous plans before a misspelled operation can silently load a tool.
+    if arguments.contains_key("op")
+        && !matches!(operation, Some("search" | "expand" | "load_groups"))
+    {
+        return Err("native_capability_group_load_operation_invalid".into());
+    }
     if arguments.contains_key("exclusive_namespace")
         && !matches!(operation, None | Some("load_groups"))
     {
@@ -51,7 +57,7 @@ pub(super) fn action_from_native_capability_group_load(
             args: json!({"op": "expand", "capability_refs": references}),
         });
     }
-    let groups = normalized_native_array_argument(arguments.get("groups"))
+    let mut groups = normalized_native_array_argument(arguments.get("groups"))
         .filter(|groups| !groups.is_empty())
         .ok_or_else(|| "native_capability_group_load_groups_invalid".to_string())?;
     if groups.iter().any(|group| {
@@ -61,6 +67,8 @@ pub(super) fn action_from_native_capability_group_load(
     }) {
         return Err("native_capability_group_load_token_invalid".to_string());
     }
+    let mut seen = std::collections::BTreeSet::new();
+    groups.retain(|group| seen.insert(group.as_str().unwrap_or_default().to_owned()));
     let mut args = json!({"op": "load_groups", "groups": groups});
     if let Some(namespace) = arguments.get("exclusive_namespace") {
         if groups.len() != 1 || !crate::agent_engine::source_scope::valid_namespace(namespace) {

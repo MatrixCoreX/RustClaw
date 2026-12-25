@@ -527,10 +527,13 @@ fn provider_safe_content_value(text: &str, max_chars: usize) -> String {
     }
 }
 
+#[path = "read_evidence.rs"]
+mod read_evidence;
+
 pub(in crate::answer_verifier) fn execution_evidence_prompt_block(
     journal: &crate::task_journal::TaskJournal,
 ) -> String {
-    let steps = journal
+    let mut steps = journal
         .step_results
         .iter()
         .filter(|step| step_can_supply_verifier_prompt_observation(step))
@@ -541,6 +544,7 @@ pub(in crate::answer_verifier) fn execution_evidence_prompt_block(
         .iter()
         .map(provider_safe_capability_result_evidence)
         .collect::<Vec<_>>();
+    read_evidence::reference_exact_projections(&mut steps, &capability_results);
     let canonical_evidence_catalogs = journal
         .task_observations
         .iter()

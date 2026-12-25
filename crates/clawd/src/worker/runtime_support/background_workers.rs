@@ -875,7 +875,10 @@ fn cleanup_once(state: &AppState) -> anyhow::Result<()> {
             warn!(error = %error, "task_journal_archive_compaction_failed");
         }
     }
-    match crate::task_event_storage_maintenance::compact_batch(&mut db, 128) {
+    // Increase only lossless compaction. Retention, deletion and user files are unaffected.
+    let batch = if crate::runtime::storage_pressure::trend::approaching_reserve()
+        && state.worker.supervision.storage_snapshot().is_some_and(|s|s.write_admission) {256} else {128};
+    match crate::task_event_storage_maintenance::compact_batch(&mut db, batch) {
         Ok(report) if report.rows > 0 => info!(
             rows = report.rows,
             compressed_rows = report.compressed_rows,

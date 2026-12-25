@@ -1,3 +1,29 @@
+// HTTP submission can wake the worker before its first input has been bound.
+// A notification is a hint, never permission to advance the revision. Always
+// reload the authoritative inputs and keep the terminal compare-and-set.
+async fn await_initial_binding(state: &AppState, task: &ClaimedTask) {
+    let mut rx = state
+        .metrics
+        .conversation_input_event_notifier
+        .subscribe(crate::conversation_input_event_transport::GLOBAL_CONVERSATION_EVENT_KEY);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(200);
+    for _ in 0..4 {
+        match crate::repo::conversation_inputs::conversation_execution_snapshot_for_task(
+            &state.core.db,
+            &task.task_id,
+        ) {
+            Ok(None) => {}
+            _ => return,
+        }
+        if !matches!(
+            tokio::time::timeout_at(deadline, rx.recv()).await,
+            Ok(Ok(_))
+        ) {
+            return;
+        }
+    }
+}
+
 async fn run_agent_with_loop_seeded_and_initial_plan(
     state: &AppState,
     task: &ClaimedTask,
@@ -70,6 +96,18 @@ async fn run_agent_with_loop_seeded_and_initial_plan(
     initialize_task_budget_slice(&mut loop_state, budget_profile, &task_budget_policy);
     let mut effective_user_text = user_text.to_string();
     restore_applied_task_steering(state, task, &mut effective_user_text);
+    if resume_checkpoint.is_none()
+        && loop_state.conversation_input_revision == 0
+        && serde_json::from_str::<serde_json::Value>(&task.payload_json)
+            .ok()
+            .is_some_and(|p| {
+                p.get("conversation_input_id")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+            })
+    {
+        await_initial_binding(state, task).await;
+    }
     restore_applied_conversation_inputs(state, task, &mut effective_user_text, &mut loop_state);
     if let Some(checkpoint) = resume_checkpoint {
         if let Some(mut reply) = super::verification_resume::try_resume(

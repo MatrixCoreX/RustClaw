@@ -6,6 +6,7 @@ export type DeliveryItem = {
   updated_at: number;
   action: "review_binding" | "verify_receipt" | "review_result";
   provider_rejected?: boolean;
+  reviewed?: boolean;
 };
 
 // Browser-local acknowledgement is never evidence of provider delivery.

@@ -508,6 +508,7 @@ pub(super) fn answer_verifier_retry_observed_trace(
 }
 
 pub(super) fn bounded_answer_retry_prompt(
+    task: Option<&crate::ClaimedTask>,
     template: &str,
     fallback_locale: &str,
     request_language_hint: &str,
@@ -549,8 +550,13 @@ pub(super) fn bounded_answer_retry_prompt(
             }
         }
     }
-    let output_contract =
+    let mut output_contract =
         serde_json::to_string(output_contract).unwrap_or_else(|_| "{}".to_string());
+    if let Some(task) = task {
+        output_contract = crate::answer_verifier::attach_child_output_contract(
+            task, journal, rejected_answer, output_contract,
+        );
+    }
     crate::render_prompt_template(
         template,
         &[
@@ -597,6 +603,7 @@ pub(crate) async fn retry_answer_after_verifier(
         }
     };
     let prompt = bounded_answer_retry_prompt(
+        Some(task),
         &resolved.template,
         &state.policy.command_intent.default_locale,
         &request_language_hint,
@@ -624,7 +631,9 @@ pub(crate) async fn retry_answer_after_verifier(
     {
         Ok(answer) => {
             let answer = answer.trim().to_string();
-            (!answer.is_empty()).then_some(answer)
+            (!answer.is_empty()
+                && crate::answer_verifier::retry_preserves_child_contract(task, journal, &answer))
+                .then_some(answer)
         }
         Err(err) => {
             warn!(

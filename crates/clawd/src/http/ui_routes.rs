@@ -219,7 +219,8 @@ pub(crate) fn build_ui_router() -> Router<AppState> {
             "/git/credentials/:credential_name",
             post(set_git_credential_handler).delete(delete_git_credential_handler),
         )
-        .route("/tasks/delivery-attention", get(delivery_attention))
+        .route("/system/operations-report",get(operations_panel::report))
+        .route("/tasks/delivery-attention", get(delivery_attention).post(review_delivery))
         .route("/system/host-summary", get(host_system_summary))
         .route("/system/device-overview", get(device_overview))
         .route("/system/storage-summary", get(get_storage_inventory))
@@ -547,6 +548,8 @@ include!("ui_routes/storage_governance.rs");
 include!("ui_routes/artifact_retention_preview.rs");
 include!("ui_routes/device_overview.rs");
 include!("ui_routes/delivery_attention.rs");
+#[path="ui_routes/operations_panel.rs"]
+mod operations_panel;
 include!("ui_routes/host_dependencies.rs");
 include!("ui_routes/system_diagnostics.rs");
 include!("ui_routes/managed_runtime_assets.rs");

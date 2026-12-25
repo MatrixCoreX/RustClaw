@@ -14,6 +14,14 @@ fn catalog_parameters_survive_native_decoding() {
         panic!()
     };
     assert_eq!(args["expand_top"], 2);
+    for bad in [json!(false), json!("unsupported"), Value::Null] {
+        assert!(decode(json!({"op":bad, "groups":["a"]})).is_err());
+    }
+    let AgentAction::CallTool { args, .. } = decode(json!({"groups":["a","b","a"]})).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(args["groups"], json!(["a", "b"]));
     for invalid in [0, 4] {
         assert!(decode(json!({"op":"search","query":"q","expand_top":invalid})).is_err());
     }

@@ -226,3 +226,42 @@ fn equal_project_keys_never_supersede_neighbor_workspaces() {
         .unwrap();
     assert_eq!(count, 2);
 }
+
+#[test]
+fn stale_or_failed_fact_change_preserves_the_active_revision() {
+    let db = setup_db();
+    let ids = [100i64];
+    let mut fact = MemoryFactUpsert::from_long_term_summary(
+        "user_profile",
+        "response_language",
+        "en",
+        "User prefers English replies.",
+        0.98,
+        "long_term_summary:100",
+        &ids,
+        "explicit preference",
+        Some("user_profile:response_language"),
+    );
+    let id = upsert_memory_fact_card(&db, 7, 11, "user:test", &fact, 2000)
+        .unwrap()
+        .unwrap();
+    fact.fact_text = "User prefers Chinese replies.";
+    fact.fact_value = "zh";
+    assert!(
+        upsert_memory_fact_card(&db, 7, 11, "user:test", &fact, 1000)
+            .unwrap()
+            .is_none()
+    );
+    db.execute_batch("BEGIN; CREATE TRIGGER reject_fact BEFORE INSERT ON memory_facts BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
+    assert!(upsert_memory_fact_card(&db, 7, 11, "user:test", &fact, 3000).is_err());
+    assert!(!db.is_autocommit());
+    let active: i64 = db
+        .query_row(
+            "SELECT id FROM memory_facts WHERE status='active' AND fact_value='en'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(active, id);
+    db.execute_batch("ROLLBACK").unwrap();
+}

@@ -20,6 +20,8 @@ pub(super) fn normalize_subagent_stop_signal(
                 | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_BATCH_TOO_LARGE
                 | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_INVALID_RESULT_CONTRACT
                 | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_INVALID_ARGUMENT_CONSTRAINTS
+                | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_CHILD_CAPACITY_SHORTFALL
+                | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_DUPLICATE_READ
                 | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_CHILD_TOKEN_SHORTFALL
                 | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_UNSUPPORTED_CONTEXT_BUDGET
         )
@@ -264,7 +266,9 @@ pub(in crate::agent_engine) fn record_subagent_step_execution(
         if matches!(signal,
             crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_INVALID_RESULT_CONTRACT
             | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_INVALID_ARGUMENT_CONSTRAINTS
-            | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_CHILD_TOKEN_SHORTFALL
+            | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_CHILD_CAPACITY_SHORTFALL
+                | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_DUPLICATE_READ
+                | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_CHILD_TOKEN_SHORTFALL
             | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_UNSUPPORTED_CONTEXT_BUDGET
             | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_BATCH_TOO_LARGE
             | crate::agent_engine::subagent_runtime::SUBAGENT_STOP_SIGNAL_QUEUE_FULL

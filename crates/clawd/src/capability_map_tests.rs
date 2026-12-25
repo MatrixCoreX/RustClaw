@@ -577,17 +577,26 @@ fn disclosed_native_groups_keep_core_eager_and_domain_groups_loadable() {
     assert!(initial
         .iter()
         .any(|group| group.tool_name == "call_fs_basic"));
-    assert!(initial.iter().any(|group| group.skill_name == "run_cmd"));
-    assert!(initial.iter().any(|group| group.skill_name == "task_plan"));
+    // High-surface groups keep their discovery entries but send schemas on demand.
+    for group in ["run_cmd", "task_plan"] {
+        assert!(loadable.contains(&group.to_string()));
+        let expanded = planner_disclosed_native_capability_groups_for_task(
+            &state, &task, &BTreeSet::from([group.to_owned()]),
+        );
+        let expanded = expanded.iter().find(|g| g.skill_name == group).unwrap();
+        let canonical = full.iter().find(|g| g.skill_name == group).unwrap();
+        assert_eq!(expanded.capability_argument_schemas, canonical.capability_argument_schemas);
+    }
     let initial_capability_count = initial
         .iter()
         .map(|group| group.capability_names.len())
         .sum::<usize>();
     assert!(
-        initial_capability_count <= 40,
+        initial_capability_count <= 26,
         "the first planner turn exceeded the canonical capability budget: {initial_capability_count}"
     );
     for on_demand_group in [
+        "run_cmd", "task_plan",
         "memory_store",
         "code_index",
         "schedule",

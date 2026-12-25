@@ -518,6 +518,9 @@ pub(super) async fn try_bounded_answer_verifier_synthesis_retry(
         };
         candidate
     };
+    if !crate::answer_verifier::retry_preserves_child_contract(task, &journal_snapshot, &retried_answer) {
+        return false;
+    }
     let retry_verifier = crate::answer_verifier::verify_answer_observe_only(
         state,
         task,

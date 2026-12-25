@@ -15,6 +15,8 @@ use crate::{AppState, ClaimedTask};
 
 #[path = "child_token_plan.rs"]
 mod child_token_plan;
+#[path = "child_admission.rs"]
+mod child_admission;
 
 #[path = "subagent_argument_repair.rs"]
 mod argument_repair;
@@ -302,6 +304,29 @@ fn schedule_child_task_specs(
         );
         return Err(super::SUBAGENT_STOP_SIGNAL_CAPABILITY_POLICY_REJECTED);
     }
+    let mut issues = child_admission::duplicate_reads(&specs,args);
+    let mut code = super::SUBAGENT_STOP_SIGNAL_DUPLICATE_READ;
+    if issues.is_empty() {
+        if let Some(slice)=&loop_state.task_budget_slice {
+            let timed=specs.iter().filter(|s|s.budget.runtime_deadline_ms.is_some()).count();
+            issues=child_admission::capacity(specs.len() as u64,timed as u64,&slice.remaining_units());
+            code=super::SUBAGENT_STOP_SIGNAL_CHILD_CAPACITY_SHORTFALL;
+        }
+    }
+    if !issues.is_empty() {
+        let exhausted = argument_repair::repeated(loop_state, &issues, code);
+        let signal = if exhausted { super::SUBAGENT_STOP_SIGNAL_ARGUMENT_REPAIR_EXHAUSTED } else { code };
+        record_persistent_schedule_error(loop_state, global_step, step_in_round, signal, None);
+        loop_state.task_observations.push(json!({
+            "schema_version":1,"owner_layer":"subagent_runtime","status":"rejected",
+            "error_code":signal,"message_key":"subagent.admission_rejected","field_issues":issues,
+            "failure_phase":"pre_dispatch","side_effect_applied":false,"provider_called":false,
+            "retryable":!exhausted,"recovery_action":if exhausted {"stop"} else {"replan_arguments"},
+            "repeat_identical_request":false,"input_revision":loop_state.conversation_input_revision,
+            "global_step":global_step,"step_in_round":step_in_round,"round_no":loop_state.round_no
+        }));
+        return Err(signal);
+    }
     // Refresh after the current planner call, before granting any child reservation.
     // A previous-round snapshot must not omit this round's input/cache/attempt charge.
     let own_charge = crate::task_budget_contract::model_admission::current_own_charge(state, task)
@@ -347,7 +372,18 @@ fn schedule_child_task_specs(
         .iter()
         .any(|spec| spec.permission_profile == ChildTaskPermissionProfile::LocalWorktree);
     let parent = child_parent_context(state, task);
-    let max_parallel = persistent_max_parallel(args, config);
+    let requested_parallel = persistent_max_parallel(args, config);
+    let pressure = state.skill_rt.skill_concurrency_gates.resource_broker().pressure_state();
+    let cooling = state.task_llm_providers(task).first()
+        .is_some_and(|p| p.breaker.snapshot().remaining_cooldown_ms > 0);
+    let max_parallel = child_admission::parallelism(requested_parallel, pressure, cooling);
+    if max_parallel < requested_parallel {
+        loop_state.task_observations.push(json!({
+            "schema_version":1,"owner_layer":"subagent_runtime","observation_kind":"child_parallelism",
+            "requested":requested_parallel,"effective":max_parallel,"host_pressure":pressure,
+            "provider_cooldown":cooling
+        }));
+    }
     let join_wait_ms = effective_join_wait_ms(args, config);
     let global_running_count = state.worker.active_running_task_count();
     let recursion_depth = child_recursion_depth_from_payload(&task.payload_json);

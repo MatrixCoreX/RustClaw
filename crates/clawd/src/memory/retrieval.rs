@@ -384,7 +384,7 @@ fn retrieve_indexed_memories_with_project_ref(
     }
     let mut merged = by_id.into_values().collect::<Vec<_>>();
     if merged.is_empty() {
-        return Ok(IndexedRecall::default());
+        return Ok(metrics::record(IndexedRecall::default()));
     }
 
     let keywords = super::embedding::tokenize_text(anchor_prompt);
@@ -446,11 +446,7 @@ fn retrieve_indexed_memories_with_project_ref(
                 + recency
                 + success_bonus
                 + trigger_bonus
-                - if row.source_kind != RETRIEVAL_SOURCE_KB_DOC && lowered.contains(&row.id) {
-                    0.18
-                } else {
-                    0.0
-                };
+                - feedback_penalty(&row, &lowered);
             let has_relevance_evidence = has_term_overlap(&row.search_text, &keywords)
                 || vector >= KNOWLEDGE_DOC_VECTOR_MIN_SCORE;
             let project_eligible = project_recall_allowed(
@@ -541,14 +537,14 @@ fn retrieve_indexed_memories_with_project_ref(
         state.policy.memory.fact_card_limit.max(1),
     );
 
-    Ok(IndexedRecall {
+    Ok(metrics::record(IndexedRecall {
         similar_triggers,
         relevant_facts,
         knowledge_docs,
         recent_related_events,
         assistant_results,
         unfinished_goals,
-    })
+    }))
 }
 
 fn scoped_filter_params(
@@ -641,6 +637,14 @@ fn fetch_scoped_candidate_by_id(
     .map_err(Into::into)
 }
 
+fn feedback_penalty(row: &RetrievalRow, lowered: &HashSet<i64>) -> f32 {
+    if row.source_kind != RETRIEVAL_SOURCE_KB_DOC && lowered.contains(&row.id) {
+        0.18
+    } else {
+        0.0
+    }
+}
+
 pub(crate) fn materialize_scoped_vector_neighbors(
     db: &Connection,
     state: &AppState,
@@ -650,6 +654,9 @@ pub(crate) fn materialize_scoped_vector_neighbors(
     let mut recall = IndexedRecall::default();
     let mut knowledge_candidates = Vec::new();
     let mut seen = HashSet::new();
+    let lowered = refinement::lowered_ids(db, &access.principal_id, crate::now_ts_u64() as i64)
+        .unwrap_or_default();
+    let mut ranked = Vec::with_capacity(neighbors.len());
     for neighbor in neighbors {
         let Some(row) = fetch_scoped_candidate_by_id(db, access, neighbor.retrieval_id)? else {
             continue;
@@ -662,11 +669,17 @@ pub(crate) fn materialize_scoped_vector_neighbors(
         ) {
             continue;
         }
-        let score = neighbor.score * 0.75 + row.salience.clamp(0.0, 1.0) * 0.25;
+        let score = neighbor.score * 0.75 + row.salience.clamp(0.0, 1.0) * 0.25
+            - feedback_penalty(&row,&lowered);
+        ranked.push((row,source_label,neighbor.score,score));
+    }
+    // Apply feedback before duplicate suppression and per-bucket truncation.
+    ranked.sort_by(|a,b|b.3.total_cmp(&a.3).then_with(||a.0.id.cmp(&b.0.id)));
+    for (row,source_label,vector_score,score) in ranked {
         let retrieval_hit = retrieval_hit_for_row(
             &row,
             0.0,
-            neighbor.score,
+            vector_score,
             0.0,
             retrieval_authority_score(&row.source_kind),
             score,
@@ -718,8 +731,11 @@ pub(crate) fn materialize_scoped_vector_neighbors(
         knowledge_candidates,
         state.policy.memory.fact_card_limit.max(1),
     );
-    Ok(recall)
+    Ok(metrics::record(recall))
 }
+
+#[path="retrieval_metrics.rs"]
+pub(crate) mod metrics;
 
 fn select_diverse_knowledge_items(
     items: Vec<RetrievedMemoryItem>,

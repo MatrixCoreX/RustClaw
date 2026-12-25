@@ -7,7 +7,8 @@ fn delivery_attention_includes_only_current_owner_and_unresolved_failures() -> r
         delivery_attention_action(Some("channel_delivery_confirmation_required"), "failed"),
         "verify_receipt"
     );
-    let db = rusqlite::Connection::open_in_memory()?;
+    let mut db = rusqlite::Connection::open_in_memory()?;
+    crate::db_init::task_read_indexes::ensure_review_schema(&db)?;
     db.execute_batch(
         "CREATE TABLE tasks(task_id TEXT,channel TEXT,status TEXT,principal_id TEXT,user_key TEXT);
          INSERT INTO tasks VALUES ('mine','wechat','succeeded','owner','key'),
@@ -21,6 +22,41 @@ fn delivery_attention_includes_only_current_owner_and_unresolved_failures() -> r
              ('settled','completed',10,NULL);
          CREATE TABLE scheduled_job_runs(task_id TEXT,updated_at TEXT,result_json TEXT);",
     )?;
+    let mut change = ReviewChange {
+        task_id: "mine".into(),
+        channel: "wechat".into(),
+        updated_at: 11,
+        action: "review_binding".into(),
+        provider_rejected: false,
+        reviewed: true,
+    };
+    assert!(!change_review(&mut db, "other", "key", &change)?);
+    assert!(change_review(&mut db, "owner", "key", &change)?);
+    let read = |db: &rusqlite::Connection| {
+        attention_rows(
+            db,
+            "owner",
+            "key",
+            &DeliveryAttentionQuery::default(),
+            Some("mine"),
+        )
+        .unwrap()
+        .pop()
+        .unwrap()
+        .reviewed
+    };
+    assert!(read(&db));
+    change.reviewed = false;
+    assert!(change_review(&mut db, "owner", "key", &change)?);
+    assert!(!read(&db));
+    change.reviewed = true;
+    assert!(change_review(&mut db, "owner", "key", &change)?);
+    db.execute(
+        "UPDATE channel_terminal_delivery_outbox SET updated_at_ts=13 WHERE task_id='mine'",
+        [],
+    )?;
+    assert!(!read(&db));
+    assert!(!change_review(&mut db, "owner", "key", &change)?);
     let failed = json!({"notification":{"delivery_status":"failed","error_code":"channel.provider.unknown"}}).to_string();
     for task in ["mine", "legacy", "settled"] {
         db.execute(
@@ -50,6 +86,7 @@ fn delivery_attention_includes_only_current_owner_and_unresolved_failures() -> r
 fn delivery_attention_pages_across_equal_times_and_keeps_old_unresolved_items(
 ) -> rusqlite::Result<()> {
     let db = rusqlite::Connection::open_in_memory()?;
+    crate::db_init::task_read_indexes::ensure_review_schema(&db)?;
     db.execute_batch(
         "CREATE TABLE tasks(task_id TEXT,channel TEXT,status TEXT,principal_id TEXT,user_key TEXT);
          CREATE TABLE channel_terminal_delivery_outbox(task_id TEXT,state TEXT,updated_at_ts INTEGER,last_error_code TEXT);

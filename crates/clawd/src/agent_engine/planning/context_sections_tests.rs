@@ -23,12 +23,16 @@ fn projection_keeps_inputs_and_recovers_contracts_on_later_turns() {
     }
     assert!(!first.contains("completed_action_result_reused"));
     assert!(!first.contains("child_result_contract_v1"));
+    assert!(!first.contains("read_only_child_review_v1"));
+    assert!(!first.contains("projection=identity"));
     sections.observations = true;
     sections.child_contract = true;
     sections.handoff = true;
     let restored = sections.project(TEMPLATE);
     assert!(restored.contains("completed_action_result_reused"));
     assert!(restored.contains("child_result_contract_v1"));
+    assert!(restored.contains("projection=identity"));
+    assert!(restored.contains("read_only_child_review_v1"));
     assert!(restored.contains("verified_change_handoff_v1"));
     let incomplete = "keep <!-- context:materialized -->everything";
     assert_eq!(sections.project(incomplete), incomplete);
@@ -72,4 +76,20 @@ fn rejected_pre_dispatch_types_reach_the_parent_without_raw_arguments() {
     prompt.clear();
     append_scope_repair(&mut prompt, &state);
     assert!(prompt.is_empty());
+}
+
+#[test]
+fn initial_binding_does_not_enable_recovery_instructions() {
+    let mut state = LoopState::new();
+    state.round_no = 1;
+    state.conversation_input_revision = 1;
+    state.conversation_execution_epoch = 1;
+    assert!(!Sections::new(&state, None, false, false).observations);
+    state.conversation_input_revision = 2;
+    assert!(Sections::new(&state, None, false, false).observations);
+    state.conversation_input_revision = 1;
+    state
+        .task_observations
+        .push(serde_json::json!({"error_code":"fixture"}));
+    assert!(Sections::new(&state, None, false, false).observations);
 }

@@ -103,6 +103,27 @@ pub(crate) fn upsert_memory_fact_card(
     ts: i64,
 ) -> anyhow::Result<Option<i64>> {
     ensure_memory_fact_schema(db)?;
+    // A correction replaces both the fact and its search projection. This
+    // entry point is also used inside a caller's transaction.
+    db.execute_batch("SAVEPOINT memory_fact_change")?;
+    let result = upsert_fact_inner(db, user_id, chat_id, user_key, fact, ts).and_then(|id| {
+        db.execute_batch("RELEASE memory_fact_change")?;
+        Ok(id)
+    });
+    if result.is_err() {
+        db.execute_batch("ROLLBACK TO memory_fact_change; RELEASE memory_fact_change")?;
+    }
+    result
+}
+
+fn upsert_fact_inner(
+    db: &Connection,
+    user_id: i64,
+    chat_id: i64,
+    user_key: &str,
+    fact: &MemoryFactUpsert<'_>,
+    ts: i64,
+) -> anyhow::Result<Option<i64>> {
     let user_key = user_key.trim();
     let namespace = fact.namespace.trim();
     let fact_text = fact.fact_text.trim();
@@ -141,9 +162,28 @@ pub(crate) fn upsert_memory_fact_card(
         serde_json::to_string(fact.source_memory_ids).unwrap_or_else(|_| json!([]).to_string());
 
     if let Some(conflict) = conflict_group.as_deref() {
+        let newer: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM memory_facts WHERE user_id=?1 AND user_key=?2
+             AND namespace=?3 AND conflict_group=?4 AND status=?5 AND scope_kind=?6
+             AND scope_ref=?7 AND updated_at_ts>?8)",
+            params![
+                user_id,
+                user_key,
+                namespace,
+                conflict,
+                MEMORY_FACT_STATUS_ACTIVE,
+                scope_kind,
+                scope_ref,
+                ts
+            ],
+            |row| row.get(0),
+        )?;
+        if newer {
+            return Ok(None);
+        }
         if let Some(existing_id) = find_active_same_fact(
             db, user_id, user_key, namespace, conflict, fact_text, fact_value, scope_kind,
-            scope_ref,
+            scope_ref, ts,
         )? {
             db.execute(
                 "UPDATE memory_facts
@@ -362,6 +402,7 @@ fn find_active_same_fact(
     fact_value: &str,
     scope_kind: &str,
     scope_ref: &str,
+    ts: i64,
 ) -> anyhow::Result<Option<i64>> {
     db.query_row(
         "SELECT id
@@ -373,6 +414,7 @@ fn find_active_same_fact(
            AND fact_text = ?5
            AND fact_value = ?6
            AND status = ?7 AND scope_kind = ?8 AND scope_ref = ?9
+           AND (expires_at_ts IS NULL OR expires_at_ts > ?10)
          ORDER BY updated_at_ts DESC, id DESC
          LIMIT 1",
         params![
@@ -385,6 +427,7 @@ fn find_active_same_fact(
             MEMORY_FACT_STATUS_ACTIVE,
             scope_kind,
             scope_ref,
+            ts,
         ],
         |row| row.get::<_, i64>(0),
     )

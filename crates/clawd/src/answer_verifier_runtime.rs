@@ -28,7 +28,7 @@ fn render_verifier_inputs(template: &str, inputs: &[(&str, &str)]) -> String {
 }
 
 #[path = "answer_verifier_runtime/child_result_evidence.rs"]
-mod child_result_evidence;
+pub(super) mod child_result_evidence;
 #[path = "answer_verifier_runtime/compacted_machine_ref_gap.rs"]
 mod compacted_machine_ref_gap;
 #[path = "answer_verifier_runtime/delivery_manifest_gap.rs"]

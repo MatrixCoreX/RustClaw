@@ -46,6 +46,13 @@ fn explicit_child_limit_fails_before_enqueue_and_does_not_change_siblings() {
         &super::super::SubagentRuntimeConfig::default(),
     )
     .unwrap();
+    let mut duplicate = args.clone();
+    duplicate["children"][1] = args["children"][0].clone();
+    let repeated = vec![specs[0].clone(), specs[0].clone()];
+    let issues = super::super::child_admission::duplicate_reads(&repeated, &duplicate);
+    assert_eq!(issues[0]["duplicate_of"], 0);
+    duplicate["children"][1]["node_id"] = json!("review");
+    assert!(super::super::child_admission::duplicate_reads(&repeated, &duplicate).is_empty());
     let before = specs[0].budget.max_tokens;
     let issues = prepare(&mut specs, 1_000_000, &args).unwrap_err();
     assert_eq!(issues[0]["path"], "/children/1/budget/max_tokens");

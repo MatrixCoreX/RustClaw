@@ -20,6 +20,9 @@ use answer_verifier_evidence_policy::*;
 #[cfg(test)]
 pub(crate) use answer_verifier_runtime::local_missing_evidence_verifier_gap;
 use answer_verifier_runtime::*;
+pub(crate) use answer_verifier_runtime::child_result_evidence::{
+    attach_child_output_contract, retry_preserves_child_contract,
+};
 pub(crate) use answer_verifier_runtime::{
     bounded_retry_evidence, post_write_content_evidence_missing_before_verifier, repair_sources,
     verify_answer_observe_only, ANSWER_VERIFIER_RETRY_TRACE_MAX_BYTES,

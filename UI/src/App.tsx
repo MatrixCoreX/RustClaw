@@ -83,6 +83,7 @@ import { useAgentConfigRuntime } from "./hooks/useAgentConfigRuntime";
 import { useTaskRuntime } from "./hooks/useTaskRuntime";
 import { StorageGovernancePanel } from "./components/StorageGovernancePanel";
 import { ArtifactRetentionPanel } from "./components/ArtifactRetentionPanel";
+import { OperationsReport } from "./components/OperationsReport";
 import { DeliveryAttentionPanel } from "./components/DeliveryAttentionPanel";
 import { TaskAttentionPanel } from "./components/TaskAttentionPanel";
 import { DeviceOverviewPanel } from "./components/DeviceOverviewPanel";
@@ -2084,6 +2085,9 @@ export default function App() {
                   openTask={openDashboardTask}
                   openTasks={() => setCurrentPage("tasks")}
                 />
+                {isAdminIdentity && activeUiRequestScope && (
+                  <OperationsReport key={activeUiRequestScope} apiFetch={apiFetch} t={t} />
+                )}
                 <DeliveryAttentionPanel
                   key={`delivery-attention-${activeUiRequestScope}`}
                   reviewScope={activeConversationHistoryScope}

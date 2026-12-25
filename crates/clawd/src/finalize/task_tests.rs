@@ -264,6 +264,7 @@ fn bounded_answer_retry_uses_structured_issue_without_verifier_prose() {
     let template =
         include_str!("../../../../prompts/layers/overlays/answer_verifier_retry_prompt.md");
     let prompt = bounded_answer_retry_prompt(
+        None,
         template,
         "en",
         "same_as_user",
@@ -312,6 +313,7 @@ fn sourced_answer_repair_receives_only_its_own_links_and_exact_draft_spans() {
         ..Default::default()
     };
     let out = bounded_answer_retry_prompt(
+        None,
         "__VERIFIER_ISSUE__",
         "en",
         "en",

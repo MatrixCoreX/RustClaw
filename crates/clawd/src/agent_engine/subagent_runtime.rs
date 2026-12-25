@@ -18,6 +18,8 @@ pub(super) const SUBAGENT_STOP_SIGNAL_INVALID_ARGUMENT_CONSTRAINTS: &str =
     "subagent_argument_constraints_invalid";
 pub(super) const SUBAGENT_STOP_SIGNAL_ARGUMENT_REPAIR_EXHAUSTED: &str =
     "subagent_argument_repair_exhausted";
+pub(super) const SUBAGENT_STOP_SIGNAL_CHILD_CAPACITY_SHORTFALL:&str="subagent_child_capacity_shortfall";
+pub(super) const SUBAGENT_STOP_SIGNAL_DUPLICATE_READ: &str = "subagent_duplicate_read";
 pub(super) const SUBAGENT_STOP_SIGNAL_CHILD_TOKEN_SHORTFALL: &str = "subagent_child_token_shortfall";
 pub(super) const SUBAGENT_STOP_SIGNAL_UNSUPPORTED_CONTEXT_BUDGET: &str =
     "subagent_durable_max_context_chars_unsupported";

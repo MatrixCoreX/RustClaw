@@ -20,12 +20,21 @@ impl Sections {
         Self {
             observations: state.round_no > 1
                 || state.last_output.is_some()
-                || !state.task_observations.is_empty()
+                // Boot diagnostics and initial context inventories alone do not
+                // need the instructions for recovering prior execution evidence.
+                || state.task_observations.iter().any(|item| {
+                    item.get("error_code").is_some()
+                        || item.get("model_feedback").is_some()
+                        || item.get("recovery_action").is_some()
+                        || item.get("side_effect_applied").is_some()
+                })
                 || !state.attempt_ledger_entries.is_empty()
                 || !state.executed_step_results.is_empty()
                 || !state.capability_results.is_empty()
                 || !state.round_traces.is_empty()
-                || state.conversation_input_revision > 0,
+                // The first bound input has revision one even before any
+                // action. Only a later revision can represent an amendment.
+                || state.conversation_input_revision > 1,
             child_contract,
             materialized: !envelope.is_some_and(|e| {
                 e.input_materialization == TurnInputMaterialization::RawText
@@ -39,6 +48,9 @@ impl Sections {
         let mut result = template.to_owned();
         for (tag, include) in [
             ("observations", self.observations),
+            ("ledger_help", self.observations),
+            ("execution_review", self.observations),
+            ("delegated_results", self.observations || self.handoff),
             ("child_contract", self.child_contract),
             ("materialized", self.materialized),
             ("handoff", self.handoff),

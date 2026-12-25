@@ -138,6 +138,7 @@ pub(crate) fn collect(state: &crate::AppState) -> StoragePressureHealth {
 
 pub(crate) fn refresh(state: &crate::AppState) -> StoragePressureHealth {
     let snapshot = collect(state);
+    trend::observe(&snapshot);
     state.worker.supervision.observe_storage(snapshot.clone());
     snapshot
 }
@@ -156,6 +157,9 @@ pub(crate) async fn background_write_admitted(state: &crate::AppState) -> bool {
     };
     snapshot.is_some_and(|snapshot| snapshot.write_admission)
 }
+
+#[path = "storage_trend.rs"]
+pub(crate) mod trend;
 
 #[cfg(test)]
 #[path = "storage_pressure_tests.rs"]

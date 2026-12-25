@@ -128,3 +128,72 @@ fn ordinary_tasks_do_not_acquire_child_contract_metadata() {
         output_contract_prompt_block(&route())
     );
 }
+
+#[test]
+fn child_json_shape_survives_verification_and_retry_without_reference_field() {
+    let child = task(
+        json!({"task_role":"subagent_child","child_task_contract":{"result_contract":{
+            "output_format":"machine_json","required_keys":["file","version"],"instruction":"do not forward"
+        }}}),
+    );
+    let j = crate::task_journal::TaskJournal::new("fixture");
+    let answer = json!({"file":"manifest.toml","version":"1.2.3"}).to_string();
+    let contract = output_contract_for_task(&route(), &child, &j, &answer);
+    let parsed: Value = serde_json::from_str(&contract).unwrap();
+    assert!(!contract.contains("do not forward"));
+    assert_eq!(
+        parsed["child_delivery_contract"]["required_keys"],
+        json!(["file", "version"])
+    );
+    assert_eq!(
+        parsed["child_delivery_contract"]["candidate_machine_result_valid"],
+        true
+    );
+    assert!(parsed.get("child_result_evidence_contract").is_none());
+    let retry: Value = serde_json::from_str(&attach_child_output_contract(
+        &child,
+        &j,
+        &answer,
+        "{}".into(),
+    ))
+    .unwrap();
+    assert_eq!(
+        retry["child_delivery_contract"],
+        parsed["child_delivery_contract"]
+    );
+    assert!(retry_preserves_child_contract(&child, &j, &answer));
+    assert!(!retry_preserves_child_contract(&child, &j, "1.2.3"));
+    assert!(!retry_preserves_child_contract(
+        &child,
+        &j,
+        &json!({"version":"1.2.3"}).to_string()
+    ));
+    let ordinary = task(json!({}));
+    assert!(retry_preserves_child_contract(&ordinary, &j, "1.2.3"));
+    assert_eq!(
+        attach_child_output_contract(&ordinary, &j, "1.2.3", "{}".into()),
+        "{}"
+    );
+}
+
+#[test]
+fn a_child_retry_must_preserve_real_evidence_references() {
+    let mut j = crate::task_journal::TaskJournal::new("fixture");
+    j.step_results
+        .push(crate::task_journal::TaskJournalStepTrace::ok(
+            "s",
+            "fixture.read",
+            "observed",
+        ));
+    let refs = |id: &str| json!({"name":"field","evidence_refs":[id]}).to_string();
+    assert!(retry_preserves_child_contract(
+        &child(),
+        &j,
+        &refs("step:s")
+    ));
+    assert!(!retry_preserves_child_contract(
+        &child(),
+        &j,
+        &refs("step:unknown")
+    ));
+}

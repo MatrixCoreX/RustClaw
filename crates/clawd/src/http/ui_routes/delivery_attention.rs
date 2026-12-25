@@ -13,6 +13,11 @@ struct DeliveryAttentionItem {
     updated_at: i64,
     action: &'static str,
     provider_rejected: bool,
+    reviewed: bool,
+    #[serde(skip)]
+    failure: String,
+    #[serde(skip)]
+    delivery_state: String,
 }
 
 fn delivery_attention_action(code: Option<&str>, status: &str) -> &'static str {
@@ -45,11 +50,21 @@ fn collect_delivery_attention(
     user_key: &str,
     cursor: &DeliveryAttentionQuery,
 ) -> rusqlite::Result<Vec<DeliveryAttentionItem>> {
+    attention_rows(db, principal, user_key, cursor, None)
+}
+
+fn attention_rows(
+    db: &rusqlite::Connection,
+    principal: &str,
+    user_key: &str,
+    cursor: &DeliveryAttentionQuery,
+    target: Option<&str>,
+) -> rusqlite::Result<Vec<DeliveryAttentionItem>> {
     let mut query = db.prepare_cached(
         "WITH owned AS (
              SELECT task_id, channel, status FROM tasks
              WHERE (principal_id=?1 OR (principal_id IS NULL AND user_key=?2))
-               AND channel IN ('wechat','whatsapp','telegram','feishu','lark')
+               AND (?6 IS NULL OR task_id=?6) AND channel IN ('wechat','whatsapp','telegram','feishu','lark')
          ), attention AS (
              SELECT t.task_id,t.channel,o.updated_at_ts AS updated_at,o.last_error_code AS error,o.state AS state
              FROM channel_terminal_delivery_outbox o JOIN owned t ON t.task_id=o.task_id
@@ -67,7 +82,11 @@ fn collect_delivery_attention(
                ELSE 0 END
                AND NOT EXISTS (SELECT 1 FROM channel_terminal_delivery_outbox o WHERE o.task_id=t.task_id)
          )
-         SELECT task_id,channel,updated_at,error,state FROM attention
+         SELECT task_id,channel,updated_at,error,state,
+             EXISTS(SELECT 1 FROM task_delivery_reviews r WHERE r.principal_id=?1
+               AND r.task_id=a.task_id AND r.channel=a.channel AND r.delivery_ts=a.updated_at
+               AND r.failure_code=COALESCE(a.error,'') AND r.delivery_state=a.state)
+         FROM attention a
          WHERE ?3 IS NULL OR updated_at < ?3 OR (updated_at = ?3 AND task_id > ?4)
          ORDER BY updated_at DESC,task_id LIMIT ?5",
     )?;
@@ -77,7 +96,8 @@ fn collect_delivery_attention(
             user_key,
             cursor.before_ts,
             cursor.before_task_id,
-            (DELIVERY_ATTENTION_PAGE_SIZE + 1) as i64
+            (DELIVERY_ATTENTION_PAGE_SIZE + 1) as i64,
+            target
         ],
         |row| {
             let error: Option<String> = row.get(3)?;
@@ -88,6 +108,9 @@ fn collect_delivery_attention(
                 updated_at: row.get(2)?,
                 action: delivery_attention_action(error.as_deref(), &status),
                 provider_rejected: error.as_deref() == Some("channel.provider.not_accepted"),
+                reviewed: row.get(5)?,
+                failure: error.unwrap_or_default(),
+                delivery_state: status,
             })
         },
     )?;
@@ -118,7 +141,7 @@ async fn delivery_attention(
             collect_delivery_attention(&db, &identity.principal_id, &identity.user_key, &cursor)?;
         let has_more = items.len() > DELIVERY_ATTENTION_PAGE_SIZE;
         items.truncate(DELIVERY_ATTENTION_PAGE_SIZE);
-        Ok(json!({"schema_version":1,"items":items,"has_more":has_more}))
+        Ok(json!({"schema_version":2,"items":items,"has_more":has_more}))
     })
     .await
     {
@@ -126,6 +149,95 @@ async fn delivery_attention(
         _ => crate::api_err(
             StatusCode::SERVICE_UNAVAILABLE,
             "delivery_attention_unavailable",
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewChange {
+    task_id: String,
+    updated_at: i64,
+    channel: String,
+    action: String,
+    provider_rejected: bool,
+    reviewed: bool,
+}
+
+// Archiving is personal organization. It grants no delivery permission,
+// never updates receipts, and must not mask a newer failure.
+fn change_review(
+    db: &mut rusqlite::Connection,
+    principal: &str,
+    key: &str,
+    request: &ReviewChange,
+) -> rusqlite::Result<bool> {
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let Some(item) = attention_rows(
+        &tx,
+        principal,
+        key,
+        &DeliveryAttentionQuery::default(),
+        Some(&request.task_id),
+    )?
+    .pop() else {
+        return Ok(false);
+    };
+    if item.channel != request.channel
+        || item.updated_at != request.updated_at
+        || item.provider_rejected != request.provider_rejected
+        || item.action != request.action
+    {
+        return Ok(false);
+    }
+    if request.reviewed {
+        tx.execute("INSERT INTO task_delivery_reviews(principal_id,task_id,channel,delivery_ts,failure_code,delivery_state)
+             VALUES (?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(principal_id,task_id) DO UPDATE SET channel=excluded.channel,delivery_ts=excluded.delivery_ts,
+             failure_code=excluded.failure_code,delivery_state=excluded.delivery_state",
+            rusqlite::params![principal,item.task_id,item.channel,item.updated_at,item.failure,item.delivery_state])?;
+        tx.execute("DELETE FROM task_delivery_reviews WHERE principal_id=?1 AND task_id IN
+            (SELECT task_id FROM task_delivery_reviews WHERE principal_id=?1 ORDER BY delivery_ts DESC,task_id LIMIT -1 OFFSET 1024)", [principal])?;
+        if !tx.query_row("SELECT EXISTS(SELECT 1 FROM task_delivery_reviews WHERE principal_id=?1 AND task_id=?2)",
+            (principal,&request.task_id),|r|r.get::<_,bool>(0))? {return Ok(false);}
+    } else {
+        tx.execute(
+            "DELETE FROM task_delivery_reviews WHERE principal_id=?1 AND task_id=?2",
+            (principal, &request.task_id),
+        )?;
+    }
+    tx.commit()?;
+    Ok(true)
+}
+
+async fn review_delivery(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<ReviewChange>,
+) -> (StatusCode, Json<ApiResponse<Value>>) {
+    let identity = match require_ui_identity(&state, &headers) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    if input.task_id.trim().is_empty() || input.task_id.len() > 256 || input.updated_at < 0 {
+        return crate::api_err(StatusCode::BAD_REQUEST, "delivery_review_invalid");
+    }
+    match tokio::task::spawn_blocking(move || -> anyhow::Result<bool> {
+        let mut db = state.core.db.get()?;
+        Ok(change_review(
+            &mut db,
+            &identity.principal_id,
+            &identity.user_key,
+            &input,
+        )?)
+    })
+    .await
+    {
+        Ok(Ok(true)) => crate::api_ok(json!({"saved":true})),
+        Ok(Ok(false)) => crate::api_err(StatusCode::CONFLICT, "delivery_review_stale"),
+        _ => crate::api_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "delivery_review_unavailable",
         ),
     }
 }

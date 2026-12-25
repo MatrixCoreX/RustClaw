@@ -21,6 +21,7 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, reviewScope,
   const [error, setError] = useState(false);
 
   const key = reviewKey(reviewScope);
+  const [saving, setSaving] = useState(false);
   const [showReviewed, setShowReviewed] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const [reviews, setReviews] = useState<string[]>(() => {
@@ -30,12 +31,37 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, reviewScope,
   useEffect(() => {
     function changed(event: StorageEvent) {
       if (event.key === key || event.key === null) setReviews(readReviews(event.newValue));
+      if (event.key === key + ".sync" && event.newValue) {
+        const mark = readReviews(event.newValue);
+        if (mark.length === 2) setItems(items => items?.map(item =>
+          reviewVersion(item) === mark[0] ? {...item, reviewed: mark[1] === "yes"} : item));
+      }
     }
     window.addEventListener("storage", changed);
     return () => window.removeEventListener("storage", changed);
   }, [key]);
-  function mark(item: DeliveryItem, reviewed: boolean) {
-    if (!key || !owns()) return;
+  async function mark(item: DeliveryItem, reviewed: boolean) {
+    if (!key || !owns() || saving || busy) return;
+    if (typeof item.reviewed === "boolean") {
+      setSaving(true);
+      try {
+        const response = await fetchRef.current("/v1/tasks/delivery-attention", {
+          method: "POST", headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({task_id:item.task_id, updated_at:item.updated_at, action:item.action,
+            channel:item.channel, provider_rejected:!!item.provider_rejected, reviewed}),
+        });
+        const result = await readJsonApiResponse<ApiResponse<{saved:boolean}>>(response);
+        if (!response.ok || !result.ok || !result.data?.saved) throw Error("review_not_saved");
+        if (!owns()) return;
+        setItems(items => items?.map(row => reviewVersion(row) === reviewVersion(item) ? {...row,reviewed} : row));
+        setSaveFailed(false);
+        try {
+          localStorage.setItem(key + ".sync",JSON.stringify([reviewVersion(item),reviewed ? "yes" : "no"]));
+        } catch { /* The saved state is authoritative even without cross-tab notifications. */ }
+      } catch { if (owns()) setSaveFailed(true); }
+      finally { if (owns()) setSaving(false); }
+      return;
+    }
     try {
       const next = updateReviews(readReviews(localStorage.getItem(key)), reviewVersion(item), reviewed);
       localStorage.setItem(key, JSON.stringify(next));
@@ -45,7 +71,7 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, reviewScope,
       setSaveFailed(true);
     }
   }
-  const visible = items?.filter(item => reviews.includes(reviewVersion(item)) === showReviewed);
+  const visible = items?.filter(item => (item.reviewed ?? reviews.includes(reviewVersion(item))) === showReviewed);
   useEffect(() => { fetchRef.current = apiFetch; }, [apiFetch]);
   const refresh = useCallback(async (signal?: AbortSignal, after?: DeliveryItem) => {
     if (!owns()) return;
@@ -85,17 +111,19 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, reviewScope,
   return <section className="theme-panel-soft space-y-3 p-4 sm:p-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h3 className="font-semibold">{t("待核对的消息投递", "Message delivery to review")}</h3>
-      <button type="button" onClick={() => void refresh()} disabled={busy || !requestScope}
+      <button type="button" onClick={() => void refresh()} disabled={busy || saving || !requestScope}
         className="theme-secondary-btn px-3 py-2 text-sm">{busy ? t("读取中…", "Loading…") : t("刷新", "Refresh")}</button>
     </div>
     {error && <p role="alert" className="text-sm">{t("暂时无法读取投递记录，请稍后刷新。", "Delivery records are unavailable. Try refreshing shortly.")}</p>}
     {key && (items?.length || reviews.length) ? <div className="flex flex-wrap items-center justify-between gap-2">
-      <p className="text-xs opacity-75">{t("归档只影响当前浏览器，不会补发消息或改变投递结果。", "Archiving only affects this browser. It never resends messages or changes receipts.")}</p>
+      <p className="text-xs opacity-75">{items?.some(item => item.reviewed !== undefined)
+        ? t("归档保存在当前账号下。其他设备刷新后可见，消息不会重发。", "Archived for this account. Refresh other devices to sync. No messages are sent.")
+        : t("归档只影响当前浏览器，不会重发消息。", "Saved in this browser only. No messages are sent.")}</p>
       <button type="button" className="theme-secondary-btn px-3 py-1.5 text-sm" onClick={() => setShowReviewed(!showReviewed)}>
         {showReviewed ? t("返回待核对", "Back to pending") : t("查看已归档", "View archived")}
       </button>
     </div> : null}
-    {saveFailed && <p role="alert" className="text-sm">{t("无法保存归档，请检查浏览器存储权限。", "Could not save. Check browser storage permissions.")}</p>}
+    {saveFailed && <p role="alert" className="text-sm">{t("未能保存，请刷新投递状态后重试。", "Could not save. Refresh delivery status and try again.")}</p>}
     {!error && visible?.length === 0 && <p className="text-sm opacity-70">{hasMore
       ? t("本页没有匹配的记录，可以继续查看更早的投递。", "No matches on this page. Load earlier deliveries to see more.")
       : showReviewed ? t("没有已归档的投递。", "No archived deliveries.") : t("当前没有待核对的投递。", "No deliveries need review.")}</p>}
@@ -111,7 +139,7 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, reviewScope,
             : t("打开任务详情，查看投递状态及可用的补发操作。", "Open the task to see delivery status and available retry actions.")}</p>
         <div className="flex flex-wrap gap-2">
           <button type="button" className="theme-secondary-btn px-3 py-1.5" onClick={() => onViewTask(item.task_id)}>{t("查看任务", "View task")}</button>
-          {key && <button type="button" className="theme-secondary-btn px-3 py-1.5" onClick={() => mark(item, !showReviewed)}>
+          {key && <button type="button" className="theme-secondary-btn px-3 py-1.5" disabled={saving || busy} onClick={() => void mark(item, !showReviewed)}>
             {showReviewed ? t("移回待核对", "Move to pending") : t("已核对，归档", "Reviewed, archive")}
           </button>}
           {item.action === "review_binding" && onReviewBinding && <button type="button" className="theme-secondary-btn px-3 py-1.5" onClick={onReviewBinding}>{t("检查渠道绑定", "Check channel binding")}</button>}
@@ -119,7 +147,7 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, reviewScope,
       </li>)}
     </ul>}
     {hasMore && items && items.length > 0 && <button type="button"
-      className="theme-secondary-btn px-3 py-2 text-sm" disabled={busy || !requestScope}
+      className="theme-secondary-btn px-3 py-2 text-sm" disabled={busy || saving || !requestScope}
       onClick={() => void refresh(undefined, items[items.length - 1])}>
       {t("查看更早的投递", "Show older deliveries")}
     </button>}
