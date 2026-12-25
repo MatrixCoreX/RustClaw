@@ -18,10 +18,18 @@ pub(crate) struct WorkerMonitor {
     pub(crate) restarts: AtomicU64,
     pub(crate) blocking_operations: AtomicUsize,
     pub(crate) last_error_code: Mutex<Option<String>>,
+    failures: Mutex<FailureHistory>,
     last_pulse: Mutex<Instant>,
     last_success: Mutex<Option<Instant>>,
     tick_started: Mutex<Instant>,
     task: Mutex<Option<(String, Instant)>>,
+}
+
+#[derive(Default, Clone, Copy)]
+struct FailureHistory {
+    total: u64,
+    consecutive: u64,
+    last: Option<Instant>,
 }
 
 impl WorkerMonitor {
@@ -37,6 +45,7 @@ impl WorkerMonitor {
             restarts: AtomicU64::new(0),
             blocking_operations: AtomicUsize::new(0),
             last_error_code: Mutex::new(None),
+            failures: Mutex::new(FailureHistory::default()),
             last_pulse: Mutex::new(Instant::now()),
             last_success: Mutex::new(None),
             tick_started: Mutex::new(Instant::now()),
@@ -60,7 +69,16 @@ impl WorkerMonitor {
         *locked(&self.tick_started) = Instant::now();
     }
 
+    pub(crate) fn record_failure(&self, code: &str) {
+        let mut history = locked(&self.failures);
+        history.total = history.total.saturating_add(1);
+        history.consecutive = history.consecutive.saturating_add(1);
+        history.last = Some(Instant::now());
+        *locked(&self.last_error_code) = Some(code.to_owned());
+    }
+
     pub(crate) fn record_success(&self) {
+        locked(&self.failures).consecutive = 0;
         *locked(&self.last_success) = Some(Instant::now());
         *locked(&self.last_error_code) = None;
     }
@@ -191,8 +209,9 @@ impl WorkerSupervision {
         let last_error = locked(&self.recovery_last_error).clone();
         let background_workers = locked(&self.background)
             .iter()
-            .map(
-                |(name, monitor)| claw_core::operations_health::BackgroundWorkerHealth {
+            .map(|(name, monitor)| {
+                let failures = *locked(&monitor.failures);
+                claw_core::operations_health::BackgroundWorkerHealth {
                     name: name.clone(),
                     alive: live(monitor),
                     stalled: monitor.stalled.load(Ordering::Acquire),
@@ -205,8 +224,11 @@ impl WorkerSupervision {
                         .blocking_operations
                         .load(Ordering::Acquire),
                     last_error_code: locked(&monitor.last_error_code).clone(),
-                },
-            )
+                    consecutive_failures: failures.consecutive,
+                    failure_count: failures.total,
+                    last_failure_age_seconds: failures.last.map(|time| time.elapsed().as_secs()),
+                }
+            })
             .collect::<Vec<_>>();
         let state = if configured == 0 {
             "starting"

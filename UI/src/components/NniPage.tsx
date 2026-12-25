@@ -31,6 +31,8 @@ import {
   type NniAssetAccountDialogMode,
 } from "./NniAssetAccountDialog";
 import { NniHistoryTabs, type NniHistoryView } from "./NniHistoryTabs";
+import { nniWorkerNotices } from "../lib/nni-worker-notices";
+import type { BackgroundTickHealth } from "../types/api";
 import { NniNetworkDeviceStats } from "./NniNetworkDeviceStats";
 import { NniPublicKeyDisplay } from "./NniPublicKeyDisplay";
 import { NniRewardsPanel } from "./NniRewardsPanel";
@@ -60,6 +62,7 @@ type UiLanguage = "zh" | "en";
 type Translate = (zh: string, en: string) => string;
 
 export interface NniPageProps {
+  backgroundWorkers?: BackgroundTickHealth[];
   lang: UiLanguage;
   t: Translate;
   nniStatus: NniDeviceStatusResponse | null;
@@ -170,6 +173,7 @@ export function shouldOfferNniOwnerRecovery(
 }
 
 export function NniPage({
+  backgroundWorkers,
   lang,
   t,
   nniStatus,
@@ -490,6 +494,10 @@ export function NniPage({
           </div>
         </div>
       </section>
+
+      {nniJoined && nniWorkerNotices(backgroundWorkers, t).map(({ name, text }) => (
+        <p key={name} role="status" className="theme-panel-soft px-4 py-3 text-sm">{text}</p>
+      ))}
 
       {nniAssetOwnerPubkey || nniOwnerKeyPair || !nniJoined ? (
         <section className="theme-panel-soft p-5">

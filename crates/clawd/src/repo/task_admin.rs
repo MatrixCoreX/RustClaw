@@ -724,13 +724,8 @@ pub(crate) fn reconcile_cancelled_task_settlements(
         .get()
         .map_err(|error| anyhow::anyhow!("db pool: {error}"))?;
     let task_ids = {
-        let mut statement = db.prepare(
-            "SELECT task_id FROM tasks
-             WHERE status = 'canceled'
-               AND json_valid(result_json)
-               AND json_extract(result_json, '$.task_lifecycle.state') = 'cancel_requested'
-             ORDER BY updated_at ASC LIMIT ?1",
-        )?;
+        let mut statement =
+            db.prepare_cached(&crate::db_init::task_read_indexes::pending_cancellations())?;
         let rows = statement
             .query_map(params![limit.clamp(1, 256)], |row| row.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;

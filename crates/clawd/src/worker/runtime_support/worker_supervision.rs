@@ -115,11 +115,7 @@ where
                 Ok(Err(error)) => {
                     failures = failures.saturating_add(1);
                     let detail = tick_error_detail(&error);
-                    *monitor
-                        .last_error_code
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(detail.error_code.into());
+                    monitor.record_failure(detail.error_code);
                     monitor.alive.store(false, Ordering::Release);
                     tracing::error!(
                         event = "worker_tick_failed",
@@ -134,17 +130,11 @@ where
                 Err(error) => {
                     failures = failures.saturating_add(1);
                     monitor.restarts.fetch_add(1, Ordering::AcqRel);
-                    *monitor
-                        .last_error_code
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(
-                        if error.is_panic() {
-                            "background_tick_panicked"
-                        } else {
-                            "background_tick_cancelled"
-                        }
-                        .into(),
-                    );
+                    monitor.record_failure(if error.is_panic() {
+                        "background_tick_panicked"
+                    } else {
+                        "background_tick_cancelled"
+                    });
                     monitor.alive.store(false, Ordering::Release);
                     tracing::warn!(
                         event = "worker_tick_restarting",

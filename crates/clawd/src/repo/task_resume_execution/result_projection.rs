@@ -972,6 +972,7 @@ fn record_claimed_paused_checkpoint_resume_terminal_projection_internal(
         executor_action,
         executor_result_status,
     );
+    compact_terminal_journals(projection_obj, result_obj);
     result_obj.insert(
         "task_lifecycle".to_string(),
         serde_json::json!({
@@ -1083,6 +1084,26 @@ fn record_claimed_paused_checkpoint_resume_terminal_projection_internal(
     }
     Ok(changed > 0)
 }
+
+// Compact only the completed projection. In-flight replay and nonidentical
+// journals retain all of their evidence, including any earlier workflow data.
+fn compact_terminal_journals(projection: &mut Map<String, Value>, result: &Map<String, Value>) {
+    let Some(journal) = result.get("task_journal").filter(|j| j.is_object()) else {
+        return;
+    };
+    for field in ["failure_result_json", "final_result_json"] {
+        if let Some(nested) = projection.get_mut(field).and_then(Value::as_object_mut) {
+            if nested.get("task_journal") == Some(journal) && !nested.contains_key("task_journal_ref") {
+                nested.remove("task_journal");
+                nested.insert("task_journal_ref".into(), serde_json::json!("/task_journal"));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "terminal_compaction_tests.rs"]
+mod terminal_compaction_tests;
 
 fn preserve_task_journal_for_terminal_projection(
     terminal_result: &mut Map<String, Value>,

@@ -66,7 +66,18 @@ export interface NniAssetTransferHistoryResponse {
   node_url?: string;
 }
 
+export interface BackgroundTickHealth {
+  name: string;
+  alive: boolean;
+  stalled: boolean;
+  last_success_age_seconds?: number | null;
+  last_failure_age_seconds?: number | null;
+  consecutive_failures?: number;
+  failure_count?: number;
+}
+
 export interface HealthResponse {
+  worker_supervision?: { background_workers?: BackgroundTickHealth[] };
   storage_pressure?: {
     state: "normal" | "warning" | "critical" | "unavailable";
     write_admission: boolean;

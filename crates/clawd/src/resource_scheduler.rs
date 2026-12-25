@@ -1147,14 +1147,19 @@ pub(crate) fn spawn_resource_pressure_monitor(state: crate::AppState) {
                     let workspace_root = state.skill_rt.workspace_root.clone();
                     let storage_state = state.clone();
                     let process_sample = tokio::task::spawn_blocking(move || {
-                        crate::runtime::storage_pressure::refresh(&storage_state);
-                        crate::runtime_process_memory::collect_runtime_process_memory(
+                        let storage = crate::runtime::storage_pressure::refresh(&storage_state);
+                        let sampled = storage.volumes.iter().all(|v| v.error_code.is_none());
+                        let process = crate::runtime_process_memory::collect_runtime_process_memory(
                             &workspace_root,
-                        )
+                        );
+                        (sampled, process)
                     })
                     .await;
                     match process_sample {
-                        Ok(Ok(sample)) => {
+                        Ok((sampled, Ok(sample))) => {
+                            if sampled {
+                                crate::worker::runtime_support::background_tick_succeeded();
+                            }
                             let process_status = state
                                 .skill_rt
                                 .skill_concurrency_gates
@@ -1165,7 +1170,7 @@ pub(crate) fn spawn_resource_pressure_monitor(state: crate::AppState) {
                                 );
                             status.runtime_process_memory = Some(process_status);
                         }
-                        Ok(Err(error_code)) => {
+                        Ok((_, Err(error_code))) => {
                             tracing::debug!(
                                 error_code,
                                 "runtime_process_memory_sample_unavailable"

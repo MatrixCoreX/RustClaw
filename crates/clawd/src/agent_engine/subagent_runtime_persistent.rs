@@ -13,6 +13,9 @@ use crate::child_task_contract::{
 use crate::repo::child_tasks::{enqueue_child_task_specs, ChildTaskParentContext};
 use crate::{AppState, ClaimedTask};
 
+#[path = "child_token_plan.rs"]
+mod child_token_plan;
+
 #[path = "subagent_argument_repair.rs"]
 mod argument_repair;
 
@@ -314,6 +317,30 @@ fn schedule_child_task_specs(
         })?;
     if let Some(slice) = loop_state.task_budget_slice.as_mut() {
         slice.cumulative_budget_tokens = slice.cumulative_budget_tokens.max(own_charge);
+    }
+    if let Some(slice) = &loop_state.task_budget_slice {
+        let available = slice.remaining_units().tokens;
+        if let Err(issues) = child_token_plan::prepare(&mut specs, available, args) {
+            let shortfall = super::SUBAGENT_STOP_SIGNAL_CHILD_TOKEN_SHORTFALL;
+            let exhausted = argument_repair::repeated(loop_state, &issues, shortfall);
+            let signal = if exhausted {
+                super::SUBAGENT_STOP_SIGNAL_ARGUMENT_REPAIR_EXHAUSTED
+            } else {
+                shortfall
+            };
+            record_persistent_schedule_error(loop_state, global_step, step_in_round, signal, None);
+            loop_state.task_observations.push(json!({
+                "schema_version":1, "owner_layer":"subagent_runtime", "status":"rejected",
+                "error_code":signal, "message_key":"subagent.admission_rejected",
+                "field_issues":issues, "available_tokens":available, "failure_phase":"pre_dispatch",
+                "side_effect_applied":false, "provider_called":false, "retryable":!exhausted,
+                "input_revision":loop_state.conversation_input_revision,
+                "recovery_action":if exhausted {"stop"} else {"replan_arguments"},
+                "repeat_identical_request":false,
+                "global_step":global_step, "step_in_round":step_in_round, "round_no":loop_state.round_no
+            }));
+            return Err(signal);
+        }
     }
     let allocation_ids = allocate_persistent_child_budgets(loop_state, &mut specs)?;
     let write_enabled = specs

@@ -709,6 +709,7 @@ pub(crate) fn seeded_agent_loop_terminal_dispatch_result_payload(
                         .as_deref()
                         .is_some_and(|value| !value.trim().is_empty()),
                 );
+                attach_failure_detail(&mut payload, answer.error_text.as_deref(), "answer");
                 payload.as_object_mut()?.insert(
                     "failure_result_json".to_string(),
                     ask_reply_final_result_json(answer),
@@ -754,13 +755,58 @@ pub(crate) fn seeded_agent_loop_terminal_dispatch_result_payload(
             obj.insert("final_result_json".to_string(), final_result_json);
             Some(payload)
         }
-        Err(_) => Some(seeded_agent_loop_failure_payload(
-            claimed,
-            "seeded_loop_runtime_error",
-            "clawd.task.seeded_loop_runtime_error",
-            true,
-        )),
+        Err(error) => {
+            let mut payload = seeded_agent_loop_failure_payload(
+                claimed,
+                "seeded_loop_runtime_error",
+                "clawd.task.seeded_loop_runtime_error",
+                true,
+            );
+            attach_failure_detail(&mut payload, Some(&error), "execution");
+            Some(payload)
+        }
     }
+}
+
+// This is diagnostic evidence only. Retry authorization and the terminal state
+// remain with the dispatcher. Never persist arbitrary provider text or extra fields.
+fn attach_failure_detail(payload: &mut Value, error: Option<&str>, phase: &'static str) {
+    let record = error
+        .filter(|s| s.len() <= 65536)
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .unwrap_or_default();
+    let mut detail = json!({"schema_version":1,"phase":phase});
+    if let Some(code) = record.get("error_code").and_then(Value::as_str) {
+        let category = match code {
+            "administrator_token_budget_exhausted"
+            | "model_output_policy_limit"
+            | "task_budget_ledger_unavailable" => Some("budget"),
+            "provider_window_exhausted"
+            | "provider_retryable_response"
+            | "provider_quota_exhausted"
+            | "provider_rate_limited" => Some("provider"),
+            "worker_lease_lost" | "tool_timeout_without_async_resume" | "confirmation_timeout" => {
+                Some("execution")
+            }
+            "verifier_unrecoverable" | "schema_validation_failed" => Some("verification"),
+            _ => None,
+        };
+        if let Some(category) = category {
+            detail["category"] = json!(category);
+            detail["source_error_code"] = json!(code);
+            if let Some(retryable) = record.get("retryable").and_then(Value::as_bool) {
+                detail["source_retryable"] = json!(retryable);
+            }
+            for field in ["remaining_tokens", "required_token_bound"] {
+                if category == "budget" {
+                    if let Some(count) = record.get(field).and_then(Value::as_u64) {
+                        detail[field] = json!(count);
+                    }
+                }
+            }
+        }
+    }
+    payload["failure_detail"] = detail;
 }
 
 pub(super) fn seeded_terminal_journal_record(

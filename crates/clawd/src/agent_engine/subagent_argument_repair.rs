@@ -9,6 +9,14 @@ pub(super) fn exhausted(state: &LoopState, issues: &[Value]) -> bool {
     {
         return false;
     }
+    repeated(
+        state,
+        issues,
+        super::super::SUBAGENT_STOP_SIGNAL_INVALID_ARGUMENT_CONSTRAINTS,
+    )
+}
+
+pub(super) fn repeated(state: &LoopState, issues: &[Value], code: &str) -> bool {
     let mut failures = state.executed_step_results.iter().rev();
     (0..2).all(|_| {
         let Some(step) = failures.next() else {
@@ -25,8 +33,7 @@ pub(super) fn exhausted(state: &LoopState, issues: &[Value]) -> bool {
             return false;
         };
         previous["owner_layer"] == "subagent_runtime"
-            && previous["error_code"]
-                == super::super::SUBAGENT_STOP_SIGNAL_INVALID_ARGUMENT_CONSTRAINTS
+            && previous["error_code"] == code
             && previous["failure_phase"] == "pre_dispatch"
             && previous["input_revision"].as_u64() == Some(state.conversation_input_revision)
             && previous["field_issues"].as_array().map(Vec::as_slice) == Some(issues)

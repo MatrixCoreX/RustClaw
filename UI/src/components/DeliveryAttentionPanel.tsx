@@ -3,17 +3,13 @@ import { useRequestOwner } from "../hooks/useRequestOwner";
 import { readJsonApiResponse } from "../lib/api-response";
 import type { ApiResponse } from "../types/api";
 
-type DeliveryItem = {
-  task_id: string;
-  channel: string;
-  updated_at: number;
-  action: "review_binding" | "verify_receipt" | "review_result";
-};
+import { readReviews, reviewKey, reviewVersion, updateReviews, type DeliveryItem } from "../lib/delivery-review";
 
-export function DeliveryAttentionPanel({ t, apiFetch, requestScope, onViewTask, onReviewBinding }: {
+export function DeliveryAttentionPanel({ t, apiFetch, requestScope, reviewScope, onViewTask, onReviewBinding }: {
   t: (zh: string, en: string) => string;
   apiFetch: (path: string, init?: RequestInit) => Promise<Response>;
   requestScope: string;
+  reviewScope: string;
   onViewTask: (taskId: string) => void;
   onReviewBinding?: () => void;
 }) {
@@ -24,6 +20,32 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, onViewTask, 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
 
+  const key = reviewKey(reviewScope);
+  const [showReviewed, setShowReviewed] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [reviews, setReviews] = useState<string[]>(() => {
+    try { return key ? readReviews(localStorage.getItem(key)) : []; }
+    catch { return []; }
+  });
+  useEffect(() => {
+    function changed(event: StorageEvent) {
+      if (event.key === key || event.key === null) setReviews(readReviews(event.newValue));
+    }
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, [key]);
+  function mark(item: DeliveryItem, reviewed: boolean) {
+    if (!key || !owns()) return;
+    try {
+      const next = updateReviews(readReviews(localStorage.getItem(key)), reviewVersion(item), reviewed);
+      localStorage.setItem(key, JSON.stringify(next));
+      setReviews(next);
+      setSaveFailed(false);
+    } catch {
+      setSaveFailed(true);
+    }
+  }
+  const visible = items?.filter(item => reviews.includes(reviewVersion(item)) === showReviewed);
   useEffect(() => { fetchRef.current = apiFetch; }, [apiFetch]);
   const refresh = useCallback(async (signal?: AbortSignal, after?: DeliveryItem) => {
     if (!owns()) return;
@@ -67,17 +89,31 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, onViewTask, 
         className="theme-secondary-btn px-3 py-2 text-sm">{busy ? t("读取中…", "Loading…") : t("刷新", "Refresh")}</button>
     </div>
     {error && <p role="alert" className="text-sm">{t("暂时无法读取投递记录，请稍后刷新。", "Delivery records are unavailable. Try refreshing shortly.")}</p>}
-    {!error && items?.length === 0 && <p className="text-sm opacity-70">{t("当前没有待核对的投递。", "No deliveries need review.")}</p>}
-    {items && items.length > 0 && <ul className="divide-y divide-current/10">
-      {items.map(item => <li key={item.task_id} className="space-y-2 py-3 text-sm">
+    {key && (items?.length || reviews.length) ? <div className="flex flex-wrap items-center justify-between gap-2">
+      <p className="text-xs opacity-75">{t("归档只影响当前浏览器，不会补发消息或改变投递结果。", "Archiving only affects this browser. It never resends messages or changes receipts.")}</p>
+      <button type="button" className="theme-secondary-btn px-3 py-1.5 text-sm" onClick={() => setShowReviewed(!showReviewed)}>
+        {showReviewed ? t("返回待核对", "Back to pending") : t("查看已归档", "View archived")}
+      </button>
+    </div> : null}
+    {saveFailed && <p role="alert" className="text-sm">{t("无法保存归档，请检查浏览器存储权限。", "Could not save. Check browser storage permissions.")}</p>}
+    {!error && visible?.length === 0 && <p className="text-sm opacity-70">{hasMore
+      ? t("本页没有匹配的记录，可以继续查看更早的投递。", "No matches on this page. Load earlier deliveries to see more.")
+      : showReviewed ? t("没有已归档的投递。", "No archived deliveries.") : t("当前没有待核对的投递。", "No deliveries need review.")}</p>}
+    {visible && visible.length > 0 && <ul className="divide-y divide-current/10">
+      {visible.map(item => <li key={item.task_id} className="space-y-2 py-3 text-sm">
         <p className="font-medium">{item.channel === "wechat" ? t("微信", "WeChat") : item.channel} · {new Date(item.updated_at * 1000).toLocaleString()}</p>
-        <p className="opacity-75">{item.action === "review_binding"
+        <p className="opacity-75">{item.provider_rejected
+          ? t("渠道未接收这条消息。请打开任务查看结果及可用操作。", "The channel did not accept this message. Open the task for results and available actions.")
+          : item.action === "review_binding"
           ? t("投递遇到渠道绑定问题。请核对收件账户，处理后再查看结果。", "A channel binding blocked delivery. Check the recipient account before reviewing the result.")
           : item.action === "verify_receipt"
             ? t("渠道未确认送达。请先检查原对话，再决定是否补发。", "Delivery is unconfirmed. Check the original conversation before deciding to retry.")
             : t("打开任务详情，查看投递状态及可用的补发操作。", "Open the task to see delivery status and available retry actions.")}</p>
         <div className="flex flex-wrap gap-2">
           <button type="button" className="theme-secondary-btn px-3 py-1.5" onClick={() => onViewTask(item.task_id)}>{t("查看任务", "View task")}</button>
+          {key && <button type="button" className="theme-secondary-btn px-3 py-1.5" onClick={() => mark(item, !showReviewed)}>
+            {showReviewed ? t("移回待核对", "Move to pending") : t("已核对，归档", "Reviewed, archive")}
+          </button>}
           {item.action === "review_binding" && onReviewBinding && <button type="button" className="theme-secondary-btn px-3 py-1.5" onClick={onReviewBinding}>{t("检查渠道绑定", "Check channel binding")}</button>}
         </div>
       </li>)}

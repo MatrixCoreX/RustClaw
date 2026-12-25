@@ -18,6 +18,16 @@ pub(crate) fn transcript_candidate_filter() -> String {
     )
 }
 
+// The idle delivery loop must never decode already settled results. Keep this
+// predicate identical in the partial index and reader, even for legacy rows.
+const CANCEL_PENDING: &str = "status = 'canceled' AND
+    CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.task_lifecycle.state')
+    END = 'cancel_requested'";
+
+pub(crate) fn pending_cancellations() -> String {
+    format!("SELECT task_id FROM tasks WHERE {CANCEL_PENDING} ORDER BY updated_at, task_id LIMIT ?1")
+}
+
 pub(crate) fn ensure_schema(db: &Connection) -> rusqlite::Result<()> {
     let transcript_filter = transcript_candidate_filter();
     db.execute_batch(&format!(
@@ -27,7 +37,9 @@ pub(crate) fn ensure_schema(db: &Connection) -> rusqlite::Result<()> {
            ON tasks(principal_id, CAST(COALESCE(NULLIF(created_at, ''), '0') AS INTEGER) DESC, task_id DESC)
            WHERE kind = 'ask';
          CREATE INDEX IF NOT EXISTS idx_tasks_transcript_history
-           ON tasks(principal_id) WHERE {transcript_filter};"
+           ON tasks(principal_id) WHERE {transcript_filter};
+         CREATE INDEX IF NOT EXISTS idx_tasks_cancel_pending
+           ON tasks(status, updated_at, task_id) WHERE {CANCEL_PENDING};"
     ))
 }
 

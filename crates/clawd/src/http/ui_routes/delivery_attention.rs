@@ -12,6 +12,7 @@ struct DeliveryAttentionItem {
     channel: String,
     updated_at: i64,
     action: &'static str,
+    provider_rejected: bool,
 }
 
 fn delivery_attention_action(code: Option<&str>, status: &str) -> &'static str {
@@ -86,6 +87,7 @@ fn collect_delivery_attention(
                 channel: row.get(1)?,
                 updated_at: row.get(2)?,
                 action: delivery_attention_action(error.as_deref(), &status),
+                provider_rejected: error.as_deref() == Some("channel.provider.not_accepted"),
             })
         },
     )?;

@@ -2086,6 +2086,7 @@ export default function App() {
                 />
                 <DeliveryAttentionPanel
                   key={`delivery-attention-${activeUiRequestScope}`}
+                  reviewScope={activeConversationHistoryScope}
                   t={t}
                   apiFetch={apiFetch}
                   requestScope={activeUiRequestScope}
@@ -2256,6 +2257,7 @@ export default function App() {
               key={activeUiRequestScope}
               lang={lang}
               t={t}
+              backgroundWorkers={health?.worker_supervision?.background_workers}
               nniStatus={nniStatus}
               nniStatusLoading={nniStatusLoading}
               nniStatusError={nniStatusError}

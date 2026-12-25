@@ -31,4 +31,10 @@ pub struct BackgroundWorkerHealth {
     pub last_success_age_seconds: Option<u64>,
     pub in_flight_blocking_operations: usize,
     pub last_error_code: Option<String>,
+    #[serde(default)]
+    pub consecutive_failures: u64,
+    #[serde(default)]
+    pub failure_count: u64,
+    #[serde(default)]
+    pub last_failure_age_seconds: Option<u64>,
 }

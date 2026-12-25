@@ -26,6 +26,17 @@ impl std::fmt::Debug for ModelAdmission {
             .finish()
     }
 }
+const REQUEST_FRAMING: u64 = 8192;
+const DEFAULT_MINIMUM_OUTPUT: u64 = 256;
+
+/// Shared first-turn lower bound. The actual provider request is checked
+/// again once the planner, tools and conversation have been serialized.
+pub(crate) fn first_turn_reserve(known_input_bytes: u64) -> u64 {
+    known_input_bytes
+        .saturating_add(REQUEST_FRAMING)
+        .saturating_add(DEFAULT_MINIMUM_OUTPUT)
+}
+
 pub(crate) fn prepare(
     state: &AppState,
     task: &ClaimedTask,
@@ -42,7 +53,7 @@ pub(crate) fn prepare(
         .min(policy.hard_ceilings.total_tokens);
     // UTF-8 bytes bound text-token use conservatively; reserve framing/tool wrapper overhead too.
     // This is admission evidence, never fabricated provider usage.
-    let input_bound = (serialized_input.len() as u64).saturating_add(8192);
+    let input_bound = (serialized_input.len() as u64).saturating_add(REQUEST_FRAMING);
     let stage_cap = policy.model_output.stage_tokens(label);
     let output_cap = hints.max_tokens.unwrap_or(stage_cap).max(1);
     let admission = Arc::new(ModelAdmission {
@@ -81,7 +92,7 @@ pub(crate) fn prepare(
     }
     available
         .checked_sub(input_bound)
-        .filter(|n| *n >= admission.minimum_output.unwrap_or(256))
+        .filter(|n| *n >= admission.minimum_output.unwrap_or(DEFAULT_MINIMUM_OUTPUT))
         .ok_or_else(|| admission.denied(available))?;
     hints.max_tokens = Some(output_cap);
     hints.structured_verification = false;
@@ -100,7 +111,7 @@ impl ModelAdmission {
         json!({"schema_version":1,"owner_layer":"task_budget","status":"failed","error_code":ERROR,
             "message_key":"clawd.task.budget_exhausted","reason_code":"pre_call_token_reservation_unavailable",
             "retryable":false,"provider_called":false,"remaining_tokens":available,
-            "required_token_bound":self.input_bound.saturating_add(self.minimum_output.unwrap_or(256)),
+            "required_token_bound":self.input_bound.saturating_add(self.minimum_output.unwrap_or(DEFAULT_MINIMUM_OUTPUT)),
             "minimum_output_tokens":self.minimum_output,"input_bound_is_conservative":true}).to_string()
     }
 
@@ -134,7 +145,7 @@ impl ModelAdmission {
             self.remaining(&tx, cost.input_tokens.saturating_add(cost.output_tokens))?;
         let output = remaining
             .checked_sub(self.input_bound)
-            .filter(|n| *n >= self.minimum_output.unwrap_or(256))
+            .filter(|n| *n >= self.minimum_output.unwrap_or(DEFAULT_MINIMUM_OUTPUT))
             .ok_or_else(|| self.denied(remaining))?
             .min(self.output_cap);
         hints.max_tokens = Some(output);

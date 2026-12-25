@@ -737,3 +737,37 @@ fn checkpoint_finalize_dispatch_result_projects_structured_observation_answer() 
     assert!(answer_payload.get("text").is_none());
     assert!(answer_payload.get("error_text").is_none());
 }
+
+#[test]
+fn seeded_failure_preserves_safe_diagnostics_without_private_details() {
+    let dispatch = |raw: String| {
+        super::dispatch_result::seeded_agent_loop_terminal_dispatch_result_payload(
+            &seeded_claimed_dispatch(),
+            Err(raw),
+        )
+        .unwrap()
+    };
+    let failure = dispatch(
+        json!({"error_code":"administrator_token_budget_exhausted",
+        "retryable":false,"remaining_tokens":8000,"required_token_bound":56423,
+        "error_text":"private-input","provider_url":"private-address"})
+        .to_string(),
+    );
+    let detail = &failure["failure_detail"];
+    assert_eq!(failure["error_code"], "seeded_loop_runtime_error");
+    assert_eq!(detail["category"], "budget");
+    assert_eq!(detail["required_token_bound"], 56423);
+    assert_eq!(detail["source_retryable"], false);
+    assert!(!failure.to_string().contains("private-"));
+    for raw in [
+        "private-input",
+        r#"{"error_code":"private-input","retryable":true}"#,
+    ] {
+        let failure = dispatch(raw.into());
+        assert!(!failure.to_string().contains("private-input"));
+        assert_eq!(
+            failure["failure_detail"],
+            json!({"schema_version":1,"phase":"execution"})
+        );
+    }
+}
