@@ -40,7 +40,7 @@ mod subagent_runtime_model;
 #[path = "subagent_runtime_persistent.rs"]
 mod subagent_runtime_persistent;
 
-pub(super) use subagent_runtime_persistent::resume_child_graph_before_planner;
+pub(super) use subagent_runtime_persistent::{resume_child_graph_before_planner,defer_until_join};
 
 use subagent_runtime_context::{
     context_evidence_action, context_evidence_combined_excerpt,

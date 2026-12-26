@@ -10,13 +10,13 @@ use crate::agent_runtime_contract::SubagentRoleDefinition;
 use crate::child_task_contract::{
     ChildTaskBudget, ChildTaskMergePolicy, ChildTaskPermissionProfile, ChildTaskSpec,
 };
-use crate::repo::child_tasks::{enqueue_child_task_specs, ChildTaskParentContext};
+use crate::repo::child_tasks::{enqueue_with_join, ChildTaskParentContext};
 use crate::{AppState, ClaimedTask};
 
-#[path = "child_token_plan.rs"]
-mod child_token_plan;
 #[path = "child_admission.rs"]
 mod child_admission;
+#[path = "child_token_plan.rs"]
+mod child_token_plan;
 
 #[path = "subagent_argument_repair.rs"]
 mod argument_repair;
@@ -35,12 +35,32 @@ pub(in crate::agent_engine) fn resume_child_graph_before_planner(
     task: &ClaimedTask,
     loop_state: &mut LoopState,
 ) -> Result<Option<&'static str>, String> {
-    let config = super::load_subagent_runtime_config(state);
-    let step = super::super::skill_execution::resumed_subagent_step_number(loop_state);
-    let Some(outcome) =
+    let mut config = super::load_subagent_runtime_config(state);
+    let mut step = super::super::skill_execution::resumed_subagent_step_number(loop_state);
+    let recovered = if task.claim_attempt > 1 || loop_state.task_checkpoint.is_some() {
+        let db = state.core.db.get().map_err(|e| e.to_string())?;
+        crate::repo::child_tasks::background_join(&db, &task.task_id).map_err(|e| e.to_string())?
+    } else {
+        None
+    };
+    let outcome = if let Some((stored_step, ms)) = recovered {
+        // The graph and this reference commit before the parent can run another
+        // read. A crash before checkpoint publication must still join it.
+        if loop_state.background_reviewed {
+            return Ok(None);
+        }
+        step = stored_step;
+        config.join_wait_ms = ms;
+        Some(
+            resume::reuse_existing_parent_child_graph(state, task, loop_state, step, 1, &config)
+                .map_err(str::to_string)?
+                .ok_or("child_background_graph_missing")?,
+        )
+    } else {
         resume::reuse_checkpoint_child_graph(state, task, loop_state, step, 1, &config)
             .map_err(str::to_string)?
-    else {
+    };
+    let Some(outcome) = outcome else {
         return Ok(None);
     };
     if outcome == resume::CheckpointChildGraphOutcome::Waiting {
@@ -57,6 +77,7 @@ pub(in crate::agent_engine) fn resume_child_graph_before_planner(
         blocked.then_some(super::SUBAGENT_STOP_SIGNAL_REQUIRED_CHILD_FAILED),
         "checkpoint_child_graph_refresh",
     )?;
+    loop_state.background_reviewed = recovered.is_some() && !blocked;
     loop_state.total_steps_executed = loop_state.total_steps_executed.max(step);
     loop_state.last_stop_signal =
         blocked.then(|| super::SUBAGENT_STOP_SIGNAL_REQUIRED_CHILD_FAILED.to_string());
@@ -304,18 +325,29 @@ fn schedule_child_task_specs(
         );
         return Err(super::SUBAGENT_STOP_SIGNAL_CAPABILITY_POLICY_REJECTED);
     }
-    let mut issues = child_admission::duplicate_reads(&specs,args);
+    let mut issues = child_admission::duplicate_reads(&specs, args);
     let mut code = super::SUBAGENT_STOP_SIGNAL_DUPLICATE_READ;
     if issues.is_empty() {
-        if let Some(slice)=&loop_state.task_budget_slice {
-            let timed=specs.iter().filter(|s|s.budget.runtime_deadline_ms.is_some()).count();
-            issues=child_admission::capacity(specs.len() as u64,timed as u64,&slice.remaining_units());
-            code=super::SUBAGENT_STOP_SIGNAL_CHILD_CAPACITY_SHORTFALL;
+        if let Some(slice) = &loop_state.task_budget_slice {
+            let timed = specs
+                .iter()
+                .filter(|s| s.budget.runtime_deadline_ms.is_some())
+                .count();
+            issues = child_admission::capacity(
+                specs.len() as u64,
+                timed as u64,
+                &slice.remaining_units(),
+            );
+            code = super::SUBAGENT_STOP_SIGNAL_CHILD_CAPACITY_SHORTFALL;
         }
     }
     if !issues.is_empty() {
         let exhausted = argument_repair::repeated(loop_state, &issues, code);
-        let signal = if exhausted { super::SUBAGENT_STOP_SIGNAL_ARGUMENT_REPAIR_EXHAUSTED } else { code };
+        let signal = if exhausted {
+            super::SUBAGENT_STOP_SIGNAL_ARGUMENT_REPAIR_EXHAUSTED
+        } else {
+            code
+        };
         record_persistent_schedule_error(loop_state, global_step, step_in_round, signal, None);
         loop_state.task_observations.push(json!({
             "schema_version":1,"owner_layer":"subagent_runtime","status":"rejected",
@@ -373,8 +405,14 @@ fn schedule_child_task_specs(
         .any(|spec| spec.permission_profile == ChildTaskPermissionProfile::LocalWorktree);
     let parent = child_parent_context(state, task);
     let requested_parallel = persistent_max_parallel(args, config);
-    let pressure = state.skill_rt.skill_concurrency_gates.resource_broker().pressure_state();
-    let cooling = state.task_llm_providers(task).first()
+    let pressure = state
+        .skill_rt
+        .skill_concurrency_gates
+        .resource_broker()
+        .pressure_state();
+    let cooling = state
+        .task_llm_providers(task)
+        .first()
         .is_some_and(|p| p.breaker.snapshot().remaining_cooldown_ms > 0);
     let max_parallel = child_admission::parallelism(requested_parallel, pressure, cooling);
     if max_parallel < requested_parallel {
@@ -387,13 +425,19 @@ fn schedule_child_task_specs(
     let join_wait_ms = effective_join_wait_ms(args, config);
     let global_running_count = state.worker.active_running_task_count();
     let recursion_depth = child_recursion_depth_from_payload(&task.payload_json);
-    let enqueue = enqueue_child_task_specs(
+    let background = args.pointer("/wait_policy/mode").and_then(Value::as_str)
+        == Some("background")
+        && specs
+            .iter()
+            .all(|s| s.permission_profile == ChildTaskPermissionProfile::ReadOnly);
+    let enqueue = enqueue_with_join(
         state,
         &parent,
         &specs,
         max_parallel,
         recursion_depth,
         config.max_spawn_depth as usize,
+        background.then_some((global_step, join_wait_ms)),
     )
     .map_err(|err| {
         settle_rejected_child_allocations(loop_state, &allocation_ids);
@@ -428,7 +472,12 @@ fn schedule_child_task_specs(
         return Err(SUBAGENT_STOP_SIGNAL_CHILD_TASK_SCHEDULE_FAILED);
     }
 
-    install_child_waiting_checkpoint(state, task, loop_state, &enqueue, join_wait_ms);
+    if background {
+        let reference = json!({"schema_version":2,"parent_task_id":task.task_id,"child_task_ids":enqueue["child_task_ids"],"status":"scheduled","join_mode":"background"});
+        loop_state.background_join = Some((reference, join_wait_ms));
+    } else {
+        install_child_waiting_checkpoint(state, task, loop_state, &enqueue, join_wait_ms);
+    }
     record_persistent_schedule_observation(
         loop_state,
         global_step,
@@ -440,7 +489,19 @@ fn schedule_child_task_specs(
         join_wait_ms,
         global_running_count,
     );
-    Ok(Some(SUBAGENT_STOP_SIGNAL_CHILD_TASK_WAITING))
+    Ok((!background).then_some(SUBAGENT_STOP_SIGNAL_CHILD_TASK_WAITING))
+}
+
+pub(in crate::agent_engine) fn defer_until_join(
+    state: &AppState,
+    task: &ClaimedTask,
+    loop_state: &mut LoopState,
+) -> bool {
+    let Some((reference, ms)) = loop_state.background_join.take() else {
+        return false;
+    };
+    install_child_waiting_checkpoint(state, task, loop_state, &reference, ms);
+    true
 }
 
 pub(super) fn persistent_child_specs(
@@ -1057,7 +1118,7 @@ pub(super) fn record_persistent_schedule_observation(
         "schema_version": 2,
         "owner_layer": "subagent_runtime",
         "output_format": "machine_json",
-        "status": "waiting",
+        "status": if loop_state.background_join.is_some(){"background"}else{"waiting"},
         "action": "subagent_child_task_enqueue",
         "execution_mode": "persistent_child_task",
         "requested_child_count": requested_child_count,

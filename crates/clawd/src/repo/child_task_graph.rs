@@ -19,6 +19,11 @@ CREATE TABLE IF NOT EXISTS child_task_graphs (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS child_background_joins (
+    parent_task_id TEXT PRIMARY KEY REFERENCES child_task_graphs(parent_task_id) ON DELETE CASCADE,
+    step_number INTEGER NOT NULL,
+    join_wait_ms INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS child_task_graph_nodes (
     parent_task_id TEXT NOT NULL,
     child_task_id TEXT PRIMARY KEY,

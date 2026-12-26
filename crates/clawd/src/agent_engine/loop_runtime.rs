@@ -338,6 +338,17 @@ async fn run_agent_with_loop_seeded_and_initial_plan(
                 agent_run_context,
             ));
         }
+        if loop_state.background_join.is_some() {
+            ensure_task_running(state, task)?;
+            if super::subagent_runtime::defer_until_join(state, task, &mut loop_state) {
+                return Ok(checkpoint_handoff_reply(
+                    task,
+                    &effective_user_text,
+                    &loop_state,
+                    agent_run_context,
+                ));
+            }
+        }
         let terminal_planner_failure =
             super::planner_protocol_failure::terminal_failure_payload(&loop_state).is_some();
         if !terminal_planner_failure

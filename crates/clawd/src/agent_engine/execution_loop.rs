@@ -1013,6 +1013,12 @@ pub(super) async fn execute_actions_once(
             );
             break;
         }
+        if loop_state.background_join.is_some()
+            && !super::action_batch_contract::can_overlap_child(state, loop_state, action)
+        {
+            record_deferred_plan_tail(loop_state, &actions[idx..], "subagent_child_tasks_waiting");
+            break;
+        }
         let step_in_round = idx + 1;
         let global_step = loop_state.total_steps_executed + 1;
         let fingerprint = super::workspace_action_revision::execution_fingerprint(
@@ -1114,6 +1120,11 @@ pub(super) async fn execute_actions_once(
                     executed_limit,
                 )
             {
+                if remaining_actions.first().is_some_and(|next| {
+                    super::action_batch_contract::can_overlap_child(state, loop_state, next)
+                }) {
+                    continue;
+                }
                 if approved_continuation == Some(idx + 1)
                     && loop_state.checkpoint_action_replay.is_none()
                     && loop_state.executed_step_results.last().is_some_and(|step| {
@@ -1188,6 +1199,23 @@ pub(super) async fn execute_actions_once(
                 break;
             }
         }
+    }
+    // Parent review, writes and terminal actions cannot overtake the join.
+    // An existing control or admission checkpoint takes precedence; the
+    // durable join is then recovered on the next claim.
+    if loop_state.background_join.is_some()
+        && !loop_state.pending_user_input_required
+        && !matches!(
+            stop_signal.as_deref(),
+            Some(
+                "active_task_control_boundary"
+                    | "resource_admission_wait"
+                    | "confirmation_required"
+            )
+        )
+        && super::subagent_runtime::defer_until_join(state, task, loop_state)
+    {
+        stop_signal = Some("subagent_child_tasks_waiting".into());
     }
     let observation_boundary = policy.max_actions_per_turn.max(1);
     if let Some(observation) = stop_signal

@@ -141,6 +141,18 @@ fn classify_action(state: &AppState, action: &AgentAction) -> SameTurnActionClas
     }
 }
 
+pub(super) fn can_overlap_child(
+    state: &AppState,
+    snapshot: &super::LoopState,
+    next: &AgentAction,
+) -> bool {
+    snapshot.background_join.is_some()
+        && snapshot.verified_action_window_active
+        && snapshot.checkpoint_action_replay.is_none()
+        && !snapshot.pending_user_input_required
+        && classify_action(state, next) == SameTurnActionClass::IndependentRead
+}
+
 pub(super) fn independent_read_batch_prefix_len(
     state: &AppState,
     actions: &[AgentAction],

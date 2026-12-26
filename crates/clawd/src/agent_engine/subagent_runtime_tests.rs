@@ -1563,3 +1563,6 @@ mod batch_dispatch;
 
 #[path = "subagent_runtime_tests/enforced_contracts.rs"]
 mod enforced_contracts;
+
+#[path="subagent_runtime_tests/background.rs"]
+mod background;

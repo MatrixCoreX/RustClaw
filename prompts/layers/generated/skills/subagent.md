@@ -8,6 +8,7 @@ Delegate a clearly bounded task to an isolated child agent while the parent rema
 - `agent.subagent_persistent`: durable isolated child work; use only when the user authorizes its write/subprocess effects.
 
 ## Contract
+- Default to waiting. Set top-level `wait_policy.mode` to `background` only for a read-only group followed by independent read steps in the same plan. Keep the child IDs and join before dependent work or the final answer. A wait timeout never cancels the children.
 - Set an explicit stable `node_id` for each child; preserve user-supplied subtask names there. Emit compact delegation arguments and avoid unrelated plan reads.
 - Give each child a specific `role`, `objective`, explicit `context_refs`, and the smallest `allowed_capabilities` set needed.
 - Preserve the caller's exact path and read interval in each child objective. A child must not widen that interval merely because file metadata reports more lines; missing context is reported to the parent, not treated as a new grant.

@@ -224,7 +224,17 @@ fn reuse_parent_child_graph(
         object.insert("model_observation".to_string(), model_observation);
     }
     loop_state.last_output = Some(observation.to_string());
-    loop_state.task_observations.push(observation);
+    // A checkpoint may already contain the terminal projection. Replace that
+    // projection only after revalidating the current durable graph and receipts.
+    if let Some(prior) = loop_state.task_observations.iter_mut().find(|old| {
+        old["action"] == "subagent_child_task_merge_reused"
+            && old["parent_task_id"] == task.task_id
+            && old["child_task_ids"] == observation["child_task_ids"]
+    }) {
+        *prior = observation;
+    } else {
+        loop_state.task_observations.push(observation);
+    }
     Ok(Some(outcome))
 }
 

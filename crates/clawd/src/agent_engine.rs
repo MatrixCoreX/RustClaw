@@ -374,6 +374,9 @@ pub(crate) struct LoopState {
     /// Consecutive resource-admission refusals carried across checkpoints.
     /// This drives bounded machine retry backoff and is reset after any
     /// successful capability execution.
+    /// Durable child IDs, retained only through the verified parent read window.
+    pub(crate) background_join: Option<(Value, u64)>,
+    pub(crate) background_reviewed: bool,
     pub(crate) resource_wait_attempts: u32,
 }
 

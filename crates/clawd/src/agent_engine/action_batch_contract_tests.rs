@@ -272,3 +272,26 @@ fn approved_replay_requires_a_matching_concrete_step_after_independent_reads() {
     multiple["steps"][0]["approval_grant_consumed"] = serde_json::json!(true);
     assert_eq!(approved(&actions, &multiple), None);
 }
+
+#[test]
+fn background_only_bridges_to_an_independent_verified_read() {
+    let state = state_with_batch_registry();
+    let mut snapshot = crate::agent_engine::LoopState::new();
+    snapshot.background_join = Some((serde_json::json!({"child_task_ids":["one"]}), 100));
+    assert!(!can_overlap_child(&state, &snapshot, &read("free.txt")));
+    snapshot.verified_action_window_active = true;
+    assert!(can_overlap_child(&state, &snapshot, &read("free.txt")));
+    assert!(!can_overlap_child(
+        &state,
+        &snapshot,
+        &read("{{step_1.output}}")
+    ));
+    assert!(!can_overlap_child(&state, &snapshot, &write("shared.txt")));
+    assert!(!can_overlap_child(
+        &state,
+        &snapshot,
+        &AgentAction::Respond {
+            content: "premature".into()
+        }
+    ));
+}

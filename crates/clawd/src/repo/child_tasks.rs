@@ -97,6 +97,39 @@ pub(crate) fn enqueue_child_task_specs(
     recursion_depth: usize,
     max_spawn_depth: usize,
 ) -> anyhow::Result<Value> {
+    enqueue_with_join(
+        state,
+        parent,
+        specs,
+        max_parallel,
+        recursion_depth,
+        max_spawn_depth,
+        None,
+    )
+}
+
+pub(crate) fn background_join(
+    db: &rusqlite::Connection,
+    parent: &str,
+) -> anyhow::Result<Option<(usize, u64)>> {
+    db.query_row(
+        "SELECT step_number,join_wait_ms FROM child_background_joins WHERE parent_task_id=?1",
+        [parent],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
+pub(crate) fn enqueue_with_join(
+    state: &AppState,
+    parent: &ChildTaskParentContext,
+    specs: &[ChildTaskSpec],
+    max_parallel: usize,
+    recursion_depth: usize,
+    max_spawn_depth: usize,
+    background: Option<(usize, u64)>,
+) -> anyhow::Result<Value> {
     let scheduler_boundary = child_scheduler_decision(
         specs.len(),
         specs.len().max(1),
@@ -204,6 +237,18 @@ pub(crate) fn enqueue_child_task_specs(
             ],
         )?;
         queued_child_ids.push(spec.child_task_id.clone());
+    }
+    if let Some((step, ms)) = background {
+        anyhow::ensure!(
+            specs.iter().all(|s| s.permission_profile
+                == crate::child_task_contract::ChildTaskPermissionProfile::ReadOnly),
+            "child_overlap_requires_read_only"
+        );
+        tx.execute(
+            "INSERT INTO child_background_joins VALUES(?1,?2,?3)",
+            params![parent.parent_task_id, step, ms],
+        )?;
+        scheduler["join_mode"] = json!("background");
     }
     append_parent_child_enqueue_progress(&tx, parent, &queued_child_ids, &scheduler, &now)?;
     tx.commit()?;
@@ -1085,12 +1130,18 @@ fn child_task_result_projection(status: &str, payload: &Value, result_json: &Val
     {
         object.insert("structured_result".to_string(), structured_result);
     }
-    if status == "succeeded" && contract["permission_profile"] == "read_only"
+    if status == "succeeded"
+        && contract["permission_profile"] == "read_only"
         && projection["structured_result"].is_object()
     {
-        if let Some(read) = result_json.pointer("/task_journal/child_read_observations")
-            .filter(|v| v["task_id"] == child_task_id && v["schema_version"] == 1
-                && v["parent_task_id"] == parent_task_id && v["instruction_authority"] == "none")
+        if let Some(read) = result_json
+            .pointer("/task_journal/child_read_observations")
+            .filter(|v| {
+                v["task_id"] == child_task_id
+                    && v["schema_version"] == 1
+                    && v["parent_task_id"] == parent_task_id
+                    && v["instruction_authority"] == "none"
+            })
         {
             projection["read_observations"] = read.clone();
         }

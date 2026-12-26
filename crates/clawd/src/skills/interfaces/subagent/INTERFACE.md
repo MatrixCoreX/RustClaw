@@ -37,6 +37,7 @@ explicit application.
 | `inline_readonly` | `allowed_capabilities` | yes | machine token[] | Read-only child capability allowlist, maximum 32. |
 | `inline_readonly` | `capability_argument_constraints` | no | object[] | Frozen narrowing-only argument schemas, maximum 32 capabilities and 8 alternative schemas per capability; also supported per batch child. |
 | `inline_readonly` | `budget` | no | object | Resource bounds for rounds, tool calls, tokens, and context. |
+| All delegation actions | `wait_policy.mode` | no | string | Defaults to `wait`. Use `background` for a read-only group when the parent has independent, verified reads in the same plan. The receipt contains durable child_task_ids. The parent joins before dependent work, writes or an answer. Write-enabled groups always wait. |
 | `inline_readonly` | `wait_policy.join_wait_ms` | no | integer | Parent wait window; expiry never cancels the child. |
 | `inline_readonly` | `result_contract` | no | object | Closed machine-JSON result requirements. |
 | `bounded_parallel_readonly` | `children` | yes | object[] | Closed child specs containing the same required fields. |
