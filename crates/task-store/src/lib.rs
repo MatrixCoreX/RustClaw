@@ -22,3 +22,6 @@ pub trait ReceiptStore {
         projection: Option<&serde_json::Value>,
     ) -> Result<()>;
 }
+
+#[cfg(feature = "postgres")]
+pub mod postgres;

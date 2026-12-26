@@ -7,3 +7,8 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 serde_json.workspace = true
+postgres = { version = "0.19", optional = true }
+sha2 = { workspace = true, optional = true }
+
+[features]
+postgres = ["dep:postgres", "dep:sha2"]
