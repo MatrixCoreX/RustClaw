@@ -1,6 +1,9 @@
 """Offline contracts for portable media builds; native execution is CI-only."""
 import importlib.util
+import os
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -54,6 +57,55 @@ class MediaPortabilityTest(unittest.TestCase):
         self.assertRegex(builder, r"meson==[0-9.]+ --hash=sha256:[0-9a-f]{64}")
         for command in ("setup", "compile", "install"):
             self.assertIn(f'"$meson" {command} ', builder)
+
+    def test_intel_build_uses_the_recognizer_without_training_tool_dependencies(self):
+        workflow = (ROOT / ".github/workflows/macos-arm64-release-artifact.yml").read_text()
+        ocr = (ROOT / "scripts/build_macos_ocr.sh").read_text()
+        self.assertIn('bash scripts/build_macos_ocr.sh', workflow)
+        self.assertIn("if: inputs.architecture == 'x86_64'", workflow)
+        self.assertIn("brew install cmake nasm pkgconf ninja leptonica git", ocr)
+        self.assertNotRegex(ocr, r"brew install [^\n]*\b(tesseract|python[^ ]*)\b")
+        self.assertIn("-DBUILD_TRAINING_TOOLS=OFF", ocr)
+        self.assertIn("-DENABLE_NATIVE=OFF", ocr)
+        for asset in ("tesseract.tar.gz", "eng.traineddata", "osd.traineddata", "eurotext.tif"):
+            self.assertRegex(ocr, rf'fetch_checked "{asset}" [0-9a-f]{{64}} ')
+        self.assertLess(ocr.index('shasum -a 256 -c -'), ocr.index('tar -xzf'))
+        self.assertIn('tesseract" "$work/eurotext.tif" stdout -l eng', ocr)
+        self.assertIn('--tesseract "$ocr_prefix/bin/tesseract"', workflow)
+        self.assertIn('--tessdata "$ocr_prefix/share/tessdata"', workflow)
+        self.assertIn('--chi-sim "${dependency_downloads}/chi_sim.traineddata"', workflow)
+        self.assertIn('if [[ "$PACKAGE_ARCH" == aarch64 ]]', workflow)
+        apple = workflow.split('if [[ "$PACKAGE_ARCH" == aarch64 ]]', 1)[1].split("else", 1)[0]
+        self.assertIn("brew install cmake nasm pkgconf ninja tesseract git", apple)
+        self.assertIn('ocr_prefix="$(brew --prefix tesseract)"', apple)
+        self.assertEqual(workflow.count("brew install cmake nasm pkgconf ninja tesseract git"), 1)
+
+    def test_ocr_builder_refuses_work_outside_native_ci(self):
+        result = subprocess.run(["bash", str(ROOT / "scripts/build_macos_ocr.sh")],
+                                env={"PATH": os.defpath}, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 64)
+        self.assertIn("macos_ocr_requires_native_ci", result.stderr)
+
+    def test_untrusted_ocr_archive_is_rejected_before_installing_dependencies(self):
+        # Only exercise download validation, never start a native build here.
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run(
+                ["bash", "-c", """
+                    uname() { echo Darwin; }
+                    curl() {
+                        while [[ "$1" != --output ]]; do shift; done
+                        printf invalid > "$2"
+                    }
+                    brew() { touch "$RUNNER_TEMP/brew-called"; return 1; }
+                    source "$1" "$RUNNER_TEMP/output"
+                """, "test", str(ROOT / "scripts/build_macos_ocr.sh")],
+                env={"PATH": os.defpath, "GITHUB_ACTIONS": "true", "RUNNER_TEMP": tmp,
+                     "MACOSX_DEPLOYMENT_TARGET": "13.0"},
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("tesseract.tar.gz: FAILED", result.stdout)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
 
     def test_release_uses_pinned_ci_source_build_instead_of_ffmpeg_bottles(self):
         workflow = (ROOT / ".github/workflows/macos-arm64-release-artifact.yml").read_text()

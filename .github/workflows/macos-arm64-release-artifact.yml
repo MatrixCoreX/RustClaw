@@ -164,6 +164,11 @@ jobs:
         with:
           go-version: "1.23.x"
 
+      - name: Verify native OCR on Intel before building the runtime
+        if: inputs.architecture == 'x86_64'
+        shell: bash
+        run: bash scripts/build_macos_ocr.sh "$RUNNER_TEMP/native-ocr-$RUST_TARGET"
+
       - name: Reuse successful Rust dependency builds
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -288,7 +293,12 @@ jobs:
         run: |
           set -euo pipefail
           export HOMEBREW_NO_AUTO_UPDATE=1
-          brew install cmake nasm pkgconf ninja tesseract git
+          if [[ "$PACKAGE_ARCH" == aarch64 ]]; then
+            brew install cmake nasm pkgconf ninja tesseract git
+            ocr_prefix="$(brew --prefix tesseract)"
+          else
+            ocr_prefix="$RUNNER_TEMP/native-ocr-$RUST_TARGET"
+          fi
           if ! bash scripts/macos-system-browser.sh --resolve-executable; then
             brew install --cask google-chrome
           fi
@@ -339,8 +349,8 @@ jobs:
             --ffmpeg "$portable_media/bin/ffmpeg" \
             --ffprobe "$portable_media/bin/ffprobe" \
             --minimum-macos-version "$MACOSX_DEPLOYMENT_TARGET" \
-            --tesseract "$(brew --prefix tesseract)/bin/tesseract" \
-            --tessdata "$(brew --prefix tesseract)/share/tessdata" \
+            --tesseract "$ocr_prefix/bin/tesseract" \
+            --tessdata "$ocr_prefix/share/tessdata" \
             --chi-sim "${dependency_downloads}/chi_sim.traineddata" \
             --whisper-cli "${whisper_cli}" \
             --whisper-model "${dependency_downloads}/ggml-base.bin"
