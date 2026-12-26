@@ -8,6 +8,7 @@ pub(super) struct Sections {
     child_contract: bool,
     materialized: bool,
     handoff: bool,
+    delegated: bool,
 }
 
 impl Sections {
@@ -41,6 +42,7 @@ impl Sections {
                     && e.attachment_refs.is_empty()
             }),
             handoff,
+            delegated: state.task_observations.iter().any(|o| o["owner_layer"] == "subagent_runtime"),
         }
     }
 
@@ -50,7 +52,7 @@ impl Sections {
             ("observations", self.observations),
             ("ledger_help", self.observations),
             ("execution_review", self.observations),
-            ("delegated_results", self.observations || self.handoff),
+            ("delegated_results", self.delegated || self.handoff),
             ("child_contract", self.child_contract),
             ("materialized", self.materialized),
             ("handoff", self.handoff),

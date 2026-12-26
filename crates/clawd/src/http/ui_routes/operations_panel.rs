@@ -12,12 +12,12 @@ pub(super) async fn report(
         return response;
     }
     let job = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
-        let tasks = {
+        let (tasks, deliveries) = {
             let db = state.core.db.get()?;
-            daily(&db)?
+            (daily(&db)?, deliveries(&db).ok())
         };
         Ok(
-            json!({"tasks":tasks,"retrieval":crate::memory::retrieval::metrics::snapshot(),
+            json!({"tasks":tasks,"deliveries":deliveries,"retrieval":crate::memory::retrieval::metrics::snapshot(),
             "storage":crate::runtime::storage_pressure::trend::snapshot(),
             "work_poll":work_history(&super::nni_log_path(&state)).ok()}),
         )
@@ -47,7 +47,9 @@ fn daily(db: &Connection) -> rusqlite::Result<Value> {
            SUM(CASE WHEN json_valid(l.record_json) THEN CAST(json_extract(l.record_json,'$.usage.prompt_tokens') AS INTEGER) END) input,
            SUM(CASE WHEN json_valid(l.record_json) THEN CAST(json_extract(l.record_json,'$.usage.completion_tokens') AS INTEGER) END) output,
            SUM(CASE WHEN json_valid(l.record_json) THEN json_type(l.record_json,'$.usage.prompt_tokens') IN ('integer','real') END) measured,
-           SUM(l.prompt_label='plan_repair') repairs
+           SUM(l.prompt_label='plan_repair') repairs,
+           SUM(CASE WHEN l.prompt_label='plan_repair' AND json_valid(l.record_json)
+               THEN CAST(json_extract(l.record_json,'$.usage.prompt_tokens') AS INTEGER) END) repair_input
            FROM sample s CROSS JOIN llm_cost_ledger l ON l.task_id=s.task_id GROUP BY l.task_id
          )
          SELECT t.status,MAX(0,CAST(t.updated_at AS INTEGER)-s.created),
@@ -58,7 +60,7 @@ fn daily(db: &Connection) -> rusqlite::Result<Value> {
              CASE WHEN json_type(t.result_json,'$.task_journal.trace.step_results')='array' THEN
                EXISTS(SELECT 1 FROM json_each(t.result_json,'$.task_journal.trace.step_results') e
                  WHERE CASE WHEN e.type='object' THEN json_extract(e.value,'$.requested_action_type') IN ('call_tool','call_capability','call_skill') END)
-             END END END, (SELECT count(*) FROM recent)>500
+             END END END, (SELECT count(*) FROM recent)>500,COALESCE(l.repair_input,0)
          FROM sample s CROSS JOIN tasks t ON t.task_id=s.task_id LEFT JOIN ledger l ON l.task_id=s.task_id")?;
     let mut rows = statement.query([])?;
     let mut times = Vec::<i64>::new();
@@ -66,6 +68,7 @@ fn daily(db: &Connection) -> rusqlite::Result<Value> {
         (0, 0, 0, 0, 0, 0, 0);
     let mut sums = [0i64; 5];
     let mut limited = false;
+    let mut repair_input = 0i64;
     while let Some(row) = rows.next()? {
         total += 1;
         match row.get::<_, String>(0)?.as_str() {
@@ -91,6 +94,7 @@ fn daily(db: &Connection) -> rusqlite::Result<Value> {
             tools += i32::from(called);
         }
         limited = row.get(9)?;
+        repair_input = repair_input.saturating_add(row.get(10)?);
     }
     times.sort_unstable();
     let percentile = |p: usize| {
@@ -101,8 +105,36 @@ fn daily(db: &Connection) -> rusqlite::Result<Value> {
     Ok(
         json!({"total":total,"limited":limited,"succeeded":succeeded,"failed":failed,"canceled":canceled,
         "median_seconds":percentile(50),"p95_seconds":percentile(95),"calls":sums[0],"input":sums[1],
-        "output":sums[2],"measured":sums[3],"repairs":sums[4],"parents":children,"tools":tools,"journals":journals}),
+        "output":sums[2],"measured":sums[3],"repairs":sums[4],"repair_input":repair_input,"parents":children,"tools":tools,"journals":journals}),
     )
+}
+
+// A task may have succeeded while the channel rejected its delivery. Never
+// report a channel acknowledgement as a read receipt. Keep preview, malformed
+// and in-flight records out of the terminal delivery denominator.
+fn deliveries(db: &Connection) -> rusqlite::Result<Value> {
+    const SQL:&str = "WITH recent AS MATERIALIZED (
+      SELECT r.task_id, r.started_at, CASE WHEN json_valid(r.result_json) THEN
+        json_extract(r.result_json,'$.notification.delivery_status') END AS outcome,
+        o.last_error_code AS code, t.channel
+      FROM scheduled_job_runs r JOIN tasks t ON t.task_id=r.task_id
+      LEFT JOIN channel_terminal_delivery_outbox o ON o.task_id=r.task_id
+      WHERE CAST(r.started_at AS INTEGER) BETWEEN unixepoch()-604800 AND unixepoch()
+        AND r.task_status='succeeded' AND t.channel IN ('wechat','telegram','whatsapp','feishu','lark')
+      ORDER BY CAST(r.started_at AS INTEGER) DESC,r.rowid DESC LIMIT 501
+    ), terminal AS (SELECT * FROM (SELECT * FROM recent LIMIT 500)
+        WHERE outcome IN ('accepted','failed','query_required','user_confirmed'))
+    SELECT COUNT(*),COUNT(*) FILTER(WHERE outcome='accepted'),COUNT(*) FILTER(WHERE outcome='failed'),
+      COUNT(*) FILTER(WHERE outcome='query_required'),COUNT(*) FILTER(WHERE outcome='user_confirmed'),
+      COUNT(*) FILTER(WHERE channel='wechat' AND outcome='failed' AND code='channel.provider.not_accepted'),
+      (SELECT COUNT(*) FROM recent)>500 FROM terminal";
+    db.query_row(SQL, [], |r| {
+        Ok(
+            json!({"total":r.get::<_,i64>(0)?,"accepted":r.get::<_,i64>(1)?,
+       "failed":r.get::<_,i64>(2)?,"uncertain":r.get::<_,i64>(3)?,"confirmed":r.get::<_,i64>(4)?,
+       "wechat_rejected":r.get::<_,i64>(5)?,"limited":r.get::<_,bool>(6)?}),
+        )
+    })
 }
 
 fn work_history(path: &Path) -> std::io::Result<Value> {

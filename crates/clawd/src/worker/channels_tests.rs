@@ -210,3 +210,24 @@ fn scheduled_wechat_delivery_resolves_latest_inbound_context_after_chat_rotation
             .is_none()
     );
 }
+
+#[test]
+fn wechat_schedule_context_rejects_conflicting_peers_and_accounts() {
+    let a = json!({"channel_ingress":{"reply_target":{"external_id":"peer"},"account_id":"one","context_token":"context"}});
+    assert_eq!(
+        super::matching_wechat_context(&a, "peer", Some("one")),
+        Some("context")
+    );
+    assert_eq!(
+        super::matching_wechat_context(&a, "different", Some("one")),
+        None
+    );
+    assert_eq!(
+        super::matching_wechat_context(&a, "peer", Some("two")),
+        None
+    );
+    assert_eq!(
+        super::matching_wechat_context(&json!({"context_token":"earlier"}), "peer", Some("one")),
+        None
+    );
+}

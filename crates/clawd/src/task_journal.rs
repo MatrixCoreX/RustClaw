@@ -1168,7 +1168,11 @@ impl TaskJournal {
         } else {
             Some(self.capture_context_archive(state, task))
         };
-        self.attach_trace_to_result(result, trace, archive)
+        let mut attached = self.attach_trace_to_result(result, trace, archive);
+        if let Some(read) = child_reads::snapshot(self, task, &attached) {
+            attached["task_journal"]["child_read_observations"] = read;
+        }
+        attached
     }
 
     fn capture_context_archive(&self, state: &crate::AppState, task: &crate::ClaimedTask) -> Value {
@@ -1511,3 +1515,6 @@ mod workspace_patch_tests;
 #[cfg(test)]
 #[path = "task_journal_tests.rs"]
 mod tests;
+
+#[path = "task_journal/child_reads.rs"]
+mod child_reads;

@@ -1988,6 +1988,9 @@ pub(super) async fn run_agent_with_loop_direct_plan(
     .await
 }
 
+#[path = "initial_binding.rs"]
+mod initial_binding;
+use initial_binding::await_initial_binding;
 include!("loop_runtime.rs");
 
 #[cfg(test)]

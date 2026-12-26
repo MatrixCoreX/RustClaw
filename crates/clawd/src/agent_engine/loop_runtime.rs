@@ -1,29 +1,3 @@
-// HTTP submission can wake the worker before its first input has been bound.
-// A notification is a hint, never permission to advance the revision. Always
-// reload the authoritative inputs and keep the terminal compare-and-set.
-async fn await_initial_binding(state: &AppState, task: &ClaimedTask) {
-    let mut rx = state
-        .metrics
-        .conversation_input_event_notifier
-        .subscribe(crate::conversation_input_event_transport::GLOBAL_CONVERSATION_EVENT_KEY);
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(200);
-    for _ in 0..4 {
-        match crate::repo::conversation_inputs::conversation_execution_snapshot_for_task(
-            &state.core.db,
-            &task.task_id,
-        ) {
-            Ok(None) => {}
-            _ => return,
-        }
-        if !matches!(
-            tokio::time::timeout_at(deadline, rx.recv()).await,
-            Ok(Ok(_))
-        ) {
-            return;
-        }
-    }
-}
-
 async fn run_agent_with_loop_seeded_and_initial_plan(
     state: &AppState,
     task: &ClaimedTask,
@@ -436,17 +410,16 @@ async fn run_agent_with_loop_seeded_and_initial_plan(
         if terminal_planner_failure || loop_state_has_checkpoint_handoff(&pre_finalize_loop_state) {
             return Ok(reply);
         }
-        let mut blocked_loop_state = pre_finalize_loop_state.clone();
         if super::model_blocker_checkpoint::checkpoint_blocked_model_error(
             state,
             task,
-            &mut blocked_loop_state,
+            &mut pre_finalize_loop_state,
         )? {
             return Ok(checkpoint_handoff_reply_with_verification(
                 state,
                 task,
                 &effective_user_text,
-                &blocked_loop_state,
+                &pre_finalize_loop_state,
                 agent_run_context,
                 &reply,
             ));
@@ -494,17 +467,16 @@ async fn run_agent_with_loop_seeded_and_initial_plan(
             &mut reply,
         )
         .await;
-        let mut blocked_loop_state = pre_finalize_loop_state.clone();
         if super::model_blocker_checkpoint::checkpoint_blocked_model_error(
             state,
             task,
-            &mut blocked_loop_state,
+            &mut pre_finalize_loop_state,
         )? {
             return Ok(checkpoint_handoff_reply_with_verification(
                 state,
                 task,
                 &effective_user_text,
-                &blocked_loop_state,
+                &pre_finalize_loop_state,
                 agent_run_context,
                 &reply,
             ));
@@ -577,17 +549,16 @@ async fn run_agent_with_loop_seeded_and_initial_plan(
                 missing_evidence_fields = ?verifier.missing_evidence_fields,
                 "answer_verifier_bounded_synthesis_retry_exhausted"
             );
-            let mut blocked_loop_state = pre_finalize_loop_state.clone();
             if super::model_blocker_checkpoint::checkpoint_blocked_model_error(
                 state,
                 task,
-                &mut blocked_loop_state,
+                &mut pre_finalize_loop_state,
             )? {
                 return Ok(checkpoint_handoff_reply_with_verification(
                     state,
                     task,
                     &effective_user_text,
-                    &blocked_loop_state,
+                    &pre_finalize_loop_state,
                     agent_run_context,
                     &reply,
                 ));

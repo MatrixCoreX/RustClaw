@@ -1085,6 +1085,16 @@ fn child_task_result_projection(status: &str, payload: &Value, result_json: &Val
     {
         object.insert("structured_result".to_string(), structured_result);
     }
+    if status == "succeeded" && contract["permission_profile"] == "read_only"
+        && projection["structured_result"].is_object()
+    {
+        if let Some(read) = result_json.pointer("/task_journal/child_read_observations")
+            .filter(|v| v["task_id"] == child_task_id && v["schema_version"] == 1
+                && v["parent_task_id"] == parent_task_id && v["instruction_authority"] == "none")
+        {
+            projection["read_observations"] = read.clone();
+        }
+    }
     if let Some(receipts) = execution_receipts::project(child_task_id, result_json) {
         projection["execution_receipts"] = receipts;
     }

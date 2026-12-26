@@ -9,6 +9,7 @@ fn projection_keeps_inputs_and_recovers_contracts_on_later_turns() {
         child_contract: false,
         materialized: false,
         handoff: false,
+        delegated: false,
     };
     let first = sections.project(TEMPLATE);
     assert!(first.len() + 2500 < TEMPLATE.len());
@@ -92,4 +93,19 @@ fn initial_binding_does_not_enable_recovery_instructions() {
         .task_observations
         .push(serde_json::json!({"error_code":"fixture"}));
     assert!(Sections::new(&state, None, false, false).observations);
+}
+
+#[test]
+fn ordinary_rounds_do_not_pay_for_delegated_result_instructions() {
+    let mut state = LoopState::new();
+    state.round_no = 2;
+    let first = Sections::new(&state, None, false, false).project(TEMPLATE);
+    assert!(first.contains("completed_action_result_reused"));
+    assert!(!first.contains("read_only_child_review_v1"));
+    state
+        .task_observations
+        .push(serde_json::json!({"owner_layer":"subagent_runtime"}));
+    assert!(Sections::new(&state, None, false, false)
+        .project(TEMPLATE)
+        .contains("read_only_child_review_v1"));
 }

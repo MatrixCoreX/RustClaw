@@ -7,11 +7,13 @@ type Report = {
   tasks: {
     total: number; limited: boolean; succeeded: number; failed: number; canceled: number;
     median_seconds: number | null; p95_seconds: number | null;
-    calls: number; measured: number; input: number; output: number; repairs: number;
+    calls: number; measured: number; input: number; output: number; repairs: number; repair_input?: number;
     parents: number; tools: number; journals: number;
   };
-  retrieval: { passes: number; nonempty: number; knowledge: number };
-  storage: { role: string; free: number; bytes_per_hour: number | null;
+  deliveries?: { total: number; failed: number; uncertain: number; accepted: number;
+    confirmed: number; wechat_rejected: number; limited: boolean } | null;
+  retrieval: { vector_fallbacks?: number; passes: number; nonempty: number; knowledge: number };
+  storage: { writable_headroom?: number; warning_shortfall?: number; role: string; free: number; bytes_per_hour: number | null;
     warning_seconds: number | null; critical_seconds: number | null }[];
   work_poll: { network: number; exchange: number; recovered: number;
     events: { kind: "network" | "exchange" | "recovered"; ts: number; duration: number | null }[] } | null;
@@ -83,6 +85,7 @@ function Details({ report, t }: { report: Report; t: Translate }) {
     [t("派发过子任务", "Tasks with children"), d.parents],
     [t("模型请求 / 计划修复", "Model calls / plan repairs"), d.calls + " / " + d.repairs],
     [t("输入 / 输出 Token", "Input / output tokens"), d.measured ? d.input.toLocaleString() + " / " + d.output.toLocaleString() : "—"],
+    [t("修复计划的输入 Token", "Input tokens for plan repairs"), d.repair_input?.toLocaleString() ?? "—"],
     [t("有用量记录的请求", "Calls with usage"), d.measured + " / " + d.calls],
   ];
   return <div className="space-y-4 text-sm" aria-live="polite">
@@ -94,9 +97,11 @@ function Details({ report, t }: { report: Report; t: Translate }) {
         <dd className="break-words font-semibold tabular-nums">{value}</dd>
       </div>)}
     </dl>
+    <DeliverySummary data={report.deliveries} t={t} />
     <div>
       <h4 className="font-semibold">{t("本次启动后的记忆检索", "Retrieval since startup")}</h4>
       <p>{t("检索次数", "Passes")} {r.passes} · {t("返回结果", "With results")} {r.nonempty} · {t("含知识库内容", "With knowledge documents")} {r.knowledge}</p>
+      {!!r.vector_fallbacks && <p>{t("个人记忆向量检索暂不可用，已使用其他检索结果的次数", "Personal vector lookups that fell back to other results")} · {r.vector_fallbacks}</p>}
     </div>
     <div>
       <h4 className="font-semibold">{t("可用空间与趋势", "Free space and trends")}</h4>
@@ -105,6 +110,8 @@ function Details({ report, t }: { report: Report; t: Translate }) {
       {storage.map(v => <p key={v.role}>{volumes[v.role] ?? v.role} · {(v.free / 2 ** 30).toFixed(2)} GiB · {" "}
         {v.warning_seconds !== null ? t("预警线 ", "Warning ") + eta(v.warning_seconds)
           : v.bytes_per_hour === null ? t("采样中", "Collecting samples") : t("未见持续下降", "No sustained decline")}
+        {v.writable_headroom !== undefined && " · " + t("距写入保护线 ", "Above write limit ") + (v.writable_headroom / 2 ** 30).toFixed(2) + " GiB"}
+        {!!v.warning_shortfall && " · " + t("解除预警还需释放约 ", "Free approximately ") + (Math.ceil(v.warning_shortfall / 2 ** 30 * 100) / 100).toFixed(2) + t(" GiB", " GiB to clear warning")}
         {v.critical_seconds !== null && " · " + t("写入保护线 ", "Write limit ") + eta(v.critical_seconds)}
       </p>)}
     </div>
@@ -118,4 +125,18 @@ function Details({ report, t }: { report: Report; t: Translate }) {
       </> : <p>{t("暂无可读取的连接记录。", "No connection history available.")}</p>}
     </div>
   </div>;
+}
+
+function DeliverySummary({data, t}: {data: Report["deliveries"]; t: Translate}) {
+  return <section className="space-y-1">
+    <h4 className="font-semibold">{t("定时任务的消息投递 · 近 7 天", "Scheduled deliveries · Last 7 days")}</h4>
+    {!data ? <p>{t("暂无投递统计，请稍后刷新。", "Delivery stats are unavailable. Refresh later.")}</p> : <>
+      <p className="text-xs opacity-75">{data.limited
+        ? t("统计最近 500 次执行成功的渠道任务中已有结论的投递。", "Final delivery states from the latest 500 successful channel runs.")
+        : t("只统计执行成功且有投递结论的任务。渠道接收不代表已读。", "Completed runs with a delivery outcome. Acceptance does not imply a read receipt.")}</p>
+      <p className="tabular-nums">{t("渠道接收", "Accepted")} {data.accepted} · {t("用户确认", "Confirmed")} {data.confirmed} · {t("失败", "Failed")} {data.failed} · {t("待核对", "Unconfirmed")} {data.uncertain}</p>
+      {!!data.wechat_rejected && <p role="status">{t("微信未接收", "Rejected by WeChat")} {data.wechat_rejected} {t("次。请在原对话中发一条消息，再到任务管理查看原结果和可用操作。", "times. Send a message in the original chat, then open Tasks to review results and available actions.")}</p>}
+      {!!data.uncertain && <p>{t("待核对的消息可能已经送达，补发前请先检查原对话。", "Check the original conversation before retrying an unconfirmed delivery.")}</p>}
+    </>}
+  </section>;
 }

@@ -49,6 +49,27 @@ fn wechat_delivery_target(task: &crate::ClaimedTask, payload: &Value) -> Option<
         .or_else(|| external_chat_id_from_payload(payload))
 }
 
+fn matching_wechat_context<'a>(
+    payload: &'a Value,
+    peer: &str,
+    account: Option<&str>,
+) -> Option<&'a str> {
+    if ingress_reply_target_from_payload(payload).is_some_and(|target| target != peer) {
+        return None;
+    }
+    if let Some(expected) = account {
+        if payload
+            .pointer("/channel_ingress/account_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            != Some(expected)
+        {
+            return None;
+        }
+    }
+    ingress_context_token_from_payload(payload)
+}
+
 fn latest_wechat_inbound_context_token(
     state: &AppState,
     task: &crate::ClaimedTask,
@@ -74,14 +95,21 @@ fn latest_wechat_inbound_context_token(
         .transpose()
         .map_err(|error| format!("resolve wechat delivery principal: {error}"))?
         .flatten();
+    let account = original
+        .pointer("/channel_ingress/account_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
     let mut statement = db
         .prepare(
-            "SELECT external_user_id, payload_json
+            "SELECT external_user_id, payload_json, CAST(created_at AS INTEGER)
              FROM tasks
              WHERE channel = 'wechat'
                AND kind = 'ask'
                AND CASE WHEN json_valid(payload_json) THEN
                  json_extract(payload_json,'$.schedule_triggered') IS NOT 1
+                 AND (?4 IS NULL OR trim(json_extract(payload_json,'$.channel_ingress.account_id'))=?4)
+                 AND coalesce(nullif(trim(json_extract(payload_json,'$.channel_ingress.reply_target.external_id')),''),?3)=?3
                  AND coalesce(nullif(trim(external_user_id),''),
                       trim(json_extract(payload_json,'$.channel_ingress.reply_target.external_id'))) = ?3
                  AND coalesce(nullif(trim(json_extract(payload_json,'$.channel_ingress.context_token')),''),
@@ -100,12 +128,19 @@ fn latest_wechat_inbound_context_token(
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map(
-            rusqlite::params![principal_id.as_deref(), task.user_id, to_user_id],
-            |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?)),
+            rusqlite::params![principal_id.as_deref(), task.user_id, to_user_id, account],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<i64>>(2)?,
+                ))
+            },
         )
         .map_err(|error| error.to_string())?;
     for row in rows {
-        let (external_user_id, payload_json) = row.map_err(|error| error.to_string())?;
+        let (external_user_id, payload_json, inbound_at) =
+            row.map_err(|error| error.to_string())?;
         let Ok(payload) = serde_json::from_str::<Value>(&payload_json) else {
             continue;
         };
@@ -125,7 +160,13 @@ fn latest_wechat_inbound_context_token(
         if row_user_id != Some(to_user_id) {
             continue;
         }
-        if let Some(context_token) = ingress_context_token_from_payload(&payload) {
+        if let Some(context_token) = matching_wechat_context(&payload, to_user_id, account) {
+            // Age is diagnostic only. A delay does not prove token expiry.
+            let age_hours = inbound_at
+                .filter(|t| *t > 0)
+                .map(|ts| crate::now_ts_u64().saturating_sub(ts as u64) / 3600);
+            tracing::info!(task_id=%task.task_id, ?age_hours, account_bound=account.is_some(),
+                "scheduled_wechat_inbound_context_selected");
             return Ok(Some(context_token.to_string()));
         }
     }

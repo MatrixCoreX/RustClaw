@@ -137,6 +137,7 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, reviewScope,
           : item.action === "verify_receipt"
             ? t("渠道未确认送达。请先检查原对话，再决定是否补发。", "Delivery is unconfirmed. Check the original conversation before deciding to retry.")
             : t("打开任务详情，查看投递状态及可用的补发操作。", "Open the task to see delivery status and available retry actions.")}</p>
+        {item.channel === "wechat" && item.provider_rejected && <p>{t("可先在原微信对话中发一条消息，更新会话后再查看任务。", "Send a message in the original WeChat conversation to refresh its context, then review the task.")}</p>}
         <div className="flex flex-wrap gap-2">
           <button type="button" className="theme-secondary-btn px-3 py-1.5" onClick={() => onViewTask(item.task_id)}>{t("查看任务", "View task")}</button>
           {key && <button type="button" className="theme-secondary-btn px-3 py-1.5" disabled={saving || busy} onClick={() => void mark(item, !showReviewed)}>

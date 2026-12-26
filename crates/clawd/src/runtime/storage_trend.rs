@@ -64,7 +64,9 @@ impl History {
         };
         Some(
             json!({"role":role,"free":free,"sampled_at":ts,"bytes_per_hour":rate,
-            "warning_seconds":eta(self.warning),"critical_seconds":eta(self.critical)}),
+            "warning_seconds":eta(self.warning),"critical_seconds":eta(self.critical),
+            "writable_headroom":free.saturating_sub(self.critical),
+            "warning_shortfall":self.warning.saturating_sub(free)}),
         )
     }
 }

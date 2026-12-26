@@ -269,10 +269,10 @@ fn retrieve_indexed_memories_with_project_ref(
     let mut semantic_scores: HashMap<(String, i64), f32> = HashMap::new();
     let mut vector_scope_candidates = Vec::new();
     let embedding_principal = principal_id.as_deref().unwrap_or(&scope_user_key);
+    // Memory and knowledge both use this principal's local query profile.
+    let query = super::embedding::embed_text_locally_for_principal(anchor_prompt, embedding_principal)?;
     if let Some(access) = access.as_ref() {
         let profile = super::vector_store::local_profile();
-        let query =
-            super::embedding::embed_text_locally_for_principal(anchor_prompt, embedding_principal)?;
         let index = super::vector_store::ExactSqliteVectorIndex;
         if let Ok(neighbors) = index.nearest(
             &db,
@@ -281,13 +281,12 @@ fn retrieve_indexed_memories_with_project_ref(
             &query,
             state.policy.memory.vector_candidate_limit.max(1),
         ) {
-            for neighbor in neighbors {
-                if let Some(row) = fetch_scoped_candidate_by_id(&db, access, neighbor.retrieval_id)?
-                {
-                    semantic_scores.insert((row.source_kind.clone(), row.id), neighbor.score);
-                    vector_scope_candidates.push(row);
-                }
+            for (neighbor, row) in scoped_neighbors(&db, access, &neighbors)? {
+                semantic_scores.insert((row.source_kind.clone(), row.id), neighbor.score);
+                vector_scope_candidates.push(row);
             }
+        } else {
+            metrics::note_vector_fallback();
         }
     }
     let candidate_limit = state
@@ -340,8 +339,7 @@ fn retrieve_indexed_memories_with_project_ref(
         .pool_for("kb")?
         .get()
         .map_err(|error| anyhow!("kb_skill_storage_pool:{error}"))?;
-    let kb_query =
-        super::embedding::embed_text_locally_for_principal(anchor_prompt, embedding_principal)?;
+    let kb_query = query;
     let kb_vector_candidates = fetch_kb_vector_candidates(
         &kb,
         &scope_user_key,
@@ -598,20 +596,23 @@ fn fetch_scoped_recent_candidates(
     rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
 }
 
-fn fetch_scoped_candidate_by_id(
+// One indexed join replaces a statement per hit. The ordinal preserves ranking
+// and repeated IDs. Recheck the scope, active revision and safety exclusions.
+fn scoped_neighbors<'a>(
     db: &Connection,
     access: &super::scope::ResolvedMemoryAccess,
-    retrieval_id: i64,
-) -> anyhow::Result<Option<RetrievalRow>> {
+    neighbors: &'a [super::vector_store::VectorNeighbor],
+) -> anyhow::Result<Vec<(&'a super::vector_store::VectorNeighbor, RetrievalRow)>> {
+    if neighbors.is_empty() { return Ok(Vec::new()); }
     let (principal_id, principal_ref, conversation_ref, project_ref) = scoped_filter_params(access);
     let fact_is_current = super::facts::current_fact_projection_sql(db)?;
-    db.query_row(
-        &format!(
+    let ids = serde_json::to_string(&neighbors.iter().map(|n| n.retrieval_id).collect::<Vec<_>>())?;
+    let mut stmt = db.prepare(&format!(
             "SELECT i.id, i.source_kind, i.memory_kind, i.role, i.search_text, i.vector_json,
                 i.embedding_model, i.embedding_dims, i.embedding_version, i.metadata_json,
-                i.salience, i.success_state, COALESCE(i.updated_at_ts, i.created_at_ts, 0)
-         FROM memory_retrieval_index i
-         WHERE i.id = ?1 AND i.principal_id = ?2
+                i.salience, i.success_state, COALESCE(i.updated_at_ts, i.created_at_ts, 0), hits.key
+         FROM json_each(?1) hits CROSS JOIN memory_retrieval_index i ON i.id = hits.value
+         WHERE i.principal_id = ?2
            AND {fact_is_current}
            AND ((i.scope_kind = 'principal' AND i.scope_ref = ?3)
              OR (i.scope_kind = 'conversation' AND ?4 IS NOT NULL AND i.scope_ref = ?4)
@@ -620,21 +621,19 @@ fn fetch_scoped_candidate_by_id(
              SELECT 1 FROM memories m
              WHERE i.source_kind = ?6 AND i.source_memory_id = m.id
                AND m.memory_type = ?7
-           )"
-        ),
-        params![
-            retrieval_id,
-            principal_id,
-            principal_ref,
-            conversation_ref,
-            project_ref,
-            RETRIEVAL_SOURCE_MEMORY,
-            MEMORY_TYPE_SAFETY_SIGNAL,
-        ],
-        map_retrieval_row,
-    )
-    .optional()
-    .map_err(Into::into)
+           ) ORDER BY hits.key"
+        ))?;
+    let mut hits = stmt.query(params![ids,principal_id,principal_ref,conversation_ref,project_ref,
+        RETRIEVAL_SOURCE_MEMORY,MEMORY_TYPE_SAFETY_SIGNAL])?;
+    let mut rows = Vec::new();
+    while let Some(hit) = hits.next()? {
+        let position: usize = hit.get(13)?;
+        let candidate = map_retrieval_row(hit)?;
+        if let Some(neighbor) = neighbors.get(position).filter(|n| n.retrieval_id == candidate.id) {
+            rows.push((neighbor,candidate));
+        }
+    }
+    Ok(rows)
 }
 
 fn feedback_penalty(row: &RetrievalRow, lowered: &HashSet<i64>) -> f32 {
@@ -657,10 +656,7 @@ pub(crate) fn materialize_scoped_vector_neighbors(
     let lowered = refinement::lowered_ids(db, &access.principal_id, crate::now_ts_u64() as i64)
         .unwrap_or_default();
     let mut ranked = Vec::with_capacity(neighbors.len());
-    for neighbor in neighbors {
-        let Some(row) = fetch_scoped_candidate_by_id(db, access, neighbor.retrieval_id)? else {
-            continue;
-        };
+    for (neighbor, row) in scoped_neighbors(db, access, neighbors)? {
         let source_label = source_label_for_row(&row);
         if !project_recall_allowed(
             source_label.as_deref(),

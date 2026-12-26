@@ -159,3 +159,41 @@ fn exact_backend_scales_to_the_configured_scope_ceiling_without_candidate_trunca
         })
     );
 }
+
+#[test]
+fn bounded_neighbors_preserve_order_and_ties() {
+    for limit in [0usize, 1, 8, 160, 1024] {
+        let mut expected = Vec::new();
+        let mut heap = std::collections::BinaryHeap::new();
+        for id in (0..512i64).rev() {
+            let hit = super::VectorNeighbor {
+                retrieval_id: id,
+                score: ((id * 13) % 31) as f32 - 15.0,
+            };
+            expected.push(hit.clone());
+            super::retain_best(&mut heap, hit, limit);
+            assert!(heap.len() <= limit.max(1));
+        }
+        super::retain_best(
+            &mut heap,
+            super::VectorNeighbor {
+                retrieval_id: -1,
+                score: f32::NAN,
+            },
+            limit,
+        );
+        expected.sort_by(|a, b| {
+            b.score
+                .total_cmp(&a.score)
+                .then(a.retrieval_id.cmp(&b.retrieval_id))
+        });
+        expected.truncate(limit.max(1));
+        assert_eq!(
+            heap.into_sorted_vec()
+                .into_iter()
+                .map(|n| n.0)
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+}

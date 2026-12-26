@@ -281,6 +281,9 @@ fn child_structured_result_observation(merge: &Value) -> Option<Value> {
                 "permission_profile": result.get("permission_profile"),
                 "result": result.get("structured_result"),
             });
+            if let Some(read) = result.get("read_observations") {
+                observation["read_observations"] = read.clone();
+            }
             if let Some(receipts) = result.get("execution_receipts") {
                 observation["execution_receipts"] = receipts.clone();
             }

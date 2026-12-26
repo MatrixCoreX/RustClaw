@@ -37,6 +37,45 @@ pub(crate) struct VectorNeighbor {
     pub(crate) score: f32,
 }
 
+// The heap root is the worst retained hit. Equal scores prefer smaller IDs.
+#[derive(Debug)]
+struct Ranked(VectorNeighbor);
+
+impl Ord for Ranked {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other
+            .0
+            .score
+            .total_cmp(&self.0.score)
+            .then_with(|| self.0.retrieval_id.cmp(&other.0.retrieval_id))
+    }
+}
+impl PartialOrd for Ranked {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl PartialEq for Ranked {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+impl Eq for Ranked {}
+
+fn retain_best(heap: &mut std::collections::BinaryHeap<Ranked>, hit: VectorNeighbor, limit: usize) {
+    if !hit.score.is_finite() {
+        return;
+    }
+    let hit = Ranked(hit);
+    if heap.len() < limit.max(1) {
+        heap.push(hit);
+    } else if let Some(mut worst) = heap.peek_mut() {
+        if hit < *worst {
+            *worst = hit;
+        }
+    }
+}
+
 pub(crate) trait MemoryVectorIndex {
     fn upsert(
         &self,
@@ -164,7 +203,7 @@ impl MemoryVectorIndex for ExactSqliteVectorIndex {
                 ))
             },
         )?;
-        let mut neighbors = Vec::new();
+        let mut neighbors = std::collections::BinaryHeap::new();
         for row in rows {
             let (retrieval_id, blob, checksum) = row?;
             if digest_bytes(&blob) != checksum {
@@ -176,20 +215,20 @@ impl MemoryVectorIndex for ExactSqliteVectorIndex {
             if vector.len() != query.len() {
                 continue;
             }
-            neighbors.push(VectorNeighbor {
-                retrieval_id,
-                score: cosine_similarity(query, &vector),
-            });
+            retain_best(
+                &mut neighbors,
+                VectorNeighbor {
+                    retrieval_id,
+                    score: cosine_similarity(query, &vector),
+                },
+                limit,
+            );
         }
-        neighbors.sort_by(|left, right| {
-            right
-                .score
-                .partial_cmp(&left.score)
-                .unwrap_or(Ordering::Equal)
-                .then_with(|| left.retrieval_id.cmp(&right.retrieval_id))
-        });
-        neighbors.truncate(limit.max(1));
-        Ok(neighbors)
+        Ok(neighbors
+            .into_sorted_vec()
+            .into_iter()
+            .map(|hit| hit.0)
+            .collect())
     }
 
     fn tombstone_orphans(&self, db: &Connection) -> anyhow::Result<usize> {

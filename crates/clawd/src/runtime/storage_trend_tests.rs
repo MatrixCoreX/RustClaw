@@ -28,3 +28,19 @@ fn one_download_is_not_a_trend() {
     h.sample(1860, 10, 500);
     assert!(h.rate().is_none());
 }
+
+#[test]
+fn disk_budget_never_advises_using_the_reserve() {
+    let mut h = History {
+        critical: 10,
+        warning: 20,
+        ..History::default()
+    };
+    h.sample(1, 15, 100);
+    assert_eq!(h.summary("system", 1).unwrap()["writable_headroom"], 5);
+    h.sample(61, 6, 100);
+    let s = h.summary("system", 61).unwrap();
+    assert_eq!(s["writable_headroom"], 0);
+    assert_eq!(s["warning_shortfall"], 14);
+    assert!(h.summary("system", 250).is_none());
+}

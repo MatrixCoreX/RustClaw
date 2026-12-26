@@ -26,6 +26,7 @@ fn report_counts_each_task_once_and_skips_unavailable_journals() {
         ("calls", 2),
         ("measured", 1),
         ("input", 18),
+        ("repair_input", 18),
         ("parents", 1),
         ("p95_seconds", 4),
     ] {
@@ -51,4 +52,32 @@ fn transport_tail_is_bounded_and_excludes_payloads() {
     assert_eq!(result["events"].as_array().unwrap().len(), 5);
     assert_eq!(result["events"][0]["ts"], 8);
     assert!(!result.to_string().contains("private"));
+}
+
+#[test]
+fn scheduled_delivery_counts_are_independent_and_redacted() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE tasks(task_id TEXT PRIMARY KEY,channel TEXT);
+        CREATE TABLE scheduled_job_runs(task_id TEXT, started_at TEXT, task_status TEXT, result_json TEXT);
+        CREATE TABLE channel_terminal_delivery_outbox(task_id TEXT PRIMARY KEY, last_error_code TEXT);
+        INSERT INTO tasks VALUES('private','wechat');
+        INSERT INTO channel_terminal_delivery_outbox VALUES('private','channel.provider.not_accepted');
+        INSERT INTO scheduled_job_runs VALUES('private',unixepoch(),'succeeded','invalid');").unwrap();
+    for (status, age, outcome) in [
+        ("succeeded", 0, "accepted"),
+        ("succeeded", 0, "failed"),
+        ("succeeded", 0, "query_required"),
+        ("succeeded", 0, "user_confirmed"),
+        ("succeeded", 0, "pending"),
+        ("succeeded", 0, "preview_only"),
+        ("failed", 0, "failed"),
+        ("succeeded", 604801, "failed"),
+    ] {
+        db.execute("INSERT INTO scheduled_job_runs VALUES('private',unixepoch()-?1,?2,json_object('notification',json_object('delivery_status',?3)))",
+            rusqlite::params![age,status,outcome]).unwrap();
+    }
+    assert_eq!(
+        deliveries(&db).unwrap(),
+        json!({"total":4,"accepted":1,"failed":1,"confirmed":1,"uncertain":1,"wechat_rejected":1,"limited":false})
+    );
 }
