@@ -702,3 +702,6 @@ fn legacy_three_state_table_is_physically_migrated_to_v2() {
     assert!(columns.iter().any(|column| column == "idempotency_key"));
     assert!(!columns.iter().any(|column| column == "status"));
 }
+
+#[path = "task_mutation_recovery_matrix.rs"]
+mod recovery_matrix;

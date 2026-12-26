@@ -189,7 +189,7 @@ def runtime_root_pids(root_pid, rows, runtime_root):
     return roots
 
 
-def linux_memory_sample(pid):
+def linux_memory_sample(pid, *, observed_only=False):
     values = {}
     for name in ("status", "smaps_rollup"):
         try:
@@ -203,6 +203,8 @@ def linux_memory_sample(pid):
                     values[key] = int(raw.split()[0])
                 except (IndexError, ValueError):
                     continue
+    if observed_only:
+        return values
     values.setdefault("Pss", values.get("VmRSS", 0))
     values.setdefault("SwapPss", values.get("VmSwap", 0))
     values.setdefault("VmRSS", values.get("Rss", 0))

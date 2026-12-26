@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import tempfile
@@ -30,6 +31,7 @@ COUNTER_FIELDS = (
     "route_gate_counts",
     "failure_attribution_counts",
     "verifier_pass_counts",
+    "delivery_status_counts",
     "provider_counts",
     "vendor_counts",
     "budget_profile_counts",
@@ -120,7 +122,7 @@ def safe_int(value: Any) -> int:
         return 0
     if isinstance(value, int):
         return value
-    if isinstance(value, float):
+    if isinstance(value, float) and math.isfinite(value):
         return int(value)
     return 0
 
@@ -129,6 +131,35 @@ def ratio(numerator: int, denominator: int) -> float:
     if denominator <= 0:
         return 0.0
     return round(numerator / denominator, 6)
+
+
+def complete_token_usage(cost: dict[str, Any], metrics: dict[str, Any]) -> bool:
+    # A turn can have some usage records but still miss a provider attempt.
+    records = cost["usage_record_count"]
+    calls = cost.get("logical_call_count", metrics.get("llm_calls_per_task", 0))
+    covered = cost.get("covered_logical_call_count", calls)
+    attempts = cost.get("provider_record_count", records)
+    counts = (
+        records, calls, covered, attempts, cost.get("input_tokens"), cost.get("output_tokens")
+    )
+    return (
+        all(type(value) is int and 0 <= value < 2**64 for value in counts)
+        and records == attempts
+        and records >= covered >= calls
+        and cost["input_tokens"] + cost["output_tokens"] > 0
+    )
+
+
+def token_efficiency(
+    total_tokens: int, successes: int, turns: int, complete: int
+) -> dict[str, Any]:
+    # Include failed turns in spend. Recompute from totals across runs, never average ratios.
+    return {
+        "complete_token_usage_turns": complete,
+        "tokens_per_successful_turn": (
+            round(total_tokens / successes, 3) if successes and complete == turns else None
+        ),
+    }
 
 
 def rate_from_counts(counts: Any, keys: set[str], total: int) -> float:
@@ -1209,6 +1240,9 @@ def summarize_run(
     total_completed_side_effects = 0
     total_repair_attempts = 0
     usage_recorded_turns = 0
+    complete_token_usage_turns = 0
+    priced_turns = estimated_nanos = 0
+    delivery_status_counts: Counter[str] = Counter()
     total_usage_records = 0
     total_usage_input_tokens = 0
     total_usage_output_tokens = 0
@@ -1259,6 +1293,11 @@ def summarize_run(
             verifier_pass_counts[str(verifier.get("pass"))] += 1
         else:
             verifier_pass_counts["missing"] += 1
+        delivery = get_path(result, "notification", "delivery_status") or get_path(summary, "delivery", "status")
+        delivery_status_counts[delivery if isinstance(delivery, str) and delivery in {
+            "accepted", "completed", "user_confirmed", "failed", "query_required", "pending",
+            "uncertain", "not_required", "delivered", "sent"
+        } else "unconfirmed"] += 1
         total_verifier_calls += verifier_call_count(trace, summary)
         final_stop_signal = normalized_signal(summary.get("final_stop_signal")) or normalized_signal(
             trace.get("final_stop_signal")
@@ -1305,6 +1344,16 @@ def summarize_run(
         llm_cost = metrics.get("llm_cost")
         if isinstance(llm_cost, dict) and safe_int(llm_cost.get("usage_record_count")) > 0:
             usage_recorded_turns += 1
+            complete = complete_token_usage(llm_cost, metrics)
+            complete_token_usage_turns += complete
+            nanos = llm_cost.get("estimated_cost_usd_nanos")
+            if (complete and llm_cost.get("status") == "known"
+                    and type(llm_cost.get("priced_record_count")) is int
+                    and llm_cost["priced_record_count"] == llm_cost["usage_record_count"]
+                    and not llm_cost.get("unknown_record_count") and not llm_cost.get("unknown_reasons")
+                    and type(nanos) is int and 0 <= nanos < 2**64):
+                priced_turns += 1
+                estimated_nanos += nanos
             total_usage_records += safe_int(llm_cost.get("usage_record_count"))
             total_usage_input_tokens += safe_int(llm_cost.get("input_tokens"))
             total_usage_output_tokens += safe_int(llm_cost.get("output_tokens"))
@@ -1470,6 +1519,7 @@ def summarize_run(
         "route_gate_counts": dict(sorted(route_gate_counts.items())),
         "failure_attribution_counts": dict(sorted(failure_attribution_counts.items())),
         "verifier_pass_counts": dict(sorted(verifier_pass_counts.items())),
+        "delivery_status_counts": dict(sorted(delivery_status_counts.items())),
         "provider_counts": dict(sorted(provider_counts.items())),
         "vendor_counts": dict(sorted(vendor_counts.items())),
         "budget_profile_counts": dict(sorted(budget_profile_counts.items())),
@@ -1551,6 +1601,8 @@ def summarize_run(
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "total_tokens": total_tokens,
+            **token_efficiency(total_tokens, succeeded, total_turns, complete_token_usage_turns),
+            "estimated_cost_usd_nanos": estimated_nanos if priced_turns == total_turns > 0 else None,
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "cached_input_tokens": total_cached_input_tokens,
@@ -1613,6 +1665,28 @@ def summarize_run(
 
 
 def summarize_run_dirs(
+    run_dirs: list[Path],
+    provider: str = "unknown",
+    vendor: str = "unknown",
+    budget_profile: str = "unknown",
+    dedupe_latest_case: bool = False,
+) -> dict[str, Any]:
+    # The selected cohort and the cost of every original attempt are distinct.
+    args = (run_dirs, provider, vendor, budget_profile)
+    selected = _summarize_selected(*args, dedupe_latest_case)
+    attempts = _summarize_selected(*args, False) if dedupe_latest_case else selected
+    selected["all_attempts"] = {
+        key: attempts[key] for key in ("turns_total", "parse_errors", "status_counts",
+                                      "verifier_pass_counts", "delivery_status_counts")
+    }
+    selected["all_attempts"].update({
+        key: attempts["llm"][key] for key in ("total_tokens", "complete_token_usage_turns",
+                                               "tokens_per_successful_turn", "estimated_cost_usd_nanos")
+    })
+    return selected
+
+
+def _summarize_selected(
     run_dirs: list[Path],
     provider: str = "unknown",
     vendor: str = "unknown",
@@ -1719,6 +1793,9 @@ def summarize_run_dirs(
         safe_int(get_path(summary, "llm", "usage_recorded_turns"))
         for summary in summaries
     )
+    complete_token_usage_turns = sum(
+        summary["llm"]["complete_token_usage_turns"] for summary in summaries
+    )
     cache_metric_record_count = sum(
         safe_int(get_path(summary, "llm", "cache_metric_record_count"))
         for summary in summaries
@@ -1809,6 +1886,7 @@ def summarize_run_dirs(
         (safe_int(get_path(summary, "wall_time", "max_ms")) for summary in summaries),
         default=0,
     )
+    costs = [item["llm"]["estimated_cost_usd_nanos"] for item in summaries if item["turns_total"]]
     status_counts = merge_counter_field(summaries, "status_counts")
     by_prompt = merge_by_prompt(summaries)
     result: dict[str, Any] = {
@@ -1869,6 +1947,13 @@ def summarize_run_dirs(
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "total_tokens": total_tokens,
+            "estimated_cost_usd_nanos": sum(costs) if costs and None not in costs else None,
+            **token_efficiency(
+                total_tokens,
+                status_counts.get("succeeded", 0),
+                turns_total,
+                complete_token_usage_turns,
+            ),
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "cached_input_tokens": cached_input_tokens,

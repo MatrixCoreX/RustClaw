@@ -1,4 +1,6 @@
 schema_version = 1
+# max_tokens_per_successful_turn is optional per profile. Calibrate with
+# comparable fixtures first. An enabled budget requires complete usage.
 
 [profiles.focused]
 min_pass_rate = 1.0

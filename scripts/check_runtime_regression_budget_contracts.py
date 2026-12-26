@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 REQUIRED_TOKENS: dict[str, tuple[str, ...]] = {
     "scripts/nl_tests/summarize_rollout_metrics.py": (
+        '"tokens_per_successful_turn"',
+        '"all_attempts"',
         '"cached_input_tokens"',
         '"uncached_input_tokens"',
         '"cache_read_ratio"',
@@ -26,6 +28,7 @@ REQUIRED_TOKENS: dict[str, tuple[str, ...]] = {
         "schema_version = 1",
         "[profiles.focused]",
         "[profiles.continuous_coding]",
+        "max_tokens_per_successful_turn",
         "max_avg_prompt_tokens",
         "max_avg_uncached_input_tokens",
         "min_cache_read_ratio",
@@ -37,6 +40,7 @@ REQUIRED_TOKENS: dict[str, tuple[str, ...]] = {
     ),
     "scripts/nl_tests/check_runtime_regression_budget.py": (
         "RUNTIME_REGRESSION_BUDGET_SELF_TEST ok",
+        '"max_tokens_per_successful_turn"',
         '"max_avg_prompt_tokens"',
         '"max_avg_uncached_input_tokens"',
         '"min_cache_read_ratio"',

@@ -61,6 +61,10 @@ def load_contract(path: Path, profile: str) -> dict[str, Any]:
         raise ValueError("runtime_budget.min_wall_time_samples_invalid")
     if "max_p95_wall_time_ms" in selected and (type(selected["max_p95_wall_time_ms"]) not in (int,float) or not math.isfinite(selected["max_p95_wall_time_ms"]) or selected["max_p95_wall_time_ms"] < 0):
         raise ValueError("runtime_budget.max_p95_wall_time_ms_invalid")
+    if "max_tokens_per_successful_turn" in selected:
+        limit = selected["max_tokens_per_successful_turn"]
+        if type(limit) not in (int, float) or not math.isfinite(limit) or limit < 0:
+            raise ValueError("runtime_budget.max_tokens_per_successful_turn_invalid")
     return selected
 
 
@@ -199,6 +203,12 @@ def evaluate(metrics: dict[str, Any], budget: dict[str, Any]) -> dict[str, Any]:
         provider_errors <= number(budget["max_provider_final_errors"]),
     )
 
+    if "max_tokens_per_successful_turn" in budget:
+        current = nested(metrics, "llm", "tokens_per_successful_turn", default=None)
+        limit = budget["max_tokens_per_successful_turn"]
+        valid = type(current) in (int, float) and math.isfinite(current) and current >= 0
+        threshold(checks, "max_tokens_per_successful_turn", current if valid else None,
+                  limit, valid and current <= limit)
     failures = [name for name, result in checks.items() if not result["passed"]]
     return {
         "schema_version": 1,
