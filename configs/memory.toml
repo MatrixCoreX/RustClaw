@@ -215,6 +215,11 @@ route_trigger_budget_chars = 900
 
 # 记忆索引使用的 embedding 模型标识；local-hash-v3 表示带 Unicode 归一化和有界 token 投影的本地哈希向量。
 # Embedding model identifier for memory indexing; local-hash-v3 is the local hash profile with Unicode normalization and bounded token projection.
+# 可选离线模型 local-context-v1 使用本地对齐语料。默认设置不加载模型文件。
+# To opt in to local-context-v1, keep provider_kind local, set embedding_dims
+# to the number of contexts, embedding_version to the full lowercase SHA-256,
+# and embedding_endpoint_ref to the absolute directory of semantic-<digest>.json.
+# See docs/architecture/17-rag-knowledge-retrieval.md for reindex and rollback.
 embedding_model = "local-hash-v3"
 
 # embedding 向量维度。local-hash-v3 固定为 24。
@@ -233,8 +238,8 @@ embedding_batch_size = 16
 # Embedding provider kind. local never sends outbound requests; remote_http also requires explicit user consent.
 embedding_provider_kind = "local"
 
-# 远端 embedding endpoint 的配置引用。local 模式留空。
-# Config reference for a remote embedding endpoint. Keep empty for local mode.
+# 远端 embedding endpoint 的配置引用。默认模型留空。
+# Config reference for a remote embedding endpoint. Keep empty for the default local hash model.
 embedding_endpoint_ref = ""
 
 # 远端凭据引用（环境变量名或 credential broker ref），不得填写密钥原文。

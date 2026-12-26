@@ -321,7 +321,11 @@ pub(crate) fn configured_profile(cfg: &MemoryConfig) -> anyhow::Result<MemoryEmb
             && cfg.embedding_max_request_bytes >= 1024,
         "memory_embedding_limit_invalid"
     );
-    let dimensions = if provider_kind == "local" {
+    let hashed = provider_kind == "local" && !super::embedding::semantic::requested(cfg);
+    if super::embedding::semantic::requested(cfg) {
+        super::embedding::semantic::model(cfg)?;
+    }
+    let dimensions = if hashed {
         super::embedding::LOCAL_HASH_DIMS
     } else {
         cfg.embedding_dims
@@ -337,12 +341,12 @@ pub(crate) fn configured_profile(cfg: &MemoryConfig) -> anyhow::Result<MemoryEmb
             "memory_embedding_remote_refs_required"
         );
     }
-    let model_name = if provider_kind == "local" {
+    let model_name = if hashed {
         super::embedding::LOCAL_HASH_MODEL_ID.to_string()
     } else {
         cfg.embedding_model.trim().to_string()
     };
-    let profile_version = if provider_kind == "local" {
+    let profile_version = if hashed {
         super::embedding::LOCAL_HASH_VERSION.to_string()
     } else {
         cfg.embedding_version.trim().to_string()
@@ -378,7 +382,7 @@ pub(crate) fn configured_profile(cfg: &MemoryConfig) -> anyhow::Result<MemoryEmb
         short_digest(config_digest.as_bytes())
     );
     Ok(MemoryEmbeddingProfile {
-        profile_id: if provider_kind == "local" {
+        profile_id: if hashed {
             LOCAL_PROFILE_ID.to_string()
         } else {
             profile_id
@@ -506,6 +510,16 @@ pub(crate) fn enqueue_retrieval_embedding(
     };
     let scope_ref = scope_ref.unwrap_or(principal_id);
     ensure_vector_pipeline_schema(db)?;
+    let profile_id: String = db
+        .query_row(
+            "SELECT profile_id FROM memory_embedding_profiles
+         WHERE provider_kind='local' AND model_name=?1 AND state='active' LIMIT 1",
+            [claw_core::retrieval_embedding::SEMANTIC_MODEL_ID],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or_else(|| LOCAL_PROFILE_ID.to_owned());
+    let generation = active_generation_for_principal(db, principal_id, &profile_id, 1)?;
     let projection_digest = searchable_projection_digest(search_text);
     let job_id = format!("memory_embedding_job_{}", uuid::Uuid::new_v4().simple());
     let request_item_id = format!("memory_embedding_item:{retrieval_id}:{projection_digest}");
@@ -515,7 +529,7 @@ pub(crate) fn enqueue_retrieval_embedding(
             job_id, retrieval_id, principal_id, scope_kind, scope_ref, profile_id, profile_generation,
             request_item_id, projection_version, projection_digest,
             consent_policy_digest, status, not_before_ts, created_at_ts, updated_at_ts
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9, ?10, 'queued', ?11, ?11, ?11)
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?12, ?7, ?8, ?9, ?10, 'queued', ?11, ?11, ?11)
          ON CONFLICT(retrieval_id, profile_id, profile_generation, projection_digest) DO NOTHING",
         params![
             job_id,
@@ -523,12 +537,13 @@ pub(crate) fn enqueue_retrieval_embedding(
             principal_id,
             scope_kind,
             scope_ref,
-            LOCAL_PROFILE_ID,
+            profile_id,
             request_item_id,
             PROJECTION_VERSION,
             projection_digest,
             digest_bytes(b"local_no_outbound"),
             now,
+            generation as i64,
         ],
     )?;
     Ok((db.changes() > 0).then_some(job_id))

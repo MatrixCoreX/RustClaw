@@ -1201,8 +1201,16 @@ fn kb_automatic_recall_uses_bounded_ann_candidates_above_exact_limit() {
         .get()
         .expect("KB db lock");
     let query_vector = crate::memory::embedding::embed_text_locally(query);
-    let candidates = super::fetch_kb_vector_candidates(&db, owner, &query_vector, 3, 2, 4)
-        .expect("bounded automatic ANN recall");
+    let candidates = super::fetch_kb_vector_candidates(
+        &db,
+        owner,
+        &claw_core::retrieval_embedding::local_hash_profile(),
+        &query_vector,
+        3,
+        2,
+        4,
+    )
+    .expect("bounded automatic ANN recall");
     assert!(candidates.len() <= 3);
     assert!(candidates.iter().any(|(row, _)| row.search_text == query));
 }

@@ -41,6 +41,7 @@ const EMBEDDING_CANDIDATE_SQL: &str = "SELECT job.job_id, job.principal_id, job.
              WHERE status = 'running' GROUP BY principal_id
          ) running ON running.principal_id = job.principal_id
          WHERE job.status IN ('queued', 'retry_wait') AND job.cancel_requested = 0
+           AND (profile.state IS NULL OR profile.state != 'retired')
            AND job.not_before_ts <= ?1
            AND COALESCE(json_extract(job.checkpoint_json,'$.phase'),'') != 'response_received'
            AND NOT EXISTS (
@@ -102,9 +103,23 @@ pub(crate) fn initialize_embedding_runtime(
     config: &claw_core::config::MemoryConfig,
 ) -> anyhow::Result<super::vector_store::MemoryEmbeddingProfile> {
     super::jobs::ensure_memory_job_schema(db)?;
-    let profile = super::vector_store::register_configured_profile(db, config)?;
     ensure_embedding_control_schema(db)?;
-    Ok(profile)
+    super::vector_store::ensure_vector_pipeline_schema(db)?;
+    // Activate exactly one local model for new outbox entries. Preserve
+    // existing vectors and snapshots for an explicit rollback.
+    let selected = super::vector_store::configured_profile(config)?;
+    super::projection_transaction::atomic(db, |tx| {
+        tx.execute(
+            "UPDATE memory_embedding_profiles
+            SET state=CASE WHEN profile_id=?1 THEN 'active' ELSE 'retired' END
+            WHERE provider_kind='local' AND model_name=?2 AND state IN ('active','retired')",
+            params![
+                selected.profile_id,
+                claw_core::retrieval_embedding::SEMANTIC_MODEL_ID
+            ],
+        )?;
+        super::vector_store::register_configured_profile(tx, config)
+    })
 }
 
 pub(crate) async fn run_one_embedding_batch(

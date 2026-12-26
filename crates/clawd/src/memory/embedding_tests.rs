@@ -326,3 +326,70 @@ fn remote_response_validation_rejects_count_dimension_and_non_finite_values() {
         "memory_embedding_response_normalization_mismatch"
     );
 }
+
+#[tokio::test]
+async fn pinned_local_semantic_profile_is_used_by_queue_and_query_then_rolled_back() {
+    use super::super::{embedding_jobs, vector_store};
+    use sha2::{Digest, Sha256};
+    let state = crate::AppState::test_default_with_fixture_provider().with_seeded_db_schema();
+    let db = state.core.db.get().unwrap();
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&dir).unwrap();
+    let data =
+        serde_json::json!({"schema_version":1,"contexts":[["airport","飞机"],["harbour","轮船"]]})
+            .to_string();
+    let key = format!("{:x}", Sha256::digest(data.as_bytes()));
+    let file = dir.join(format!("semantic-{key}.json"));
+    std::fs::write(&file, data).unwrap();
+    let mut cfg = MemoryConfig::default();
+    cfg.embedding_model = claw_core::retrieval_embedding::SEMANTIC_MODEL_ID.into();
+    cfg.embedding_endpoint_ref = dir.to_str().unwrap().into();
+    cfg.embedding_version = key;
+    cfg.embedding_dims = 3;
+    assert!(embedding_jobs::initialize_embedding_runtime(&db, &cfg).is_err());
+    cfg.embedding_dims = 2;
+    let profile = embedding_jobs::initialize_embedding_runtime(&db, &cfg).unwrap();
+    assert_ne!(profile.profile_id, vector_store::LOCAL_PROFILE_ID);
+    let provider = provider_for_profile(&profile, &cfg).unwrap();
+    let response = provider
+        .embed_batch(&[EmbeddingRequestItem {
+            request_item_id: "example".into(),
+            text: "airport".into(),
+            principal_id: "owner".into(),
+            purpose: claw_core::retrieval_embedding::EmbeddingPurpose::Document,
+        }])
+        .await
+        .unwrap();
+    assert_eq!(
+        response[0].vector,
+        embed_one_with_config(&cfg, "飞机").unwrap()
+    );
+    assert_ne!(
+        response[0].vector,
+        embed_one_with_config(&cfg, "轮船").unwrap()
+    );
+    let enqueue = |id| {
+        let job = vector_store::enqueue_retrieval_embedding(
+            &db,
+            id,
+            Some("owner"),
+            "principal",
+            Some("owner"),
+            "airport",
+        )
+        .unwrap()
+        .unwrap();
+        db.query_row(
+            "SELECT profile_id FROM memory_embedding_jobs WHERE job_id=?1",
+            [job],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(enqueue(1), profile.profile_id);
+    let defaults = MemoryConfig::default();
+    embedding_jobs::initialize_embedding_runtime(&db, &defaults).unwrap();
+    assert_eq!(enqueue(2), vector_store::LOCAL_PROFILE_ID);
+    assert!(provider_for_profile(&profile, &defaults).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}

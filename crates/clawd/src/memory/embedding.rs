@@ -6,6 +6,9 @@ use claw_core::config::MemoryConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+#[path = "embedding_semantic.rs"]
+pub(crate) mod semantic;
+
 pub(crate) const LOCAL_HASH_MODEL_ID: &str = claw_core::retrieval_embedding::LOCAL_HASH_MODEL_ID;
 pub(crate) const LOCAL_HASH_DIMS: usize = claw_core::retrieval_embedding::LOCAL_HASH_DIMS;
 pub(crate) const LOCAL_HASH_VERSION: &str = claw_core::retrieval_embedding::LOCAL_HASH_VERSION;
@@ -338,7 +341,32 @@ pub(crate) fn provider_for_profile(
     config: &MemoryConfig,
 ) -> Result<Box<dyn MemoryEmbeddingProvider>, EmbeddingProviderError> {
     match profile.provider_kind.as_str() {
-        "local" => Ok(Box::new(LocalHashEmbeddingProvider)),
+        "local" if profile.model_name == claw_core::retrieval_embedding::SEMANTIC_MODEL_ID => {
+            let mismatch = || {
+                provider_error(
+                    "memory_embedding_provider_profile_mismatch",
+                    false,
+                    None,
+                    None,
+                )
+            };
+            let expected =
+                super::vector_store::configured_profile(config).map_err(|_| mismatch())?;
+            if expected.profile_id != profile.profile_id
+                || expected.config_digest != profile.config_digest
+                || expected.profile_version != profile.profile_version
+                || expected.dimensions != profile.dimensions
+                || expected.normalization != profile.normalization
+            {
+                return Err(mismatch());
+            }
+            Ok(Box::new(semantic::Provider(
+                semantic::model(config).map_err(|_| mismatch())?,
+            )))
+        }
+        "local" if profile.profile_id == super::vector_store::LOCAL_PROFILE_ID => {
+            Ok(Box::new(LocalHashEmbeddingProvider))
+        }
         "mock" => Ok(Box::new(MockEmbeddingProvider {
             spec: MemoryEmbeddingSpec {
                 model_id: profile.model_name.clone(),
@@ -361,7 +389,7 @@ pub(crate) fn provider_for_profile(
 }
 
 pub(crate) fn embedding_spec_for_config(cfg: &MemoryConfig) -> MemoryEmbeddingSpec {
-    if cfg.embedding_provider_kind.trim() == "local" {
+    if cfg.embedding_provider_kind.trim() == "local" && !semantic::requested(cfg) {
         local_hash_embedding_spec()
     } else {
         MemoryEmbeddingSpec {
@@ -388,6 +416,15 @@ pub(crate) fn local_hash_embedding_spec() -> MemoryEmbeddingSpec {
 pub(crate) fn embed_one_with_config(cfg: &MemoryConfig, text: &str) -> anyhow::Result<Vec<f32>> {
     if cfg.embedding_provider_kind.trim() != "local" {
         anyhow::bail!("memory_embedding_async_provider_required");
+    }
+    if semantic::requested(cfg) {
+        return Ok(semantic::model(cfg)?
+            .encode(
+                text,
+                claw_core::retrieval_embedding::EmbeddingPurpose::Query,
+                "memory:local",
+            )?
+            .vector);
     }
     Ok(embed_text_locally(text))
 }

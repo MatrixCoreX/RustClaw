@@ -270,9 +270,24 @@ fn retrieve_indexed_memories_with_project_ref(
     let mut vector_scope_candidates = Vec::new();
     let embedding_principal = principal_id.as_deref().unwrap_or(&scope_user_key);
     // Memory and knowledge both use this principal's local query profile.
-    let query = super::embedding::embed_text_locally_for_principal(anchor_prompt, embedding_principal)?;
+    let (profile, model) = if super::embedding::semantic::requested(&state.policy.memory) {
+        (
+            super::vector_store::configured_profile(&state.policy.memory)?,
+            super::embedding::semantic::model(&state.policy.memory)?,
+        )
+    } else {
+        (
+            super::vector_store::local_profile(),
+            claw_core::retrieval_embedding::LocalModel::default(),
+        )
+    };
+    let encoded = model.encode(
+        anchor_prompt,
+        claw_core::retrieval_embedding::EmbeddingPurpose::Query,
+        embedding_principal,
+    )?;
+    let query = encoded.vector;
     if let Some(access) = access.as_ref() {
-        let profile = super::vector_store::local_profile();
         let index = super::vector_store::ExactSqliteVectorIndex;
         if let Ok(neighbors) = index.nearest(
             &db,
@@ -339,11 +354,12 @@ fn retrieve_indexed_memories_with_project_ref(
         .pool_for("kb")?
         .get()
         .map_err(|error| anyhow!("kb_skill_storage_pool:{error}"))?;
-    let kb_query = query;
+
     let kb_vector_candidates = fetch_kb_vector_candidates(
         &kb,
         &scope_user_key,
-        &kb_query,
+        &encoded.profile,
+        &query,
         state.policy.memory.vector_candidate_limit.max(6),
         if crate::runtime_memory::sqlite_resource_profile()
             == crate::runtime_memory::SqliteResourceProfile::Constrained
@@ -386,7 +402,6 @@ fn retrieve_indexed_memories_with_project_ref(
     }
 
     let keywords = super::embedding::tokenize_text(anchor_prompt);
-    let query_vec = super::embedding::embed_one_with_config(&state.policy.memory, anchor_prompt)?;
     let embedding_spec = super::embedding::embedding_spec_for_config(&state.policy.memory);
     let newest_ts = merged.iter().map(|v| v.updated_at_ts).max().unwrap_or(0);
     let oldest_ts = merged
@@ -412,11 +427,12 @@ fn retrieve_indexed_memories_with_project_ref(
                 .get(&(row.source_kind.clone(), row.id))
                 .copied()
                 .unwrap_or_else(|| {
-                    if row.embedding_model == embedding_spec.model_id
+                    if embedding_spec.provider_kind == "local"
+                        && row.embedding_model == embedding_spec.model_id
                         && row.embedding_dims == embedding_spec.dims
                         && row.embedding_version == embedding_spec.version
                     {
-                        cosine_similarity(&query_vec, &vector_from_json(&row.vector_json))
+                        cosine_similarity(&query, &vector_from_json(&row.vector_json))
                     } else {
                         0.0
                     }
@@ -1385,6 +1401,7 @@ fn fetch_fts_candidates(
 fn fetch_kb_vector_candidates(
     db: &Connection,
     user_key: &str,
+    profile: &claw_core::retrieval_embedding::EmbeddingProfile,
     query_vector: &[f32],
     limit: usize,
     exact_vector_limit: usize,
@@ -1410,10 +1427,7 @@ fn fetch_kb_vector_candidates(
           AND g.state = 'active'
           AND g.namespace_revision = n.revision
          WHERE n.owner_user_key = ?1 AND g.profile_id = ?2",
-        params![
-            user_key,
-            claw_core::retrieval_embedding::LOCAL_HASH_PROFILE_ID,
-        ],
+        params![user_key, profile.profile_id,],
         |row| row.get::<_, i64>(0),
     )?;
     let vector_count = vector_count.max(0) as usize;
@@ -1452,10 +1466,10 @@ fn fetch_kb_vector_candidates(
                 params![
                     RETRIEVAL_SOURCE_KB_DOC,
                     user_key,
-                    claw_core::retrieval_embedding::LOCAL_HASH_PROFILE_ID,
-                    claw_core::retrieval_embedding::LOCAL_HASH_MODEL_ID,
-                    claw_core::retrieval_embedding::LOCAL_HASH_DIMS as i64,
-                    claw_core::retrieval_embedding::LOCAL_HASH_VERSION,
+                    profile.profile_id,
+                    profile.model_id,
+                    profile.dimensions as i64,
+                    profile.version,
                 ],
                 map_kb_retrieval_row,
             )?
@@ -1478,20 +1492,14 @@ fn fetch_kb_vector_candidates(
                  WHERE n.owner_user_key = ?1 AND g.profile_id = ?2
                  ORDER BY g.namespace, g.generation",
             )?;
-            let rows = stmt.query_map(
-                params![
-                    user_key,
-                    claw_core::retrieval_embedding::LOCAL_HASH_PROFILE_ID,
-                ],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, i64>(3)?,
-                    ))
-                },
-            )?;
+            let rows = stmt.query_map(params![user_key, profile.profile_id,], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
         for (namespace, generation, profile_id, indexed_rows) in active_generations {
@@ -1582,10 +1590,10 @@ fn fetch_kb_vector_candidates(
                 params![
                     RETRIEVAL_SOURCE_KB_DOC,
                     user_key,
-                    claw_core::retrieval_embedding::LOCAL_HASH_PROFILE_ID,
-                    claw_core::retrieval_embedding::LOCAL_HASH_MODEL_ID,
-                    claw_core::retrieval_embedding::LOCAL_HASH_DIMS as i64,
-                    claw_core::retrieval_embedding::LOCAL_HASH_VERSION,
+                    profile.profile_id,
+                    profile.model_id,
+                    profile.dimensions as i64,
+                    profile.version,
                     claw_core::retrieval_embedding::VECTOR_ANN_PROJECTION_VERSION,
                     buckets[0] as i64,
                     buckets[1] as i64,
