@@ -303,7 +303,7 @@ fn claim_due_paused_checkpoint_task_sets_machine_resume_lease() {
 #[test]
 fn due_checkpoint_waits_for_frontend_worker_lease_and_claim_rechecks_it() {
     let state = state_with_tasks_table();
-    let now = 5_000;
+    let now = crate::now_ts_u64() as i64;
     let due = json!({
         "task_lifecycle": {
             "state": "waiting",

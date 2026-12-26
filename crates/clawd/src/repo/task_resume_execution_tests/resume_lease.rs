@@ -260,7 +260,7 @@ fn stale_resume_generation_cannot_renew_same_worker_lease() {
 
 #[test]
 fn resumed_agent_progress_cannot_erase_dispatch_coordination() {
-    let now = 20_000;
+    let now = crate::now_ts_u64() as i64;
     let (state, claimed) =
         claimed_dispatch_fixture("progress-dispatch", "ckpt-progress-dispatch", now);
     let progress = json!({

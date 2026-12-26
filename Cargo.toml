@@ -11,6 +11,7 @@ members = [
     "crates/skill-runner",
     "crates/skill-sdk",
     "crates/agent-sdk",
+    "crates/task-store",
     "crates/telegramd",
     "crates/wechatd",
     "crates/feishud",

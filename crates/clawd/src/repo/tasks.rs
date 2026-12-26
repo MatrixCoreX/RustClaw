@@ -1,5 +1,6 @@
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
+use task_store::LeaseStore;
 use tracing::{debug, warn};
 #[cfg(test)]
 use uuid::Uuid;
@@ -84,16 +85,21 @@ pub(crate) fn worker_task_write_rejection(
 ) -> anyhow::Error {
     let row = match db
         .query_row(
-            "SELECT status, lease_owner, COALESCE(claim_attempt, 0)
+            concat!(
+                "SELECT status, lease_owner, COALESCE(claim_attempt, 0), ",
+                include_str!("task_live_lease.sql"),
+                "
              FROM tasks
              WHERE task_id = ?1
-             LIMIT 1",
+             LIMIT 1"
+            ),
             params![task_id],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, Option<String>>(1)?,
                     row.get::<_, i64>(2)?,
+                    row.get::<_, bool>(3)?,
                 ))
             },
         )
@@ -102,14 +108,17 @@ pub(crate) fn worker_task_write_rejection(
         Ok(row) => row,
         Err(error) => return anyhow::Error::new(error),
     };
-    let (task_status, lease_owner, active_claim_attempt) = match row {
-        Some((status, owner, claim_attempt)) => (Some(status), owner, Some(claim_attempt)),
-        None => (None, None, None),
+    let (task_status, lease_owner, active_claim_attempt, live) = match row {
+        Some((status, owner, claim_attempt, live)) => {
+            (Some(status), owner, Some(claim_attempt), live)
+        }
+        None => (None, None, None, false),
     };
     let status_code = if task_status
         .as_deref()
         .is_some_and(|status| expected_statuses.contains(&status))
-        && (lease_owner.as_deref() != Some(state.worker.worker_id.as_str())
+        && (!live
+            || lease_owner.as_deref() != Some(state.worker.worker_id.as_str())
             || active_claim_attempt != Some(expected_claim_attempt))
     {
         WORKER_LEASE_LOST_STATUS_CODE
@@ -135,8 +144,27 @@ pub(crate) fn worker_task_write_rejection(
     })
 }
 
+struct SqliteWorker<'a>(&'a AppState);
+
+impl LeaseStore for SqliteWorker<'_> {
+    type Task = ClaimedTask;
+    fn claim(&mut self) -> anyhow::Result<Option<ClaimedTask>> {
+        claim_sqlite(self.0)
+    }
+    fn renew(&mut self, id: &str, generation: i64) -> anyhow::Result<bool> {
+        renew_sqlite(self.0, id, generation)
+    }
+    fn checkpoint(&mut self, id: &str, generation: i64, checkpoint: &str) -> anyhow::Result<()> {
+        checkpoint_sqlite(self.0, id, generation, checkpoint)
+    }
+}
+
 pub(crate) fn claim_next_task(state: &AppState) -> anyhow::Result<Option<ClaimedTask>> {
-    let db = state
+    SqliteWorker(state).claim()
+}
+
+fn claim_sqlite(state: &AppState) -> anyhow::Result<Option<ClaimedTask>> {
+    let mut db = state
         .core
         .db
         .get()
@@ -193,10 +221,12 @@ pub(crate) fn claim_next_task(state: &AppState) -> anyhow::Result<Option<Claimed
         return Ok(None);
     };
 
+    drop(stmt);
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let now_text = now_ts();
     let claimed_at = now_ts_u64() as i64;
     let lease_expires_at = worker_task_lease_expires_at(state, claimed_at);
-    let changed = db.execute(
+    let changed = tx.execute(
         "UPDATE tasks
          SET status = 'running',
              updated_at = ?2,
@@ -206,7 +236,9 @@ pub(crate) fn claim_next_task(state: &AppState) -> anyhow::Result<Option<Claimed
              claim_attempt = ?6
          WHERE task_id = ?1
            AND status = 'queued'
-           AND COALESCE(claim_attempt, 0) = ?7",
+           AND COALESCE(claim_attempt, 0) = ?7
+           AND COALESCE(CAST(json_extract(result_json,'$.task_lifecycle.next_check_after') AS INTEGER),0)<=?4
+           AND NOT EXISTS(SELECT 1 FROM child_task_graph_nodes WHERE child_task_id=?1 AND readiness NOT IN ('ready','running'))",
         params![
             task.task_id,
             now_text,
@@ -225,7 +257,8 @@ pub(crate) fn claim_next_task(state: &AppState) -> anyhow::Result<Option<Claimed
         );
         return Ok(None);
     }
-    crate::repo::child_task_graph::mark_child_graph_node_running(&db, &task.task_id, &now_text)?;
+    crate::repo::child_task_graph::mark_child_graph_node_running(&tx, &task.task_id, &now_text)?;
+    tx.commit()?;
 
     debug!(
         "claim_next_task: worker_id={} claimed task_id={} user_id={} chat_id={} kind={}",
@@ -246,7 +279,8 @@ pub(crate) fn requeue_task_after_resource_wait(
         .get()
         .map_err(|e| anyhow::anyhow!("db pool: {e}"))?;
     let changed = db.execute(
-        "UPDATE tasks
+        concat!(
+            "UPDATE tasks
          SET status = 'queued',
              result_json = ?2,
              error_text = NULL,
@@ -256,7 +290,10 @@ pub(crate) fn requeue_task_after_resource_wait(
          WHERE task_id = ?1
            AND status = 'running'
            AND lease_owner = ?4
-           AND claim_attempt = ?5",
+           AND claim_attempt = ?5
+           AND ",
+            include_str!("task_live_lease.sql")
+        ),
         params![
             task_id,
             result_json,
@@ -301,19 +338,24 @@ pub(crate) fn update_task_success(
             &["running", "succeeded"],
         ));
     }
-    let result_json = success_artifacts::prepare_succeeded_result_json(state, task_id, result_json)?;
+    let result_json =
+        success_artifacts::prepare_succeeded_result_json(state, task_id, result_json)?;
     let db = state
         .core
         .db
         .get()
         .map_err(|e| anyhow::anyhow!("db pool: {e}"))?;
     let changed = db.execute(
-        "UPDATE tasks
+        concat!(
+            "UPDATE tasks
          SET status = 'succeeded', result_json = ?2, error_text = NULL, updated_at = ?3
          WHERE task_id = ?1
            AND status = 'running'
            AND lease_owner = ?4
-           AND claim_attempt = ?5",
+           AND claim_attempt = ?5
+           AND ",
+            include_str!("task_live_lease.sql")
+        ),
         params![
             task_id,
             result_json,
@@ -345,13 +387,17 @@ pub(crate) fn update_task_success(
                 && async_poll_terminal_projection_without_visible_reply(&existing_result_json)
             {
                 let changed = db.execute(
-                    "UPDATE tasks
+                    concat!(
+                        "UPDATE tasks
                      SET result_json = ?2, error_text = NULL, updated_at = ?3
                      WHERE task_id = ?1
                        AND status = 'succeeded'
                        AND result_json = ?4
                        AND lease_owner = ?5
-                       AND claim_attempt = ?6",
+                       AND claim_attempt = ?6
+                       AND ",
+                        include_str!("task_live_lease.sql")
+                    ),
                     params![
                         task_id,
                         result_json,
@@ -383,6 +429,10 @@ pub(crate) fn touch_running_task(
     task_id: &str,
     claim_attempt: i64,
 ) -> anyhow::Result<bool> {
+    SqliteWorker(state).renew(task_id, claim_attempt)
+}
+
+fn renew_sqlite(state: &AppState, task_id: &str, claim_attempt: i64) -> anyhow::Result<bool> {
     let db = state
         .core
         .db
@@ -391,13 +441,18 @@ pub(crate) fn touch_running_task(
     let heartbeat_at = now_ts_u64() as i64;
     let current_result_json = db
         .query_row(
-            "SELECT result_json
+            concat!(
+                "SELECT result_json
              FROM tasks
              WHERE task_id = ?1
                AND status = 'running'
                AND lease_owner = ?2
                AND claim_attempt = ?3
-             LIMIT 1",
+               AND ",
+                include_str!("task_live_lease.sql"),
+                "
+             LIMIT 1"
+            ),
             params![task_id, state.worker.worker_id.as_str(), claim_attempt],
             |row| row.get::<_, Option<String>>(0),
         )
@@ -415,14 +470,19 @@ pub(crate) fn touch_running_task(
         return Ok(false);
     }
     let changed = db.execute(
-        "UPDATE tasks
+        concat!(
+            "UPDATE tasks
          SET updated_at = ?2,
              lease_expires_at = ?3
          WHERE task_id = ?1
            AND status = 'running'
            AND lease_owner = ?4
            AND claim_attempt = ?5
-           AND result_json IS ?6",
+           AND ",
+            include_str!("task_live_lease.sql"),
+            "
+           AND result_json IS ?6"
+        ),
         params![
             task_id,
             heartbeat_at.to_string(),
@@ -474,13 +534,18 @@ pub(crate) fn is_task_claim_active(
         .map_err(|e| anyhow::anyhow!("db pool: {e}"))?;
     let active = db
         .query_row(
-            "SELECT 1
+            concat!(
+                "SELECT 1
              FROM tasks
              WHERE task_id = ?1
                AND status = 'running'
                AND lease_owner = ?2
                AND claim_attempt = ?3
-             LIMIT 1",
+               AND ",
+                include_str!("task_live_lease.sql"),
+                "
+             LIMIT 1"
+            ),
             params![task_id, state.worker.worker_id.as_str(), claim_attempt],
             |_| Ok(()),
         )
@@ -500,10 +565,14 @@ pub(crate) fn is_task_claim_active_or_pending_ask_success_projection(
         .map_err(|e| anyhow::anyhow!("db pool: {e}"))?;
     let row = db
         .query_row(
-            "SELECT status, result_json, lease_owner, COALESCE(claim_attempt, 0)
+            concat!(
+                "SELECT status, result_json, lease_owner, COALESCE(claim_attempt, 0)
              FROM tasks
-             WHERE task_id = ?1
-             LIMIT 1",
+             WHERE task_id = ?1 AND ",
+                include_str!("task_live_lease.sql"),
+                "
+             LIMIT 1"
+            ),
             params![task_id],
             |row| {
                 Ok((
@@ -547,13 +616,18 @@ pub(crate) fn update_task_progress_result(
     for _ in 0..3 {
         let current_result_json = db
             .query_row(
-                "SELECT result_json
+                concat!(
+                    "SELECT result_json
              FROM tasks
              WHERE task_id = ?1
                AND status = 'running'
                AND lease_owner = ?2
                AND claim_attempt = ?3
-             LIMIT 1",
+               AND ",
+                    include_str!("task_live_lease.sql"),
+                    "
+             LIMIT 1"
+                ),
                 params![task_id, state.worker.worker_id.as_str(), claim_attempt],
                 |row| row.get::<_, Option<String>>(0),
             )
@@ -581,14 +655,19 @@ pub(crate) fn update_task_progress_result(
             .map(|value| value.to_string())
             .unwrap_or_else(|| result_json.to_string());
         let changed = db.execute(
-            "UPDATE tasks
+            concat!(
+                "UPDATE tasks
              SET result_json = ?2,
                  updated_at = ?3
              WHERE task_id = ?1
                AND status IN ('queued','running')
                AND lease_owner = ?5
                AND claim_attempt = ?6
-               AND result_json IS ?4",
+               AND ",
+                include_str!("task_live_lease.sql"),
+                "
+               AND result_json IS ?4"
+            ),
             params![
                 task_id,
                 merged_result_json,
@@ -618,13 +697,23 @@ pub(crate) fn update_task_checkpointed_result(
     claim_attempt: i64,
     result_json: &str,
 ) -> anyhow::Result<()> {
+    SqliteWorker(state).checkpoint(task_id, claim_attempt, result_json)
+}
+
+fn checkpoint_sqlite(
+    state: &AppState,
+    task_id: &str,
+    claim_attempt: i64,
+    result_json: &str,
+) -> anyhow::Result<()> {
     let db = state
         .core
         .db
         .get()
         .map_err(|e| anyhow::anyhow!("db pool: {e}"))?;
     let changed = db.execute(
-        "UPDATE tasks
+        concat!(
+            "UPDATE tasks
          SET result_json = ?2,
              updated_at = ?3,
              lease_owner = NULL,
@@ -632,7 +721,10 @@ pub(crate) fn update_task_checkpointed_result(
          WHERE task_id = ?1
            AND status = 'running'
            AND lease_owner = ?4
-           AND claim_attempt = ?5",
+           AND claim_attempt = ?5
+           AND ",
+            include_str!("task_live_lease.sql")
+        ),
         params![
             task_id,
             result_json,
@@ -667,12 +759,16 @@ pub(crate) fn update_task_failure(
         .map_err(|e| anyhow::anyhow!("db pool: {e}"))?;
     let result_json = worker_failure_result_json(task_id, error_text);
     let changed = db.execute(
-        "UPDATE tasks
+        concat!(
+            "UPDATE tasks
          SET status = 'failed', result_json = ?2, error_text = ?3, updated_at = ?4
          WHERE task_id = ?1
            AND status = 'running'
            AND lease_owner = ?5
-           AND claim_attempt = ?6",
+           AND claim_attempt = ?6
+           AND ",
+            include_str!("task_live_lease.sql")
+        ),
         params![
             task_id,
             result_json,
@@ -718,11 +814,15 @@ pub(crate) fn update_task_runtime_timeout(
         .map_err(|e| anyhow::anyhow!("db pool: {e}"))?;
     let current_result = db
         .query_row(
-            "SELECT result_json FROM tasks
+            concat!(
+                "SELECT result_json FROM tasks
              WHERE task_id = ?1
                AND status = 'running'
                AND lease_owner = ?2
-               AND claim_attempt = ?3",
+               AND claim_attempt = ?3
+               AND ",
+                include_str!("task_live_lease.sql")
+            ),
             params![task_id, state.worker.worker_id.as_str(), claim_attempt],
             |row| row.get::<_, Option<String>>(0),
         )
@@ -768,14 +868,18 @@ pub(crate) fn update_task_runtime_timeout(
         );
     }
     let changed = db.execute(
-        "UPDATE tasks
+        concat!(
+            "UPDATE tasks
          SET status = 'timeout', result_json = ?2,
              error_text = 'runtime_deadline_exceeded', updated_at = ?3,
              lease_owner = NULL, lease_expires_at = 0
          WHERE task_id = ?1
            AND status = 'running'
            AND lease_owner = ?4
-           AND claim_attempt = ?5",
+           AND claim_attempt = ?5
+           AND ",
+            include_str!("task_live_lease.sql")
+        ),
         params![
             task_id,
             result.to_string(),
@@ -819,12 +923,16 @@ pub(crate) fn update_task_failure_with_result(
         .get()
         .map_err(|e| anyhow::anyhow!("db pool: {e}"))?;
     let changed = db.execute(
-        "UPDATE tasks
+        concat!(
+            "UPDATE tasks
          SET status = 'failed', result_json = ?2, error_text = ?3, updated_at = ?4
          WHERE task_id = ?1
            AND status = 'running'
            AND lease_owner = ?5
-           AND claim_attempt = ?6",
+           AND claim_attempt = ?6
+           AND ",
+            include_str!("task_live_lease.sql")
+        ),
         params![
             task_id,
             result_json,
@@ -922,7 +1030,8 @@ pub(crate) fn get_task_query_record(
             if let Some(result) = result_json.as_mut() {
                 crate::task_journal_archive::hydrate(&db, &task_id, result).map_err(|error| {
                     rusqlite::Error::FromSqlConversionFailure(
-                        2, rusqlite::types::Type::Text,
+                        2,
+                        rusqlite::types::Type::Text,
                         Box::new(std::io::Error::other(error.to_string())),
                     )
                 })?;

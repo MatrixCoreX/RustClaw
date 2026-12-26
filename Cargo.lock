@@ -828,6 +828,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "syn 2.0.117",
+ "task-store",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
@@ -4911,6 +4912,14 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "task-store"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
 ]
 
 [[package]]

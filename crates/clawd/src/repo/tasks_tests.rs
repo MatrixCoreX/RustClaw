@@ -1977,3 +1977,6 @@ mod checkpoint_lease;
 
 #[path = "tasks_tests/journal_archive.rs"]
 mod journal_archive;
+
+#[path="lease_contract_tests.rs"]
+mod lease_contract;

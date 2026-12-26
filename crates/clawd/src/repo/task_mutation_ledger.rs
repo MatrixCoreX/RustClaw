@@ -311,20 +311,39 @@ pub(crate) fn record_task_mutation_receipt(
     receipt_hash_source: &str,
     receipt_projection: Option<&Value>,
 ) -> anyhow::Result<()> {
-    let now = crate::now_ts_u64() as i64;
-    let receipt_hash = sha256_hex(receipt_hash_source.as_bytes());
-    let receipt_json = serialize_optional_projection(receipt_projection, "mutation receipt")?;
-    let mut db = pool.get().context("task_mutation_ledger_db_pool")?;
-    ensure_task_mutation_ledger_schema(&mut db)?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    require_active_task_claim(
-        &tx,
-        &lease.record.task_id,
-        &lease.lease_owner,
-        lease.claim_attempt,
-    )?;
-    let changed = tx.execute(
-        "UPDATE task_mutation_ledger
+    task_store::ReceiptStore::receipt(
+        &mut SqliteReceipts(pool),
+        lease,
+        receipt_hash_source,
+        receipt_projection,
+    )
+}
+
+pub(crate) struct SqliteReceipts<'a>(pub(crate) &'a DbPool);
+impl task_store::ReceiptStore for SqliteReceipts<'_> {
+    type Attempt = TaskMutationLease;
+    fn receipt(
+        &mut self,
+        lease: &TaskMutationLease,
+        receipt_hash_source: &str,
+        receipt_projection: Option<&Value>,
+    ) -> anyhow::Result<()> {
+        let pool = self.0;
+
+        let now = crate::now_ts_u64() as i64;
+        let receipt_hash = sha256_hex(receipt_hash_source.as_bytes());
+        let receipt_json = serialize_optional_projection(receipt_projection, "mutation receipt")?;
+        let mut db = pool.get().context("task_mutation_ledger_db_pool")?;
+        ensure_task_mutation_ledger_schema(&mut db)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_active_task_claim(
+            &tx,
+            &lease.record.task_id,
+            &lease.lease_owner,
+            lease.claim_attempt,
+        )?;
+        let changed = tx.execute(
+            "UPDATE task_mutation_ledger
          SET phase = 'receipt_recorded',
              receipt_hash = ?4,
              receipt_json = ?5,
@@ -336,22 +355,23 @@ pub(crate) fn record_task_mutation_receipt(
            AND lease_owner = ?7
            AND claim_attempt = ?8
            AND phase = 'attempt_started'",
-        params![
-            lease.record.task_id,
-            lease.record.fingerprint_hash,
-            lease.execution_token,
-            receipt_hash,
-            receipt_json,
-            now,
-            lease.lease_owner,
-            lease.claim_attempt
-        ],
-    )?;
-    if changed != 1 {
-        return Err(anyhow!("task_mutation_receipt_not_recordable"));
+            params![
+                lease.record.task_id,
+                lease.record.fingerprint_hash,
+                lease.execution_token,
+                receipt_hash,
+                receipt_json,
+                now,
+                lease.lease_owner,
+                lease.claim_attempt
+            ],
+        )?;
+        if changed != 1 {
+            return Err(anyhow!("task_mutation_receipt_not_recordable"));
+        }
+        tx.commit()?;
+        Ok(())
     }
-    tx.commit()?;
-    Ok(())
 }
 
 pub(crate) fn record_task_mutation_verification(
@@ -625,27 +645,32 @@ fn require_active_task_claim(
     expected_lease_owner: &str,
     expected_claim_attempt: i64,
 ) -> anyhow::Result<()> {
-    let row = db
-        .query_row(
-            "SELECT status, lease_owner, COALESCE(claim_attempt, 0)
-             FROM tasks
-             WHERE task_id = ?1
-             LIMIT 1",
-            params![task_id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, i64>(2)?,
-                ))
-            },
-        )
-        .optional()?;
-    let (task_status, active_lease_owner, active_claim_attempt) = match row {
-        Some((status, owner, attempt)) => (Some(status), owner, Some(attempt)),
-        None => (None, None, None),
+    // Older offline ledgers can predate the lease timestamp columns.
+    // Probe their schema only when preparing the normal statement fails.
+    let mut stmt=match db.prepare_cached(concat!("SELECT status,lease_owner,COALESCE(claim_attempt,0),
+        ",include_str!("task_live_lease.sql"),"
+        FROM tasks WHERE task_id=?1 LIMIT 1")){
+        Ok(stmt)=>stmt,
+        Err(_) if !table_has_column(db,"tasks","lease_expires_at")?=>db.prepare_cached(
+           "SELECT status,lease_owner,COALESCE(claim_attempt,0),1 FROM tasks WHERE task_id=?1 LIMIT 1")?,
+        Err(error)=>return Err(error.into())
     };
-    if task_status.as_deref() == Some("running")
+    let row = stmt
+        .query_row(params![task_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, bool>(3)?,
+            ))
+        })
+        .optional()?;
+    let (task_status, active_lease_owner, active_claim_attempt, live) = match row {
+        Some((status, owner, attempt, live)) => (Some(status), owner, Some(attempt), live),
+        None => (None, None, None, false),
+    };
+    if live
+        && task_status.as_deref() == Some("running")
         && active_lease_owner.as_deref() == Some(expected_lease_owner)
         && active_claim_attempt == Some(expected_claim_attempt)
     {
