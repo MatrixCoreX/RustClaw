@@ -7,6 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{output, task};
 
+#[path = "replay_branch.rs"]
+pub(crate) mod branch;
+
 #[path = "replay_fingerprint.rs"]
 mod replay_fingerprint;
 
@@ -309,7 +312,7 @@ fn replay_run_summary(bundle: &Value) -> Value {
         &verifier_summary,
         &permission_summary,
     );
-    json!({
+    let mut summary = json!({
         "bundle_kind": REPLAY_BUNDLE_KIND,
         "schema_version": REPLAY_SCHEMA_VERSION,
         "replay_mode": "recorded_only",
@@ -330,7 +333,11 @@ fn replay_run_summary(bundle: &Value) -> Value {
         "tool_result_summary": tool_result_summary,
         "verifier_summary": verifier_summary,
         "permission_summary": permission_summary,
-    })
+    });
+    if let Some(branch) = bundle.get("branch") {
+        summary["branch"] = redact_value(branch);
+    }
+    summary
 }
 
 fn replay_view_json(bundle: &Value, view: &str) -> Result<Value> {

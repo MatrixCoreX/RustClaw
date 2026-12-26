@@ -789,6 +789,17 @@ enum ReplayCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Fork a recorded checkpoint into a new offline bundle. Never executes tasks.
+    Fork {
+        bundle: PathBuf,
+        #[arg(long)]
+        checkpoint: String,
+        /// Suppress one recorded result by its one-based index for a what-if replay.
+        #[arg(long)]
+        omit_result: Option<usize>,
+        #[arg(short, long)]
+        output: PathBuf,
+    },
     /// Inspect a replay bundle without calling providers or tools.
     Run {
         bundle: PathBuf,
@@ -1598,6 +1609,9 @@ fn main() -> Result<()> {
             } => {
                 let k = key.as_deref().ok_or_else(auth::key_required_error)?;
                 replay::run_export(base_url, k, task_id, output_path, *json)
+            }
+            ReplayCommand::Fork { bundle, checkpoint, omit_result, output } => {
+                replay::branch::run(bundle,checkpoint,*omit_result,output)
             }
             ReplayCommand::Run {
                 bundle,

@@ -712,6 +712,9 @@ pub(super) fn session_store_fork_json(
     session_id: &str,
     new_session_id: &str,
 ) -> Result<Value> {
+    if !valid_cli_conversation_ref(new_session_id) || store.sessions.contains_key(new_session_id) {
+        anyhow::bail!("session_fork_target_invalid");
+    }
     let Some(source) = store.sessions.get(session_id).cloned() else {
         anyhow::bail!("session_store_source_missing");
     };

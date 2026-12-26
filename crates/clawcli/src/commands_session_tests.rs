@@ -130,6 +130,10 @@ fn session_store_archive_delete_and_fork_use_machine_metadata() {
     assert_eq!(fork["forked_from"], "task-session-store");
     assert_eq!(fork["store_session_count"], 2);
 
+    for target in ["task-session-store", "task-session-fork", ""] {
+        assert!(session_store_fork_json(&mut store, "task-session-store", target).is_err());
+    }
+
     let delete = session_store_delete_json(&mut store, "task-session-store");
     assert_eq!(delete["operation"], "session_delete");
     assert_eq!(delete["deleted"], true);
