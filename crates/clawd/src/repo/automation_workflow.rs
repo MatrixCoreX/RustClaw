@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 
 use crate::{AgentAction, AppState};
 
+mod graph;
 pub(crate) mod store;
 
 pub(crate) const MAX_WORKFLOW_BYTES: usize = 64 * 1024;
@@ -14,6 +15,11 @@ const MAX_STEPS: usize = 12;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Definition {
+    #[serde(
+        default = "graph::legacy_version",
+        skip_serializing_if = "graph::legacy"
+    )]
+    version: u8,
     pub(crate) name: String,
     pub(crate) interval_minutes: Option<u32>,
     pub(crate) steps: Vec<Step>,
@@ -29,6 +35,12 @@ pub(crate) struct Step {
     args: Map<String, Value>,
     #[serde(default)]
     bindings: Vec<Binding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    depends_on: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    when: Option<graph::Condition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    join: Option<graph::Join>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,8 +55,13 @@ struct Binding {
 pub(crate) struct WorkflowError(pub(crate) &'static str);
 
 pub(crate) fn validate_shape(definition: &Definition) -> Result<(), WorkflowError> {
+    let limit = match definition.version {
+        1 => MAX_STEPS,
+        2 => graph::MAX_NODES,
+        _ => return Err(WorkflowError("workflow_definition_invalid")),
+    };
     if !valid_name(&definition.name)
-        || !(1..=MAX_STEPS).contains(&definition.steps.len())
+        || !(1..=limit).contains(&definition.steps.len())
         || definition
             .interval_minutes
             .is_some_and(|minutes| !(1..=1440).contains(&minutes))
@@ -55,7 +72,9 @@ pub(crate) fn validate_shape(definition: &Definition) -> Result<(), WorkflowErro
     let mut prior = HashSet::new();
     for step in &definition.steps {
         let mut inputs = HashSet::new();
-        if !valid_token(&step.id, 40)
+        if (definition.version == 1
+            && (step.depends_on.is_some() || step.when.is_some() || step.join.is_some()))
+            || !valid_token(&step.id, 40)
             || !valid_name(&step.name)
             || !valid_token(&step.capability, 128)
             || prior.contains(step.id.as_str())
@@ -69,7 +88,7 @@ pub(crate) fn validate_shape(definition: &Definition) -> Result<(), WorkflowErro
                 !valid_argument(&binding.arg)
                     || step.args.contains_key(&binding.arg)
                     || !inputs.insert(binding.arg.as_str())
-                    || !prior.contains(binding.from_step.as_str())
+                    || (definition.version == 1 && !prior.contains(binding.from_step.as_str()))
                     || !(binding.pointer.starts_with("/data/")
                         || binding.pointer.starts_with("/artifacts/"))
                     || binding.pointer.len() > 256
@@ -78,6 +97,9 @@ pub(crate) fn validate_shape(definition: &Definition) -> Result<(), WorkflowErro
             return Err(WorkflowError("workflow_step_invalid"));
         }
         prior.insert(step.id.as_str());
+    }
+    if definition.version == 2 {
+        graph::order(definition)?;
     }
     Ok(())
 }
@@ -140,6 +162,7 @@ pub(crate) struct ResolvedStep {
     pub(crate) skill: String,
     pub(crate) args: Value,
     pub(crate) retry_safe: bool,
+    parallel_safe: bool,
 }
 
 pub(crate) fn resolve_step(
@@ -183,6 +206,11 @@ pub(crate) fn resolve_step(
         skill,
         args,
         retry_safe,
+        parallel_safe: retry_safe
+            && matches!(
+                mapping.effect,
+                Some(PlannerCapabilityEffect::Observe | PlannerCapabilityEffect::Validate)
+            ),
     })
 }
 

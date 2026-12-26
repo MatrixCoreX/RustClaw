@@ -1,3 +1,4 @@
+import { formatWorkflowSteps, parseWorkflowSteps } from "../lib/workflowGraph";
 import { useEffect, useState } from "react";
 import { Archive, Play, Plus, RefreshCw, Save, Timer } from "lucide-react";
 
@@ -7,6 +8,7 @@ import { buildTaskLifecycleView, type TaskLifecycleProjection } from "../lib/tas
 type Translate = (zh: string, en: string) => string;
 type ApiFetch = (path: string, init?: RequestInit) => Promise<Response>;
 type Definition = {
+  version?: 1 | 2;
   name: string;
   interval_minutes: number | null;
   steps: {
@@ -88,6 +90,8 @@ function statusLabel(status: string, t: Translate) {
   switch (status) {
     case "succeeded": return t("已完成", "Completed");
     case "failed": return t("失败", "Failed");
+    case "skipped": return t("已跳过", "Skipped");
+    case "canceled": return t("已取消", "Canceled");
     case "queued": return t("排队中", "Queued");
     case "running": return t("运行中", "Running");
     case "waiting": return t("等待处理", "Waiting");
@@ -164,9 +168,9 @@ export function AutomationWorkflowsPanel({ apiFetch, openTask, t }: Props) {
       setAdvanced(false);
       return;
     }
-    setSource(JSON.stringify(workflow.definition.steps, null, 2));
+    setSource(formatWorkflowSteps(workflow.definition));
     const [search, bundle] = workflow.definition.steps;
-    const isStarter = workflow.definition.steps.length === 2
+    const isStarter = workflow.definition.version !== 2 && workflow.definition.steps.length === 2
       && search.capability === "artifact.search" && bundle.capability === "artifact.bundle"
       && search.id === "search" && bundle.id === "bundle"
       && search.args.kind === "video" && search.args.limit === 32
@@ -197,8 +201,9 @@ export function AutomationWorkflowsPanel({ apiFetch, openTask, t }: Props) {
       const definition = starter(t, query.trim(), name.trim(), interval);
       if (advanced) {
         try {
-          definition.steps = JSON.parse(source) as Definition["steps"];
-          if (!Array.isArray(definition.steps)) throw new Error("workflow_step_invalid");
+          const edited = parseWorkflowSteps<Definition["steps"][number]>(source);
+          definition.version = edited.version;
+          definition.steps = edited.steps;
         } catch {
           throw new Error("workflow_step_invalid");
         }
@@ -263,6 +268,7 @@ export function AutomationWorkflowsPanel({ apiFetch, openTask, t }: Props) {
               }}>{t("编辑步骤参数", "Edit step inputs")}</button>}
             {advanced && <label className="mt-3 block space-y-1 text-sm">
               <span>{t("步骤和参数（JSON）", "Steps and inputs (JSON)")}</span>
+              <span className="block text-xs text-white/65">{t("步骤列表按顺序执行。需要分支时，使用版本 2 的流程对象，并给每一步填写依赖项 depends_on。", "A list runs in order. For branches, use a version 2 object with depends_on on each step.")}</span>
               <textarea spellCheck={false} className="theme-input w-full font-mono text-xs" rows={12} value={source}
                 onChange={(event) => setSource(event.target.value)} />
             </label>}

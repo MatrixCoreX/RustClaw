@@ -12,6 +12,9 @@ use super::{
 };
 use crate::AppState;
 
+#[path = "graph_store.rs"]
+mod graph_store;
+
 const MAX_WORKFLOWS: u32 = 64;
 const ADVANCE_BATCH: usize = 8;
 const RECONCILE_INTERVAL: Duration = Duration::from_secs(10);
@@ -165,7 +168,11 @@ fn start_locked(
          VALUES (?1,?2,?3,?4,?5,?6,'running',0,?7,?7)",
         params![run_id,workflow,owner,request,snapshot.revision,serde_json::to_string(&snapshot.definition)?,now],
     )?;
-    submit_step(state, tx, &run_id, &snapshot.definition, 0, identity, None)?;
+    if snapshot.definition.version == 2 {
+        graph_store::start_graph(state, tx, &run_id, &snapshot.definition, identity)?;
+    } else {
+        submit_step(state, tx, &run_id, &snapshot.definition, 0, identity, None)?;
+    }
     Ok(run_id)
 }
 
@@ -221,15 +228,19 @@ pub(crate) fn retry(
         if active {
             return Err(anyhow!("workflow_already_running"));
         }
-        submit_step(
-            state,
-            &tx,
-            &id,
-            &run.definition,
-            run.index,
-            identity,
-            Some(&request),
-        )?;
+        if run.definition.version == 2 {
+            graph_store::retry_graph(state, &tx, &id, &run, identity, &request)?;
+        } else {
+            submit_step(
+                state,
+                &tx,
+                &id,
+                &run.definition,
+                run.index,
+                identity,
+                Some(&request),
+            )?;
+        }
     }
     let result = run_projection(&tx, owner, &id)?;
     tx.commit()?;
@@ -267,6 +278,12 @@ fn submit_step(
             return Ok(());
         }
     };
+    require_slot(state, tx)?;
+    queue_resolved_step(tx, run, index, actor, retry_request, resolved)?;
+    Ok(())
+}
+
+fn require_slot(state: &AppState, tx: &Transaction<'_>) -> Result<()> {
     crate::repo::task_admission::require_queue_slots(tx, state.worker.queue_limit, 1).map_err(
         |error| {
             if error.is::<crate::repo::task_admission::TaskQueueFull>() {
@@ -275,9 +292,7 @@ fn submit_step(
                 error
             }
         },
-    )?;
-    queue_resolved_step(tx, run, index, actor, retry_request, resolved)?;
-    Ok(())
+    )
 }
 
 fn queue_resolved_step(
@@ -347,6 +362,12 @@ pub(crate) fn tick(state: &AppState) -> Result<Duration> {
                     THEN json_extract(t.result_json, '$.task_lifecycle.state') IS NOT 'cancel_requested'
                     ELSE 1 END)
              )
+             AND NOT EXISTS (
+               SELECT 1 FROM saved_workflow_nodes n JOIN tasks peer ON peer.task_id=n.task_id
+               WHERE n.run_id=r.id AND (peer.status NOT IN ('succeeded','failed','timeout','canceled')
+                 OR (peer.status='canceled' AND CASE WHEN json_valid(peer.result_json)
+                     THEN json_extract(peer.result_json,'$.task_lifecycle.state')='cancel_requested' ELSE 0 END))
+             )
              ORDER BY CASE WHEN t.status='succeeded' AND json_valid(r.definition_json)
                       THEN r.step_index+1 < json_array_length(r.definition_json,'$.steps')
                       ELSE 0 END, r.updated_at, r.id LIMIT ?1"
@@ -386,6 +407,9 @@ fn advance(state: &AppState, tx: &Transaction<'_>, id: &str, owner: &str) -> Res
     let run = load_run(tx, owner, id)?;
     if run.status != "running" {
         return Ok(());
+    }
+    if run.definition.version == 2 {
+        return graph_store::advance_graph(state, tx, id, owner, &run);
     }
     let task = run.actor_task.unwrap_or_default();
     let record = tx
@@ -540,9 +564,19 @@ fn run_projection(db: &Connection, owner: &str, id: &str) -> Result<Value> {
         params![id, owner],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
+    let graph = run.definition.version == 2;
+    let mut skipped = std::collections::HashSet::new();
+    if graph {
+        let mut query = db.prepare(
+            "SELECT step_index FROM saved_workflow_nodes WHERE run_id=?1 AND task_id IS NULL",
+        )?;
+        for index in query.query_map([id], |row| row.get::<_, usize>(0))? {
+            skipped.insert(index?);
+        }
+    }
     let mut stmt = db.prepare(
         "SELECT a.task_id,t.status,
-                CASE WHEN t.task_id=?4 AND t.status IN ('queued','running','canceled') THEN t.result_json END
+                CASE WHEN (?5 OR t.task_id=?4) AND t.status IN ('queued','running','canceled') THEN t.result_json END
          FROM saved_workflow_attempts a LEFT JOIN tasks t ON t.task_id=a.task_id
          WHERE a.run_id=?1 AND a.step_index=?2 AND (t.principal_id=?3 OR t.task_id IS NULL)
          ORDER BY a.rowid DESC LIMIT 1",
@@ -554,7 +588,7 @@ fn run_projection(db: &Connection, owner: &str, id: &str) -> Result<Value> {
         .enumerate()
         .map(|(index, step)| -> Result<Value> {
             let attempt = stmt
-                .query_row(params![id, index, owner, run.actor_task], |row| {
+                .query_row(params![id, index, owner, run.actor_task, graph], |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, Option<String>>(1)?,
@@ -568,7 +602,18 @@ fn run_projection(db: &Connection, owner: &str, id: &str) -> Result<Value> {
             let task_status = attempt
                 .as_ref()
                 .and_then(|(_, status, _)| status.as_deref());
-            let status = if index < run.index || (index == run.index && run.status == "succeeded") {
+            let status = if graph {
+                if skipped.contains(&index) {
+                    "skipped"
+                } else if run.status == "failed"
+                    && run.index == index
+                    && task_status != Some("canceled")
+                {
+                    "failed"
+                } else {
+                    task_status.unwrap_or("pending")
+                }
+            } else if index < run.index || (index == run.index && run.status == "succeeded") {
                 "succeeded"
             } else if index == run.index && run.status == "failed" {
                 "failed"
@@ -578,7 +623,7 @@ fn run_projection(db: &Connection, owner: &str, id: &str) -> Result<Value> {
             let lifecycle = attempt
                 .as_ref()
                 .filter(|(task, _, _)| {
-                    run.status == "running" && run.actor_task.as_ref() == Some(task)
+                    run.status == "running" && (graph || run.actor_task.as_ref() == Some(task))
                 })
                 .and_then(|(_, db_status, raw)| {
                     let db_status = db_status.as_deref()?;

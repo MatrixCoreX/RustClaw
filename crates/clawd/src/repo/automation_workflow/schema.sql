@@ -41,3 +41,12 @@ CREATE TABLE IF NOT EXISTS saved_workflow_attempts (
     UNIQUE(run_id, retry_request_id)
 );
 CREATE INDEX IF NOT EXISTS saved_workflow_attempts_step ON saved_workflow_attempts(run_id,step_index);
+
+-- v2 only. Node changes and the normal task/attempt inserts commit together.
+CREATE TABLE IF NOT EXISTS saved_workflow_nodes (
+    run_id TEXT NOT NULL REFERENCES saved_workflow_runs(id) ON DELETE CASCADE,
+    step_index INTEGER NOT NULL,
+    task_id TEXT UNIQUE,
+    retry_safe INTEGER NOT NULL,
+    PRIMARY KEY(run_id,step_index)
+);

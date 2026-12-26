@@ -310,3 +310,6 @@ fn a_full_queue_does_not_hold_up_workflows_that_only_need_to_settle() {
     let queued = runs(&state, &owner.principal_id, continuing).unwrap();
     assert_eq!(queued["items"][0]["steps"][1]["status"], "queued");
 }
+
+#[path = "graph_tests.rs"]
+mod graph_tests;
