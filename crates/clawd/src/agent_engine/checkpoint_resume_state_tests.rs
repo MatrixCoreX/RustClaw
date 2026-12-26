@@ -5,7 +5,7 @@ use super::*;
 fn checkpoint_for_stage(stage: AgentCheckpointStage) -> crate::task_lifecycle::TaskCheckpoint {
     let mut source = LoopState::new();
     source.last_output = Some("machine-observation".to_string());
-    source.history_compact = vec!["step=1 status=ok".to_string()];
+    source.history_compact = vec!["step=1 status=ok".to_string()].into();
     source
         .task_observations
         .push(json!({"kind": "tool_result", "status_code": "ok"}));

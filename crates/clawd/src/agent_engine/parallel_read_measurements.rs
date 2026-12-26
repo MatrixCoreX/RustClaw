@@ -58,6 +58,7 @@ fn snapshot(state: &LoopState) -> LoopState {
 
 #[tokio::test(flavor = "current_thread")]
 async fn measure_isolated_read_state_forks() {
+    let shared = std::env::var("APP_TEST_LAYOUT").as_deref() == Ok("shared");
     let size = std::env::var("APP_TEST_HISTORY")
         .unwrap_or_else(|_| "4".into())
         .parse::<usize>()
@@ -90,7 +91,11 @@ async fn measure_isolated_read_state_forks() {
         let mut dest = snapshot(&target);
         let before = BYTES.load(Ordering::Relaxed);
         let start = Instant::now();
-        let baseline = snapshot(&dest);
+        let baseline = if shared {
+            dest.read_baseline()
+        } else {
+            snapshot(&dest)
+        };
         let baseline_bytes = BYTES.load(Ordering::Relaxed) - before;
         let mut child_bytes = 0;
         for first in (0..4).step_by(width) {
@@ -123,6 +128,11 @@ async fn measure_isolated_read_state_forks() {
                 merge_child_read_state(&mut dest, &baseline, &child);
             }
         }
+        assert_eq!(baseline.history_compact.len(), size);
+        drop(baseline);
+        if shared {
+            dest.complete_read_batch();
+        }
         let elapsed_us = start.elapsed().as_micros();
         allocations.push(BYTES.load(Ordering::Relaxed) - before);
         elapsed.push(elapsed_us);
@@ -133,11 +143,10 @@ async fn measure_isolated_read_state_forks() {
         assert_eq!(dest.executed_step_results.len(), size + 4);
         assert_eq!(&dest.history_compact[size..], ["0", "1", "2", "3"]);
         assert_eq!(dest.task_observations.len(), size + 4);
-        assert_eq!(baseline.history_compact.len(), size);
     }
     println!(
         "FORK_SAMPLE {}",
-        serde_json::json!({"history":size,"permits":permits,"width":width,
+        serde_json::json!({"shared":shared,"history":size,"permits":permits,"width":width,
         "rss_hwm_kib":rss_hwm_kib(),"bytes":allocations,"baseline_bytes":per_baseline,
         "child_bytes":per_child,"elapsed_us":elapsed})
     );

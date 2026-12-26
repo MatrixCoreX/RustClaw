@@ -56,11 +56,11 @@ fn unowned_or_nonterminal_errors_cannot_claim_native_protocol_failure() {
     assert!(!retain_terminal_failure(&mut state, code));
     for (owner, phase) in [("tool", "terminal"), ("planner", "progress")] {
         state.task_observations =
-            vec![json!({"owner_layer":owner,"state":phase,"reason_code":code})];
+            vec![json!({"owner_layer":owner,"state":phase,"reason_code":code})].into();
         assert!(!retain_terminal_failure(&mut state, code));
     }
     state.task_observations =
-        vec![json!({"owner_layer":"planner","state":"terminal","reason_code":code})];
+        vec![json!({"owner_layer":"planner","state":"terminal","reason_code":code})].into();
     assert!(!retain_terminal_failure(
         &mut state,
         "unrelated_provider_failure"

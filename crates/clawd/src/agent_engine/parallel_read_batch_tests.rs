@@ -168,3 +168,6 @@ fn parallel_wait_rejects_a_partial_binding() {
 #[cfg(feature = "read-batch-measurements")]
 #[path = "parallel_read_measurements.rs"]
 mod measurements;
+
+#[path = "parallel_read_recovery_tests.rs"]
+mod ordered_recovery;

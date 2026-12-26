@@ -41,7 +41,7 @@ pub(super) async fn pending_confirmation_resume_payload(
     };
     let plan_steps = plan.steps.clone();
     let goal = round.goal.clone();
-    let subtask_results = loop_state.subtask_results.clone();
+    let subtask_results = loop_state.subtask_results.to_vec();
     let delivery_messages = loop_state.delivery_messages.clone();
     let confirmation_step_ids = verify
         .issues

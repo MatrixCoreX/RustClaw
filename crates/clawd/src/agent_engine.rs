@@ -39,6 +39,7 @@ pub(crate) use mutation_ledger::{
 };
 pub(crate) mod observed_output;
 mod parallel_read_batch;
+mod read_history;
 mod plan_verifier_observation;
 pub(crate) mod planner_protocol_failure;
 mod planner_skill_context;
@@ -285,8 +286,8 @@ pub(crate) struct LoopState {
     pub(crate) progress_messages: Vec<String>,
     /// Final delivery to user. Only respond and fallback finalizer write here. Sole source for AskReply.messages.
     pub(crate) delivery_messages: Vec<String>,
-    pub(crate) subtask_results: Vec<String>,
-    pub(crate) history_compact: Vec<String>,
+    pub(crate) subtask_results: read_history::ReadHistory<String>,
+    pub(crate) history_compact: read_history::ReadHistory<String>,
     pub(crate) attempt_ledger_entries: Vec<self::attempt_ledger::AttemptLedgerEntry>,
     pub(crate) last_actions_fingerprint: Option<String>,
     pub(crate) repeat_action_counts: HashMap<String, usize>,
@@ -319,14 +320,14 @@ pub(crate) struct LoopState {
     /// Provider-independent machine results. Ordinary final language must be
     /// synthesized from these envelopes instead of domain-specific Rust renderers.
     pub(crate) capability_results: Vec<claw_core::capability_result::CapabilityResultEnvelope>,
-    pub(crate) executed_step_results: Vec<crate::executor::StepExecutionResult>,
+    pub(crate) executed_step_results: read_history::ReadHistory<crate::executor::StepExecutionResult>,
     pub(crate) round_traces: Vec<crate::task_journal::TaskJournalRoundTrace>,
     pub(crate) rollout_attribution: Vec<crate::task_journal::TaskJournalRolloutAttribution>,
     pub(crate) execution_recipe: crate::execution_recipe::ExecutionRecipeRuntimeState,
     pub(crate) latest_validation_result: Option<Value>,
     pub(crate) task_lifecycle: Option<Value>,
     pub(crate) task_checkpoint: Option<Value>,
-    pub(crate) task_observations: Vec<Value>,
+    pub(crate) task_observations: read_history::ReadHistory<Value>,
     pub(super) subagent_scope_repairs: subagent_scope_repair::ScopeRepairState,
     pub(crate) last_recipe_progress_phase: Option<crate::execution_recipe::ExecutionRecipePhase>,
     pub(crate) last_recipe_progress_scope:

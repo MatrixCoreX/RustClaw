@@ -69,24 +69,19 @@ fn merge_child_read_state(target: &mut LoopState, baseline: &LoopState, child: &
         &baseline.delivery_messages,
         &child.delivery_messages,
     );
-    append_delta(
-        &mut target.subtask_results,
-        &baseline.subtask_results,
-        &child.subtask_results,
-    );
-    append_delta(
-        &mut target.history_compact,
-        &baseline.history_compact,
-        &child.history_compact,
-    );
+    target
+        .subtask_results
+        .append_since(&baseline.subtask_results, &child.subtask_results);
+    target
+        .history_compact
+        .append_since(&baseline.history_compact, &child.history_compact);
     super::attempt_ledger::merge_parallel_attempts(target, baseline, child);
     append_delta(
         &mut target.capability_results,
         &baseline.capability_results,
         &child.capability_results,
     );
-    append_delta(
-        &mut target.executed_step_results,
+    target.executed_step_results.append_since(
         &baseline.executed_step_results,
         &child.executed_step_results,
     );
@@ -100,11 +95,9 @@ fn merge_child_read_state(target: &mut LoopState, baseline: &LoopState, child: &
         &baseline.rollout_attribution,
         &child.rollout_attribution,
     );
-    append_delta(
-        &mut target.task_observations,
-        &baseline.task_observations,
-        &child.task_observations,
-    );
+    target
+        .task_observations
+        .append_since(&baseline.task_observations, &child.task_observations);
     merge_count_deltas(
         &mut target.successful_action_fingerprints,
         &baseline.successful_action_fingerprints,
@@ -185,6 +178,20 @@ impl ReadWaits {
         }
     }
 
+    fn install_if_clear(
+        self,
+        target: &mut LoopState,
+        actions: &[AgentAction],
+        batch_len: usize,
+        error: Option<&str>,
+        stop: &str,
+    ) -> bool {
+        error.is_none()
+            && stop == "independent_read_batch_observed"
+            && !target.pending_user_input_required
+            && self.install(target, actions, batch_len)
+    }
+
     fn install(self, target: &mut LoopState, actions: &[AgentAction], batch_len: usize) -> bool {
         let Some(mut pending) = self.pending else {
             return false;
@@ -222,7 +229,7 @@ pub(super) async fn dispatch_independent_read_batch(
     batch_len: usize,
     agent_run_context: Option<&AgentRunContext>,
 ) -> Result<ParallelReadBatchResult, String> {
-    let baseline = loop_state.clone();
+    let baseline = loop_state.read_baseline();
     let parallel_width = bounded_parallel_read_width(
         batch_len,
         state.skill_rt.skill_semaphore.available_permits(),
@@ -268,7 +275,7 @@ pub(super) async fn dispatch_independent_read_batch(
                 }
             }
         });
-        // Each child owns a full snapshot. Merge in request order before
+        // Children share immutable prefixes. Merge private deltas before
         // allocating the next chunk, always dispatching from the same baseline.
         for (offset, mut child) in join_all(futures).await.into_iter().enumerate() {
             merge_child_read_state(loop_state, &baseline, &child.state);
@@ -287,13 +294,17 @@ pub(super) async fn dispatch_independent_read_batch(
             }
         }
     }
+    drop(baseline);
+    loop_state.complete_read_batch();
     // Never replace a conflicting stop (approval, cancellation, async poll)
     // with a retry. Only replay reads that actually failed admission.
-    if first_error.is_none()
-        && stop_signal == "independent_read_batch_observed"
-        && !loop_state.pending_user_input_required
-        && waits.install(loop_state, actions, batch_len)
-    {
+    if waits.install_if_clear(
+        loop_state,
+        actions,
+        batch_len,
+        first_error.as_deref(),
+        &stop_signal,
+    ) {
         stop_signal = "resource_admission_wait".to_string();
     }
     loop_state.last_actions_fingerprint = fingerprints.get(batch_len - 1).cloned();

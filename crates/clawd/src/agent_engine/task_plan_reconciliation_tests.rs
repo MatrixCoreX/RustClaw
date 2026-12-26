@@ -220,7 +220,7 @@ fn checkpoint_restored_attempts_cannot_reset_the_reconciliation_budget() {
         serde_json::from_str(&serde_json::to_string(&loop_state.task_observations).unwrap())
             .unwrap();
     let mut resumed = LoopState::new();
-    resumed.task_observations = restored;
+    resumed.task_observations = restored.into();
     resumed.last_user_visible_respond = Some("candidate".into());
     assert!(prepare_task_plan_reconciliation(&state, &task, &mut resumed).unwrap());
     complete_step(&state, &task, 2, "step-1").unwrap();

@@ -601,7 +601,7 @@ pub(crate) fn publish_loop_state_snapshot(
     for step in &loop_state.executed_step_results {
         journal.push_step_result(step);
     }
-    journal.task_observations = loop_state.task_observations.clone();
+    journal.task_observations = loop_state.task_observations.to_vec();
     journal.task_lifecycle = loop_state.task_lifecycle.clone();
     journal.task_checkpoint = loop_state.task_checkpoint.clone();
     if let Some(contract) = loop_state.output_contract.as_ref() {
