@@ -114,7 +114,10 @@ fn data_projection(data: &Value) -> Value {
 
 fn fork(source: &Value, anchor: &str, omit: Option<usize>) -> Result<Value> {
     validate_replay_bundle(source)?;
-    ensure!(source.get("branch").is_none(), "replay_use_original_checkpoint");
+    ensure!(
+        source.get("branch").is_none(),
+        "replay_use_original_checkpoint"
+    );
     let task = reference(&source["task_id"]).context("replay_task_id_missing")?;
     if let Some(owner) = source.pointer("/task/task_id") {
         ensure!(owner == task, "replay_task_mismatch");
@@ -192,8 +195,9 @@ fn fork(source: &Value, anchor: &str, omit: Option<usize>) -> Result<Value> {
     if entries.is_empty() {
         missing.push("capability_results".into());
     }
-    reconciliation.sort();
-    reconciliation.dedup();
+    // Preserve the pending fingerprint first and the checkpoint order thereafter.
+    let mut seen = std::collections::HashSet::new();
+    reconciliation.retain(|key| seen.insert(key.clone()));
     let mut completed = Vec::new();
     if let Some(values) = cp.get("completed_side_effect_refs") {
         for value in values.as_array().context("replay_effect_refs_invalid")? {

@@ -37,6 +37,10 @@ fn isolated_fork_reuses_only_anchored_results_and_never_dispatches() {
         7
     );
     assert_eq!(branch["branch"]["reconciliation"][0], "sampledigest");
+    assert_eq!(
+        branch["branch"]["reconciliation"],
+        json!(["sampledigest", "result:2"])
+    );
     assert_eq!(branch["status"], "waiting_for_reconciliation");
     assert!(branch["events"].as_array().unwrap().is_empty());
     let rendered = branch.to_string();
