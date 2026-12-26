@@ -164,3 +164,7 @@ fn parallel_wait_rejects_a_partial_binding() {
     assert!(!waits.install(&mut target, &actions, 3));
     assert!(target.resource_wait_replay_action.is_none());
 }
+
+#[cfg(feature = "read-batch-measurements")]
+#[path = "parallel_read_measurements.rs"]
+mod measurements;
