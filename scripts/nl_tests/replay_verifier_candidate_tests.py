@@ -40,11 +40,30 @@ class ReplayVerifierTests(unittest.TestCase):
         result = revised_request(record,template,candidate="修改 https://example.org/unknown")["messages"][0]["content"]
         parsed, citations, tail = v.decode_input(result)
         self.assertEqual(parsed["USER_REQUEST"],question)
+        self.assertEqual(parsed["OUTPUT_CONTRACT"], "{}")
         self.assertEqual(json.loads(parsed["EXECUTION_EVIDENCE"]),{"note":"Current task context:"})
         self.assertEqual(citations,[{"index":0,"url":"https://example.org/unknown","excerpts":[]}])
         self.assertFalse(v.citations_supported(citations,{"citation_checks":[{"index":0,"supported":True,"quote":"Source statement"}]}))
         self.assertTrue(result.startswith("shared provider rules\n"))
         self.assertTrue(tail.endswith("vendor suffix"))
+
+    def test_verifier_contract_boundary_accepts_only_framed_rules_or_legacy_header(self):
+        import verifier_replay_input as v
+        contract = json.dumps({"field": "Observed execution evidence:"})
+        evidence = json.dumps({"note": "Current task context:"})
+        prefix = (v.START + "request\n\nRequest language hint:\nen\n\nEvidence policy context:\n"
+                  "{}\n\nOutput contract:\n" + contract)
+        suffix = (evidence + "\n\nCurrent task context:\n{}\n\nAgent/runtime identity: "
+                  "Runtime identity: `fixture`. Provider/model/vendor" + v.CANDIDATE + "ok" + v.END)
+        legacy = "\n\nObserved execution evidence:\n"
+        current = v.output_contract_separator()
+        for separator in (legacy, current):
+            fields, _, _ = v.decode_input(prefix + separator + suffix)
+            self.assertEqual(fields["OUTPUT_CONTRACT"], contract)
+            self.assertEqual(fields["EXECUTION_EVIDENCE"], evidence)
+        for separator in ("", current[:-1], "extra" + current, "{}" + legacy, "extra" + legacy):
+            with self.assertRaisesRegex(ValueError, "invalid_verifier_json_boundary"):
+                v.decode_input(prefix + separator + suffix)
 
     def test_reordered_sources_keep_only_their_own_recorded_dates(self):
         from verifier_replay_input import citation_rows

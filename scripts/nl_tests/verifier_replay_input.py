@@ -1,6 +1,7 @@
 """Decode the runtime verifier input independently of the surrounding audit rules."""
 import json
 import re
+from pathlib import Path
 
 START = "Verification input: User request:\n"
 END = "\n\nReturn only the schema-valid JSON verdict."
@@ -32,6 +33,17 @@ def split_utf8(text, size, delimiter):
     return value, remainder[len(delimiter):]
 
 
+def output_contract_separator():
+    # New captures include static instructions between these JSON blocks.
+    # Match only the host's exact separator, never text from a captured request.
+    prompt = Path(__file__).resolve().parents[2] / "prompts/layers/overlays/answer_verifier_prompt.md"
+    _, suffix = split_once(prompt.read_text(encoding="utf-8"), "__OUTPUT_CONTRACT__")
+    separator, _ = split_once(suffix, "__EXECUTION_EVIDENCE__")
+    if not separator.strip() or "__" in separator:
+        raise ValueError("invalid_verifier_template_boundary")
+    return separator
+
+
 def decode_input(content):
     framed = re.search(r"(?m)^verifier_input_v1 (\[\d+,\d+\])\n" + re.escape(START), content)
     sizes = json.loads(framed[1]) if framed else None
@@ -43,7 +55,9 @@ def decode_input(content):
             values[key] = field
         elif key in ("EXECUTION_EVIDENCE","OUTPUT_CONTRACT","CURRENT_CONTEXT") and remaining.startswith("{"):
             _, end = json.JSONDecoder().raw_decode(remaining)
-            if not remaining[end:].startswith(following):
+            if key == "OUTPUT_CONTRACT" and not remaining.startswith(following, end):
+                following = output_contract_separator()
+            if not remaining.startswith(following, end):
                 raise ValueError("invalid_verifier_json_boundary")
             values[key], remaining = remaining[:end], remaining[end + len(following):]
         else:
