@@ -77,6 +77,7 @@ struct SkillResponse {
 
 #[derive(Debug, Clone)]
 struct KbRuntime {
+    model: claw_core::retrieval_embedding::LocalModel,
     scope_user_key: String,
     workspace_root: PathBuf,
     storage_database_path: PathBuf,
@@ -391,10 +392,17 @@ fn build_runtime_context(req: &SkillRequest) -> Result<KbRuntime> {
     }
     let path_policy = SkillPathPolicy::new(&workspace_root, req.context.as_ref())
         .map_err(|error| anyhow!("{}: {}", error.code, error.detail))?;
+    let storage_database_path = PathBuf::from(&storage.database_path);
+    let model = claw_core::retrieval_embedding::LocalModel::selected(
+        storage_database_path
+            .parent()
+            .ok_or_else(|| anyhow!("embedding_directory_invalid"))?,
+    )?;
     let runtime = KbRuntime {
+        model,
         scope_user_key,
         workspace_root,
-        storage_database_path: PathBuf::from(&storage.database_path),
+        storage_database_path,
         storage_busy_timeout_ms: storage.database_busy_timeout_ms.max(1),
         storage_resource_profile: storage.database_resource_profile,
         storage_cache_size_kib: storage.database_cache_size_kib,
@@ -458,12 +466,14 @@ fn do_search(runtime: &KbRuntime, args: &Value) -> Result<Value> {
         .map(|prefix| normalize_search_path_prefix(&runtime.workspace_root, prefix))
         .filter(|prefix| !prefix.is_empty());
     let embedding_started = Instant::now();
-    let query_vector = claw_core::retrieval_embedding::embed_local_hash_with_context(
-        &s.query,
-        claw_core::retrieval_embedding::EmbeddingPurpose::Query,
-        &runtime.scope_user_key,
-    )?
-    .vector;
+    let query_vector = runtime
+        .model
+        .encode(
+            &s.query,
+            claw_core::retrieval_embedding::EmbeddingPurpose::Query,
+            &runtime.scope_user_key,
+        )?
+        .vector;
     let embedding_ms = elapsed_ms(embedding_started);
     let candidate_started = Instant::now();
     let candidates = storage::load_search_candidates(

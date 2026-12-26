@@ -28,7 +28,7 @@ pub(crate) fn save_namespace_and_job(
     {
         return Err(CheckpointConflict { current }.into());
     }
-    let outcome = persist_namespace(&tx, index)?;
+    let outcome = persist_namespace(&runtime.model, &tx, index)?;
     upsert_ingest_job(&tx, job)?;
     tx.commit()?;
     Ok(outcome)

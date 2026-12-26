@@ -514,12 +514,14 @@ fn create_normalized_schema(db: &mut Connection) -> Result<()> {
             projection_version, band, bucket, chunk_id
         );",
     )?;
-    register_local_embedding_profile(db)?;
+    register_embedding_profile(db, &claw_core::retrieval_embedding::local_hash_profile())?;
     Ok(())
 }
 
-fn register_local_embedding_profile(db: &Connection) -> Result<()> {
-    let profile = claw_core::retrieval_embedding::local_hash_profile();
+pub(super) fn register_embedding_profile(
+    db: &Connection,
+    profile: &claw_core::retrieval_embedding::EmbeddingProfile,
+) -> Result<()> {
     profile.validate()?;
     let profile_json = serde_json::to_vec(&profile)?;
     let now = crate::now_epoch();
@@ -537,7 +539,7 @@ fn register_local_embedding_profile(db: &Connection) -> Result<()> {
             profile_version = excluded.profile_version,
             cross_language_semantic = excluded.cross_language_semantic,
             config_digest = excluded.config_digest,
-            updated_at_epoch = excluded.updated_at_epoch",
+            updated_at_epoch = excluded.updated_at_epoch WHERE kb_embedding_profiles.config_digest != excluded.config_digest",
         params![
             profile.profile_id,
             profile.provider_kind,
@@ -585,7 +587,7 @@ fn migrate_sqlite_v1(db: &mut Connection) -> Result<()> {
     let digest = snapshot_digest(&snapshots);
     let tx = db.transaction()?;
     for snapshot in &snapshots {
-        persist_namespace(&tx, snapshot)?;
+        persist_namespace(&Default::default(), &tx, snapshot)?;
     }
     verify_snapshots(&tx, &snapshots)?;
     tx.execute(
@@ -623,7 +625,7 @@ pub(super) fn migrate_legacy_json(runtime: &KbRuntime, db: &mut Connection) -> R
     let digest = snapshot_digest(&snapshots);
     let tx = db.transaction()?;
     for snapshot in &snapshots {
-        persist_namespace(&tx, snapshot)?;
+        persist_namespace(&Default::default(), &tx, snapshot)?;
     }
     verify_snapshots(&tx, &snapshots)?;
     tx.execute(

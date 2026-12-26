@@ -1,0 +1,22 @@
+{
+  "primary": {
+    "a.md":"The flight departs at noon from the north terminal.",
+    "b.md":"A bicycle needs fresh chain oil every spring.",
+    "c.md":"Parcel delivery runs on weekdays.",
+    "d.md":"Baking bread requires a long rise.",
+    "e.md":"Request a refund within seven days.",
+    "f.md":"Watering plants is best done at dawn.",
+    "g.md":"Clinic reservations open each Friday.",
+    "h.md":"屋顶安装太阳能电池板，预计周三完成。",
+    "i.md":"请在七楼会议室领取资料。",
+    "j.md":"The hotel overlooks the harbour."
+  },
+  "secondary": {"private.md":"Exclusive garage parking for silver badges."},
+  "queries":{
+    "original":[["flight","a.md"],["bicycle","b.md"],["delivery","c.md"],["refund","e.md"],["clinic","g.md"],["hotel","j.md"]],
+    "paraphrase":[["aircraft timetable","a.md"],["cycle maintenance","b.md"],["shipping schedules","c.md"],["sourdough fermentation","d.md"],["purchase reimbursement","e.md"],["vegetable irrigation","f.md"]],
+    "cross_language":[["航班起飞","a.md"],["单车保养","b.md"],["快递包裹","c.md"],["烘焙面包","d.md"],["退货退款","e.md"],["photovoltaic panels","h.md"],["conference venue","i.md"],["旅馆住宿","j.md"]],
+    "unanswerable":[["tectonic faults",null],["声乐练习",null],["轨道天文望远镜",null],["vocal rehearsal",null]],
+    "other_owner":[["parking",null],["车库",null],["silver badges",null]]
+  }
+}

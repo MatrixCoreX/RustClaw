@@ -12,6 +12,7 @@ use std::path::PathBuf;
 fn runtime(root: &std::path::Path, user_key: &str) -> KbRuntime {
     fs::create_dir_all(root).expect("create KB test workspace");
     KbRuntime {
+        model: Default::default(),
         scope_user_key: user_key.to_string(),
         workspace_root: root.to_path_buf(),
         storage_database_path: root.join("data/skills/kb/state.db"),
@@ -1288,6 +1289,7 @@ fn path_policy_confines_regular_users_and_allows_verified_admin_absolute_sources
         }
     });
     let admin = KbRuntime {
+        model: Default::default(),
         scope_user_key: "user:admin".to_string(),
         workspace_root: workspace.clone(),
         storage_database_path: workspace.join("data/skills/kb/state.db"),

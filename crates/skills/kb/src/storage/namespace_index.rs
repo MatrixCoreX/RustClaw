@@ -19,6 +19,7 @@ use super::{
 };
 
 pub(super) fn persist_namespace(
+    model: &claw_core::retrieval_embedding::LocalModel,
     tx: &Transaction<'_>,
     index: &NamespaceIndex,
 ) -> Result<SaveOutcome> {
@@ -83,7 +84,7 @@ pub(super) fn persist_namespace(
         previous_revision.max(index.revision)
     };
     let vector_generation =
-        ensure_writable_vector_generation(tx, index, revision, extraction_contract_changed)?;
+        ensure_writable_vector_generation(model, tx, index, revision, extraction_contract_changed)?;
 
     for path in &removed {
         delete_document(tx, owner, namespace, path)?;
@@ -94,7 +95,7 @@ pub(super) fn persist_namespace(
             .docs
             .get(path)
             .ok_or_else(|| anyhow!("changed KB document disappeared"))?;
-        insert_document(tx, index, doc, revision, vector_generation)?;
+        insert_document(model, tx, index, doc, revision, vector_generation)?;
     }
 
     tx.execute(
@@ -132,7 +133,7 @@ pub(super) fn persist_namespace(
         namespace,
     )?;
     if let Some(generation) = vector_generation {
-        refresh_active_vector_generation(tx, owner, namespace, generation, revision)?;
+        refresh_active_vector_generation(model, tx, owner, namespace, generation, revision)?;
     }
     enforce_storage_quotas(tx, owner)?;
     Ok(SaveOutcome {
@@ -144,6 +145,7 @@ pub(super) fn persist_namespace(
 }
 
 pub(super) fn persist_namespace_delta(
+    model: &claw_core::retrieval_embedding::LocalModel,
     tx: &Transaction<'_>,
     delta: &NamespaceIndex,
     requested_removals: &HashSet<String>,
@@ -257,7 +259,7 @@ pub(super) fn persist_namespace_delta(
         previous_revision.max(delta.revision)
     };
     let vector_generation =
-        ensure_writable_vector_generation(tx, delta, revision, extraction_contract_changed)?;
+        ensure_writable_vector_generation(model, tx, delta, revision, extraction_contract_changed)?;
 
     for path in &effective_removals {
         delete_document(tx, owner, namespace, path)?;
@@ -267,7 +269,7 @@ pub(super) fn persist_namespace_delta(
             .docs
             .get(path)
             .ok_or_else(|| anyhow!("changed KB document disappeared"))?;
-        insert_document(tx, delta, document, revision, vector_generation)?;
+        insert_document(model, tx, delta, document, revision, vector_generation)?;
     }
 
     tx.execute(
@@ -305,7 +307,7 @@ pub(super) fn persist_namespace_delta(
         namespace,
     )?;
     if let Some(generation) = vector_generation {
-        refresh_active_vector_generation(tx, owner, namespace, generation, revision)?;
+        refresh_active_vector_generation(model, tx, owner, namespace, generation, revision)?;
     }
     enforce_storage_quotas(tx, owner)?;
     Ok(SaveOutcome {
@@ -317,6 +319,7 @@ pub(super) fn persist_namespace_delta(
 }
 
 fn insert_document(
+    model: &claw_core::retrieval_embedding::LocalModel,
     tx: &Transaction<'_>,
     index: &NamespaceIndex,
     doc: &DocMeta,
@@ -358,12 +361,13 @@ fn insert_document(
         return Err(anyhow!("KB document chunk count does not match payload"));
     }
     for chunk in chunks {
-        insert_chunk(tx, index, chunk, revision, vector_generation)?;
+        insert_chunk(model, tx, index, chunk, revision, vector_generation)?;
     }
     Ok(())
 }
 
 fn insert_chunk(
+    model: &claw_core::retrieval_embedding::LocalModel,
     tx: &Transaction<'_>,
     index: &NamespaceIndex,
     chunk: &Chunk,
@@ -400,10 +404,11 @@ fn insert_chunk(
             serde_json::to_string(&chunk.location)?,
         ],
     )?;
-    insert_retrieval_row(tx, index, chunk, text, revision, vector_generation)
+    insert_retrieval_row(model, tx, index, chunk, text, revision, vector_generation)
 }
 
 pub(super) fn insert_retrieval_row(
+    model: &claw_core::retrieval_embedding::LocalModel,
     tx: &Transaction<'_>,
     index: &NamespaceIndex,
     chunk: &Chunk,
@@ -515,18 +520,18 @@ pub(super) fn insert_retrieval_row(
         )?;
     }
     if let Some(generation) = vector_generation {
-        let profile = claw_core::retrieval_embedding::local_hash_profile();
+        let profile = model.profile();
         let text_sha256 = if chunk.text_sha256.is_empty() {
             sha256_hex(text.as_bytes())
         } else {
             chunk.text_sha256.clone()
         };
-        let output = claw_core::retrieval_embedding::embed_local_hash_with_context(
+        let output = model.encode(
             text,
             claw_core::retrieval_embedding::EmbeddingPurpose::Document,
             &index.owner_user_key,
         )?;
-        if output.profile != profile {
+        if output.profile != profile || output.content_digest != format!("sha256:{text_sha256}") {
             return Err(anyhow!("embedding_profile_mismatch"));
         }
         tx.execute(

@@ -118,6 +118,7 @@ pub(super) fn search_in_snapshot(
     let lexical_latency_ms = elapsed_ms(lexical_started);
     let semantic_started = Instant::now();
     let semantic_candidates = semantic_candidate_scores(
+        &runtime.model,
         db,
         &runtime.scope_user_key,
         namespace,
@@ -251,6 +252,7 @@ fn fts_candidate_chunk_ids(
 }
 
 pub(super) fn semantic_candidate_scores(
+    model: &claw_core::retrieval_embedding::LocalModel,
     db: &Connection,
     owner: &str,
     namespace: &str,
@@ -260,8 +262,8 @@ pub(super) fn semantic_candidate_scores(
     exact_vector_limit: usize,
     ann_max_candidates: usize,
 ) -> Result<SemanticCandidateSet> {
-    let profile = claw_core::retrieval_embedding::local_hash_profile();
-    if query_vector.is_empty() {
+    let profile = model.profile();
+    if query_vector.len() != profile.dimensions || query_vector.iter().all(|n| *n == 0.0) {
         return Ok(SemanticCandidateSet {
             scores: Vec::new(),
             profile_id: profile.profile_id,

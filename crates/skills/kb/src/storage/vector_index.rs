@@ -39,7 +39,8 @@ pub(crate) fn start_vector_reindex(
         .optional()?
         .ok_or_else(|| anyhow!("namespace not found"))?
         .max(0) as u64;
-    let profile = claw_core::retrieval_embedding::local_hash_profile();
+    let profile = runtime.model.profile();
+    super::database::register_embedding_profile(&tx, &profile)?;
     let expected_rows = count_rows(
         &tx,
         "kb_chunks",
@@ -149,6 +150,9 @@ pub(crate) fn resume_vector_reindex(
         namespace,
         Some(generation as i64),
     )?;
+    if status.is_resumable() && status.profile_id != runtime.model.profile().profile_id {
+        return Err(anyhow!("embedding_profile_mismatch"));
+    }
     if !status.is_resumable() {
         tx.commit()?;
         return Ok(status);
@@ -211,10 +215,10 @@ pub(crate) fn resume_vector_reindex(
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows
     };
-    let profile = claw_core::retrieval_embedding::local_hash_profile();
+    let profile = runtime.model.profile();
     let now = crate::now_epoch();
     for (chunk_id, text, content_digest) in &chunks {
-        let output = claw_core::retrieval_embedding::embed_local_hash_with_context(
+        let output = runtime.model.encode(
             text,
             claw_core::retrieval_embedding::EmbeddingPurpose::Document,
             &runtime.scope_user_key,
@@ -308,6 +312,7 @@ pub(crate) fn resume_vector_reindex(
             )?;
         if verified {
             activate_vector_generation(
+                &profile.version,
                 &tx,
                 &runtime.scope_user_key,
                 namespace,
@@ -433,6 +438,7 @@ fn load_vector_reindex_status_from(
 }
 
 fn activate_vector_generation(
+    version: &str,
     tx: &Transaction<'_>,
     owner: &str,
     namespace: &str,
@@ -461,12 +467,7 @@ fn activate_vector_generation(
         "UPDATE kb_namespaces SET
             active_vector_generation = ?3, embedding_version = ?4
          WHERE owner_user_key = ?1 AND namespace = ?2",
-        params![
-            owner,
-            namespace,
-            generation,
-            claw_core::retrieval_embedding::LOCAL_HASH_VERSION,
-        ],
+        params![owner, namespace, generation, version,],
     )?;
     Ok(())
 }
@@ -682,12 +683,14 @@ fn verify_projection_vectors(
 }
 
 pub(super) fn ensure_writable_vector_generation(
+    model: &claw_core::retrieval_embedding::LocalModel,
     tx: &Transaction<'_>,
     index: &NamespaceIndex,
     revision: u64,
     extraction_contract_changed: bool,
 ) -> Result<Option<i64>> {
-    let profile = claw_core::retrieval_embedding::local_hash_profile();
+    let profile = model.profile();
+    super::database::register_embedding_profile(tx, &profile)?;
     let active = tx
         .query_row(
             "SELECT n.active_vector_generation, g.profile_id, g.namespace_revision, g.state
@@ -800,13 +803,14 @@ pub(super) fn ensure_writable_vector_generation(
 }
 
 pub(super) fn refresh_active_vector_generation(
+    model: &claw_core::retrieval_embedding::LocalModel,
     tx: &Transaction<'_>,
     owner: &str,
     namespace: &str,
     generation: i64,
     revision: u64,
 ) -> Result<()> {
-    let profile = claw_core::retrieval_embedding::local_hash_profile();
+    let profile = model.profile();
     let expected_rows = count_rows(
         tx,
         "kb_chunks",
@@ -847,6 +851,11 @@ pub(super) fn refresh_active_vector_generation(
             projection_digest,
             crate::now_epoch(),
         ],
+    )?;
+    tx.execute(
+        "UPDATE kb_namespaces SET embedding_version=?4
+        WHERE owner_user_key=?1 AND namespace=?2 AND active_vector_generation=?3",
+        params![owner, namespace, generation, profile.version],
     )?;
     Ok(())
 }

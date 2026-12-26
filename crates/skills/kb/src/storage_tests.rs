@@ -16,6 +16,7 @@ use std::process::Command;
 fn runtime(root: &Path, user_key: &str) -> KbRuntime {
     fs::create_dir_all(root).expect("create KB test workspace");
     KbRuntime {
+        model: Default::default(),
         scope_user_key: user_key.to_string(),
         workspace_root: root.to_path_buf(),
         storage_database_path: root.join("data/skills/kb/state.db"),
@@ -570,6 +571,7 @@ fn sqlite_v1_migration_reuses_preimported_retrieval_identity() {
     .expect("insert staged snapshot");
     let tx = db.transaction().expect("begin preimport transaction");
     insert_retrieval_row(
+        &runtime.model,
         &tx,
         &original,
         &original.chunks[0],
@@ -1244,6 +1246,7 @@ fn ann_projection_bounds_large_generation_candidates_and_is_rebuildable() {
 
     let query = claw_core::retrieval_embedding::embed_local_hash("alpha deployment guide");
     let candidates = semantic_candidate_scores(
+        &runtime.model,
         &db,
         "rk-owner",
         "docs",
@@ -1279,6 +1282,7 @@ fn ann_projection_bounds_large_generation_candidates_and_is_rebuildable() {
         6
     );
     let stale = semantic_candidate_scores(
+        &runtime.model,
         &db,
         "rk-owner",
         "docs",
@@ -1299,6 +1303,7 @@ fn ann_projection_bounds_large_generation_candidates_and_is_rebuildable() {
             .expect("verify rebuilt ANN projection")
     );
     let rebuilt = semantic_candidate_scores(
+        &runtime.model,
         &db,
         "rk-owner",
         "docs",
@@ -1365,4 +1370,67 @@ fn ranked_fts_filters_before_limit_and_preserves_rare_matches_among_common_hits(
         assert!(result.lexical_degradation.is_none());
     }
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn semantic_profile_changes_fence_same_width_rebuilds_and_allow_hash_rollback() {
+    let root = std::env::temp_dir().join(format!("kb-profile-{}", std::process::id()));
+    let mut rt = runtime(&root, "reader");
+    save_namespace(
+        &rt,
+        &snapshot(
+            "reader",
+            "docs",
+            &[("travel.md", "train timetable"), ("water.md", "boat")],
+        ),
+    )
+    .unwrap();
+    let base = load_vector_reindex_status(&rt, "docs", None).unwrap();
+    let directory = rt.storage_database_path.parent().unwrap();
+    let model = |tag: &str| {
+        use sha2::{Digest, Sha256};
+        let data =
+            serde_json::json!({"schema_version":1,"contexts":[["train",tag],["boat","轮船"]]})
+                .to_string();
+        let key = format!("{:x}", Sha256::digest(data.as_bytes()));
+        fs::write(directory.join(format!("semantic-{key}.json")), data).unwrap();
+        fs::write(directory.join("semantic.sha256"), key).unwrap();
+        claw_core::retrieval_embedding::LocalModel::selected(directory).unwrap()
+    };
+    rt.model = model("列车");
+    let started = start_vector_reindex(&rt, "docs").unwrap();
+    assert_eq!(started.active_generation, Some(base.generation));
+    assert_ne!(started.profile_id, base.profile_id);
+    let first = resume_vector_reindex(&rt, "docs", started.generation, 1).unwrap();
+    assert_eq!(first.indexed_rows, 1);
+    rt.model = model("铁路");
+    assert!(resume_vector_reindex(&rt, "docs", started.generation, 1).is_err());
+    let other =
+        crate::do_search(&rt, &serde_json::json!({"query":"铁路","namespace":"docs"})).unwrap();
+    assert_eq!(other["hits"].as_array().unwrap().len(), 0);
+    rt.model = model("列车");
+    assert_eq!(
+        resume_vector_reindex(&rt, "docs", started.generation, 4)
+            .unwrap()
+            .state,
+        "active"
+    );
+    let hits =
+        crate::do_search(&rt, &serde_json::json!({"query":"列车","namespace":"docs"})).unwrap();
+    assert_eq!(hits["hits"].as_array().unwrap().len(), 1);
+    rt.model = model("铁路");
+    let mismatched =
+        crate::do_search(&rt, &serde_json::json!({"query":"铁路","namespace":"docs"})).unwrap();
+    assert_eq!(mismatched["hits"].as_array().unwrap().len(), 0);
+    fs::remove_file(directory.join("semantic.sha256")).unwrap();
+    rt.model = Default::default();
+    let rollback = start_vector_reindex(&rt, "docs").unwrap();
+    assert_eq!(rollback.profile_id, base.profile_id);
+    assert_eq!(
+        resume_vector_reindex(&rt, "docs", rollback.generation, 4)
+            .unwrap()
+            .state,
+        "active"
+    );
+    fs::remove_dir_all(root).unwrap();
 }

@@ -118,6 +118,18 @@ pub trait EmbeddingBroker: Send + Sync {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LocalHashEmbeddingBroker;
 
+fn validate_local_request(request: &EmbeddingRequest<'_>) -> Result<(), EmbeddingBrokerError> {
+    if request.principal_id.trim().is_empty() || request.text.chars().any(|ch| ch == '\0') {
+        return Err(EmbeddingBrokerError::new("embedding_request_invalid"));
+    }
+    if request.outbound_policy != EmbeddingOutboundPolicy::LocalOnly {
+        return Err(EmbeddingBrokerError::new(
+            "embedding_local_provider_outbound_policy_invalid",
+        ));
+    }
+    Ok(())
+}
+
 impl EmbeddingBroker for LocalHashEmbeddingBroker {
     fn profile(&self) -> EmbeddingProfile {
         local_hash_profile()
@@ -127,14 +139,7 @@ impl EmbeddingBroker for LocalHashEmbeddingBroker {
         &self,
         request: EmbeddingRequest<'_>,
     ) -> Result<EmbeddingOutput, EmbeddingBrokerError> {
-        if request.principal_id.trim().is_empty() || request.text.chars().any(|ch| ch == '\0') {
-            return Err(EmbeddingBrokerError::new("embedding_request_invalid"));
-        }
-        if request.outbound_policy != EmbeddingOutboundPolicy::LocalOnly {
-            return Err(EmbeddingBrokerError::new(
-                "embedding_local_provider_outbound_policy_invalid",
-            ));
-        }
+        validate_local_request(&request)?;
         let _purpose = request.purpose;
         Ok(EmbeddingOutput {
             profile: self.profile(),
@@ -541,3 +546,6 @@ mod tests {
         assert!(similar_matches > 0);
     }
 }
+
+mod semantic;
+pub use semantic::{LocalModel, SEMANTIC_MODEL_ID};

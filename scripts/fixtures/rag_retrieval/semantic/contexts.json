@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "contexts": [
+    ["Aircraft departures and flight delays", "Air travel timetable", "航班延误和飞机起飞时间"],
+    ["Repairing a bicycle", "Cycle maintenance", "自行车保养与单车维修"],
+    ["Shipping an order", "Parcel delivery schedules", "包裹运输和快递配送"],
+    ["Bread dough fermentation", "Baking sourdough loaves", "面包烘焙和面团发酵"],
+    ["Reimbursement for a purchase", "Returning goods for a refund", "商品退货退款"],
+    ["Vegetable irrigation", "Watering plants", "菜园灌溉和植物浇水"],
+    ["Medical appointment booking", "Clinic reservations", "门诊预约和挂号"],
+    ["Solar panels", "Photovoltaic electricity", "太阳能光伏发电"],
+    ["A meeting room", "Conference venue", "会议室和会场"],
+    ["Accommodation for tourists", "Hotel lodging", "旅馆酒店住宿"],
+    ["Singing practice", "Vocal rehearsal", "声乐练习"],
+    ["Vehicle parking", "Garage access", "车库停车"]
+  ]
+}
