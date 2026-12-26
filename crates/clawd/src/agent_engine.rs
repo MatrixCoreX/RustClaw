@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use tracing::{debug, info};
 
-mod action_batch_contract;
+pub(crate) mod action_batch_contract;
 mod arg_resolver;
 mod async_completion_checkpoint;
 mod async_start_checkpoint;

@@ -241,3 +241,27 @@ fn graph_transaction_rolls_back_node_claim_and_enqueue_on_failure() {
     tick(&state).unwrap();
     assert_eq!(count(&state), 3);
 }
+
+#[test]
+fn graph_parallel_requires_the_same_read_policy_as_the_agent() {
+    use crate::agent_engine::action_batch_contract::mapping_is_parallel_read;
+    let base =
+        json!({"name":"fixture.lookup","action":"lookup","effect":"observe","idempotent":true});
+    let allowed = |v| mapping_is_parallel_read(&serde_json::from_value(v).unwrap());
+    assert!(allowed(base.clone()));
+    for (field, value) in [
+        ("idempotent", json!(false)),
+        ("effect", json!("validate")),
+        ("filesystem_write", json!(true)),
+        ("external_publish", json!(true)),
+        ("subprocess", json!(true)),
+        ("privilege_escalation", json!(true)),
+        ("package_install", json!(true)),
+        ("async_adapter_kind", json!("remote")),
+        ("execution_mode", json!("async_required")),
+    ] {
+        let mut mapping = base.clone();
+        mapping[field] = value;
+        assert!(!allowed(mapping), "{field}");
+    }
+}

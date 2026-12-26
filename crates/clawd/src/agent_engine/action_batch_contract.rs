@@ -85,6 +85,12 @@ fn policy_proves_parallel_read(state: &AppState, executable: &str, args: &Value)
     ) else {
         return false;
     };
+    mapping_is_parallel_read(mapping)
+}
+
+pub(crate) fn mapping_is_parallel_read(
+    mapping: &claw_core::skill_registry::PlannerCapabilityMapping,
+) -> bool {
     matches!(
         mapping.effect,
         Some(claw_core::skill_registry::PlannerCapabilityEffect::Observe)

@@ -206,11 +206,9 @@ pub(crate) fn resolve_step(
         skill,
         args,
         retry_safe,
-        parallel_safe: retry_safe
-            && matches!(
-                mapping.effect,
-                Some(PlannerCapabilityEffect::Observe | PlannerCapabilityEffect::Validate)
-            ),
+        parallel_safe: crate::agent_engine::action_batch_contract::mapping_is_parallel_read(
+            mapping,
+        ),
     })
 }
 
