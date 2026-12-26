@@ -6,6 +6,7 @@ license.workspace = true
 default-run = "clawd"
 
 [dependencies]
+agent-sdk = { path = "../agent-sdk" }
 anyhow.workspace = true
 axum = { workspace = true, features = ["multipart"] }
 base64.workspace = true
