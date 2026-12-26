@@ -24,6 +24,7 @@ fn insert_active_task(state: &crate::AppState, task: &crate::ClaimedTask) {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS tasks (
             task_id TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL DEFAULT 1,
             status TEXT NOT NULL,
             result_json TEXT,
             updated_at INTEGER NOT NULL,
@@ -33,6 +34,7 @@ fn insert_active_task(state: &crate::AppState, task: &crate::ClaimedTask) {
         );",
     )
     .expect("create tasks");
+    crate::ensure_task_lease_schema(&db).expect("upgrade task lease schema");
     db.execute(
         "INSERT OR REPLACE INTO tasks (
              task_id, status, result_json, updated_at, lease_owner, claim_attempt

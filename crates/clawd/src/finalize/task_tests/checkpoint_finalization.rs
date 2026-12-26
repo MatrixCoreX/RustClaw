@@ -99,9 +99,9 @@ async fn checkpointed_ask_finalization_overrides_failure_metric() {
         db.execute(
             "UPDATE tasks
              SET lease_owner = ?2,
-                 lease_expires_at = 1781800300
+                 lease_expires_at = ?3
              WHERE task_id = ?1",
-            rusqlite::params![task.task_id, state.worker.worker_id.as_str()],
+            rusqlite::params![task.task_id, state.worker.worker_id.as_str(),crate::now_ts_u64() as i64 + 300],
         )
         .expect("set foreground lease");
     }

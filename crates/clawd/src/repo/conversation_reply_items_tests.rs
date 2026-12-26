@@ -38,6 +38,7 @@ fn reply_state(channel: &str) -> (AppState, ClaimedTask) {
         );",
     )
     .expect("tasks");
+    crate::ensure_task_lease_schema(&db).expect("upgrade task lease schema");
     ensure_conversation_reply_item_schema(&db).expect("reply schema");
     crate::repo::conversation_inputs::ensure_conversation_input_schema(&db).expect("input schema");
     db.execute(

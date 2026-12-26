@@ -25,6 +25,7 @@ fn worker_runtime_error_immediately_transitions_running_task_to_failed() {
         db.execute_batch(
             "CREATE TABLE tasks (
                 task_id TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL DEFAULT 1,
             payload_json TEXT NOT NULL DEFAULT '{}',
                 status TEXT NOT NULL,
                 result_json TEXT,
@@ -35,6 +36,7 @@ fn worker_runtime_error_immediately_transitions_running_task_to_failed() {
             );",
         )
         .expect("create tasks table");
+        crate::ensure_task_lease_schema(&db).expect("upgrade task lease schema");
         crate::repo::child_task_graph::ensure_child_task_graph_schema(&db)
             .expect("child_task_graph_schema_test");
         db.execute(
