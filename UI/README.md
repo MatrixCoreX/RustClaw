@@ -129,3 +129,7 @@ node test/authentication-concurrency.browser.mjs
 响应头已经返回、正文仍在等待时退出并更换账号、切换服务地址、重复回车和
 重复退出后的新登录。也可通过
 `BROWSER_EXECUTABLE` 指定测试浏览器；该配置不改变业务技能使用的浏览器。
+
+### Saved workflow editor
+
+Use an array for serial steps or a versioned object for explicit dependencies in the advanced editor. See the [graph example](../docs/saved_workflow_graph.md) and [中文说明](../docs/saved_workflow_graph.zh-CN.md). The server validates the definition and checks authorization again when scheduling.

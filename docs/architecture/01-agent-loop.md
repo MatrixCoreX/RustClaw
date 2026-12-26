@@ -226,3 +226,9 @@ cancelled; durable claim fencing, not aborting a thread, rejects stale writes.
 Use the available plan revision, open steps, attempts and budget in `execution_progress_v1`. Keep verified work, repair rejected arguments within the original constraints and collect missing evidence. Preserve progress when approval is required or the budget runs out.
 
 An initial turn without observations omits guidance for later tool outcomes. Child result and verified-change guidance are included when their contracts are present. The host selects template sections before inserting user content. Admission and permissions remain independent of this projection.
+
+## Shared round and independent reads
+
+The service and [embedded example](../../crates/agent-sdk/examples/embedded.rs) share `agent_sdk::run_round`. The host implements `StateStore`, `Model` and `Tools`. It must enforce cancellation, record the proposal and admit each plan. The service retains its planner, permissions, durable ledger and recovery. An embedded host is responsible for its own policy. Run the in-memory example on a build worker with `cargo run --locked -p agent-sdk --example embedded`.
+
+Parallel reads share immutable prior history and append private results until ordered merging. Delegation waits by default. A read-only group can request `wait_policy.mode = "background"` to allow independent verified reads in the same plan. The parent persists its child references and joins before dependent operations or a final response. Expiry of a wait window does not cancel the children. See [saved graphs](../saved_workflow_graph.md) for the separate persistent scheduler.

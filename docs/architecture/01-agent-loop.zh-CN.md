@@ -164,3 +164,9 @@ verification、repair 和 rewind 字段必须先有对应 capability observation
 每轮使用 `execution_progress_v1` 中可用的计划版本、未完成项、尝试记录和剩余预算。已验证的动作无需重做。参数被拒绝时先修正约束，补足缺失证据后再回答。预算用尽或需要授权时保留进度。
 
 首轮没有执行记录时省略后续观察的说明。仅在收到子任务结果要求或变更验证交接时附加对应说明。上下文裁剪在填入用户内容之前完成，能力准入和权限检查始终由宿主执行。
+
+## 共享决策轮次与独立读取
+
+服务与[嵌入示例](../../crates/agent-sdk/examples/embedded.rs)复用 `agent_sdk::run_round`。宿主实现 `StateStore`、`Model` 和 `Tools`，承担取消检查、计划记录和授权。服务仍使用原有规划器、权限、回执和恢复机制。嵌入程序自行提供权限策略。在构建机运行 `cargo run --locked -p agent-sdk --example embedded` 可验证内存示例。
+
+并行读取共享不可变历史，各自追加结果后按请求顺序合并。委派默认等待。只读组可指定 `wait_policy.mode = "background"`，使父任务能在同一计划中处理已通过校验的独立读取。父任务会持久化子任务引用，在依赖步骤或最终答复之前汇合。等待窗口到期不会取消子任务。持久化调度另见[保存式工作流](../saved_workflow_graph.zh-CN.md)。

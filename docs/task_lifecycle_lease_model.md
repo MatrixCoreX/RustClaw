@@ -186,3 +186,9 @@ Future multi-host execution should build on the existing task-row lease columns.
 - `cargo test -p clawd task_resume_execution -- --quiet`
 - `cargo test -p clawd async_poll_executor -- --quiet`
 - `cargo test -p clawd task_by_id -- --quiet`
+
+## Worker storage contracts
+
+The service uses `task_store::LeaseStore` and `ReceiptStore` adapters over the existing SQLite database. A worker loses write authority at the database deadline even before the next claim. Older rows where both timestamps are zero retain owner and generation checks. A missed receipt still requires reconciliation by fingerprint.
+
+See the [optional PostgreSQL scheduler](../crates/task-store/README.md) for host placement, verified input, migration and restore exercises. Enabling the library feature leaves the local service database in place.

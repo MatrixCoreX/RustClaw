@@ -146,3 +146,9 @@ Agent-loop checkpoint 包含有界 `agent_loop_resume_state` 机器快照。`sta
 - `cargo test -p clawd task_resume_execution -- --quiet`
 - `cargo test -p clawd async_poll_executor -- --quiet`
 - `cargo test -p clawd task_by_id -- --quiet`
+
+## 任务存储合同
+
+服务通过 `task_store::LeaseStore` 和 `ReceiptStore` 适配原有 SQLite 数据库。即使尚未有人接管，超过数据库期限的进程也不能再写入。两个时间戳都为零的旧记录继续核对所有者和认领代次。回执丢失时仍按原指纹核对。
+
+[可选 PostgreSQL 调度库](../crates/task-store/README.md)介绍主机绑定、共享输入验证、迁移和恢复演练。开启库功能不会迁移本地服务数据库。
