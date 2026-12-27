@@ -100,6 +100,8 @@ mod repair_signal;
 mod repo;
 mod resource_scheduler;
 mod resource_wait;
+mod resource_wait_budget;
+mod failure_diagnostics;
 mod retention_policy;
 mod routing_context;
 mod remote_access;

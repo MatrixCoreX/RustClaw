@@ -876,6 +876,14 @@ async fn finalize_run_skill_failure(
         let retry_after_seconds = crate::agent_engine::resource_wait_retry_after_seconds(
             u32::try_from(task.claim_attempt.max(0)).unwrap_or(u32::MAX),
         );
+        let diagnostic = crate::resource_wait::from_error(err_text);
+        let (retry_after_seconds, plan) = crate::resource_wait_budget::plan(
+            state,
+            &task.task_id,
+            u32::try_from(task.claim_attempt.max(0)).unwrap_or(u32::MAX),
+            retry_after_seconds,
+            diagnostic.as_ref(),
+        );
         let next_check_after = now_ts.saturating_add(retry_after_seconds);
         let structured = crate::skills::parse_structured_skill_error(err_text);
         let wait_reason = structured
@@ -900,7 +908,7 @@ async fn finalize_run_skill_failure(
             "next_check_after": next_check_after,
             "retry_after_seconds": retry_after_seconds,
             "resource_wait_attempts": task.claim_attempt.max(1),
-            "resource_wait": crate::resource_wait::from_error(err_text),
+            "resource_wait": diagnostic, "resource_budget":plan,
             "resource_grant": resource_grant,
             "can_poll": true,
             "can_cancel": true,

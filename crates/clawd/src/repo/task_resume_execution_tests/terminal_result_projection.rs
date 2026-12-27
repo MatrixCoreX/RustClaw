@@ -551,6 +551,7 @@ fn failed_seeded_loop_projection_keeps_latest_journal_instead_of_checkpoint() {
     assert_eq!(error.as_deref(), Some("seeded_loop_answer_marked_failed"));
     assert_eq!(result["status"], "error");
     assert_eq!(result["text"], "partial result");
+    assert_eq!(result["failure_detail"]["category"], "verification");
     assert_eq!(
         result["task_journal"]["summary"]["task_metrics"]["llm_calls_per_task"],
         12

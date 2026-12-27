@@ -155,3 +155,9 @@ vector 或 ANN 投影缺失、过期时，搜索保持只读并返回结构化�
 3. 自动召回和记忆索引用同一模型时，在记忆配置保留 `local`，设置 `embedding_model = "local-context-v1"`，`embedding_version` 填摘要，`embedding_dims` 填语境组数，`embedding_endpoint_ref` 填绝对目录，凭据引用留空。修改后重启服务。无需联网。
 4. 对已有知识库运行 `start_vector_reindex`，再按需调用 `resume_vector_reindex` 直至激活。通过记忆管理功能逐用户重建。切换期间只能用匹配的模型代和可用的词法检索。回退时先排空待处理任务，移走启用文件，恢复默认记忆设置，重启并重建。验证完成前保留旧语料。
 5. 在安装了 GNU time 的构建机运行 `python3 scripts/retrieval_validation/semantic_benchmark.py target/debug/kb-skill`。示例只衡量小规模领域语料，正式使用前应换成有代表性的文档与问题验证。
+
+### 离线启用检查
+
+安装 GNU time 后，执行 `python3 scripts/retrieval_validation/semantic_gate.py --binary target/release/kb-skill`。工具在临时库中测试原有样本、项目文档、中英文检索和无关问题。引用无效、第二用户对照失败、误召回、漏召回、P95 超过 500 毫秒或峰值内存超过 64 MiB 都会阻止切换。这组数据规模有限，正式启用前还需用自己的领域样本评估。
+
+可用 `--model FILE` 指定语料，用 `--kb-root ABSOLUTE_DIR` 指定已有知识库技能的私有目录。默认只评估。暂停写入并记录旧摘要后，加 `--apply` 只在通过时原子切换。回退使用 `--kb-root ABSOLUTE_DIR --apply --rollback CURRENT PREVIOUS`，原来没有固定模型时将 PREVIOUS 写成 `hash`。两次切换后均按上文重建索引。工具只修改知识库的模型标记，不改记忆配置或技能权限。

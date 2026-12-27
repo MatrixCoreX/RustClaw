@@ -26,6 +26,7 @@ pub(crate) fn ensure_schema(db: &Connection) -> rusqlite::Result<()> {
         }
         db.execute_batch(&format!("CREATE INDEX IF NOT EXISTS idx_{table}_unpacked ON {table}(storage_version) WHERE storage_version=0"))?;
     }
+    db.execute_batch("CREATE INDEX IF NOT EXISTS idx_event_task_logical_bytes ON task_event_artifacts(task_id,payload_bytes)")?;
     crate::event_json_chunks::ensure_schema(db)?;
     Ok(())
 }

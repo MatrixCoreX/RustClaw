@@ -1186,6 +1186,16 @@ pub(super) fn publish_agent_loop_checkpoint_progress(
         budget,
     );
     if resume_reason == "resource_admission_wait" {
+        let (delay, plan) = crate::resource_wait_budget::plan(
+            state,
+            &task.task_id,
+            loop_state.resource_wait_attempts,
+            retry_after_seconds,
+            payload.pointer("/task_lifecycle/resource_wait"),
+        );
+        payload["task_lifecycle"]["resource_budget"] = plan;
+        payload["task_lifecycle"]["next_check_after"] = json!(now_ts.saturating_add(delay));
+        payload["task_lifecycle"]["retry_after_seconds"] = json!(delay);
         if let Err(error) =
             persist_resource_wait_checkpoint_action(state, task, loop_state, &payload)
         {

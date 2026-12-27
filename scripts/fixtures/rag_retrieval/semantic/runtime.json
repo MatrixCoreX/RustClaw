@@ -1,0 +1,24 @@
+{
+  "contexts": [
+    ["Versioned workflow definitions", "Serial pipelines and dependent steps", "串行工作流和步骤依赖"],
+    ["Leases and expired claims", "Executor takeover and fencing", "执行租约过期和抢占"],
+    ["Document chunks and page locations", "Citation provenance and source sections", "分块页码和引用来源"],
+    ["Meetings and transcription minutes", "Recording subscriptions", "会议纪要和录音转写"],
+    ["Replay and offline checkpoint forks", "Branching a saved snapshot", "离线回放和检查点分叉"],
+    ["Access permissions", "Identity and account authorization", "身份权限和账号授权"],
+    ["Context weighting and vector normalization", "Embedding frequency", "向量归一化和词频权重"]
+  ],
+  "primary": {
+    "saved_workflow_graph.md": "Existing definitions without a version (or with version 1) remain serial with at most 12 steps. A definition using version 2 supplies a unique ID and an explicit dependency list for each step.",
+    "task_lifecycle_lease_model.md": "An active resume-executor lease blocks duplicate resume work until it expires.",
+    "17-rag-knowledge-retrieval.md": "Chunks retain useful source locations such as line range, section path, page, sheet, or slide.",
+    "18-feishu-integration.md": "Subscribe to `minutes.minute.generated_v1` and grant transcript, subscription and identity access.",
+    "runtime_improvement_plan.md": "Replay fork creates a separate local replay file and never dispatches an operation.",
+    "weighting.md": "Retrieval uses the existing tokenizer, weights a term by the logarithm of the number of contexts divided by its context frequency, sums the matching rows and normalizes the vector."
+  },
+  "queries": {
+    "documentation": [["serial definitions","saved_workflow_graph.md"], ["executor lease","task_lifecycle_lease_model.md"], ["page locations","17-rag-knowledge-retrieval.md"], ["minutes transcript","18-feishu-integration.md"], ["replay fork","runtime_improvement_plan.md"], ["vector frequency","weighting.md"]],
+    "bilingual_docs": [["工作流依赖","saved_workflow_graph.md"], ["租约过期","task_lifecycle_lease_model.md"], ["引用来源","17-rag-knowledge-retrieval.md"], ["会议纪要","18-feishu-integration.md"], ["离线回放","runtime_improvement_plan.md"], ["词频权重","weighting.md"]],
+    "outside_domain": [["polar ice",null],["历史气温",null],["地震波速",null]]
+  }
+}

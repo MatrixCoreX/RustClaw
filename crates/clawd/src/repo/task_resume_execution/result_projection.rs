@@ -1093,9 +1093,14 @@ fn compact_terminal_journals(projection: &mut Map<String, Value>, result: &Map<S
     };
     for field in ["failure_result_json", "final_result_json"] {
         if let Some(nested) = projection.get_mut(field).and_then(Value::as_object_mut) {
-            if nested.get("task_journal") == Some(journal) && !nested.contains_key("task_journal_ref") {
+            if nested.get("task_journal") == Some(journal)
+                && !nested.contains_key("task_journal_ref")
+            {
                 nested.remove("task_journal");
-                nested.insert("task_journal_ref".into(), serde_json::json!("/task_journal"));
+                nested.insert(
+                    "task_journal_ref".into(),
+                    serde_json::json!("/task_journal"),
+                );
             }
         }
     }
@@ -1859,7 +1864,11 @@ fn terminal_task_projection_result(
                     "error_code": error_text,
                 })
             });
+        let detail = crate::failure_diagnostics::project(projection_payload, &result);
         if let Some(obj) = result.as_object_mut() {
+            if let Some(value) = detail {
+                obj.insert("failure_detail".into(), value);
+            }
             obj.entry("status".to_string())
                 .or_insert_with(|| serde_json::json!("error"));
             if let Some(message_key) = projection_payload

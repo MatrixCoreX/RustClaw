@@ -1,0 +1,13 @@
+use super::*;
+#[test]
+fn resilience_wait_budget_preserves_early_retry_and_limits_sustained_pressure() {
+    let low =
+        json!({"memory":{"required_bytes":10,"available_bytes":11,"safety_reserve_bytes":2}});
+    assert_eq!(budget(1, 15, None, Some(&low)).0, 15);
+    assert_eq!(budget(5, 30, None, None).0, 30);
+    assert_eq!(budget(5, 30, None, Some(&low)).0, 60);
+    assert_eq!(budget(5, 30, Some(65 * MIB), None).0, 120);
+    assert_eq!(budget(21, 30, None, None).0, 120);
+    assert_eq!(budget(u32::MAX, 30, Some(65 * MIB), None).0, 300);
+    assert_eq!(budget(100, 600, None, Some(&low)).0, 600);
+}

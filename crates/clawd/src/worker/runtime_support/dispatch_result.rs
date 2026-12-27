@@ -775,37 +775,7 @@ fn attach_failure_detail(payload: &mut Value, error: Option<&str>, phase: &'stat
         .filter(|s| s.len() <= 65536)
         .and_then(|s| serde_json::from_str::<Value>(s).ok())
         .unwrap_or_default();
-    let mut detail = json!({"schema_version":1,"phase":phase});
-    if let Some(code) = record.get("error_code").and_then(Value::as_str) {
-        let category = match code {
-            "administrator_token_budget_exhausted"
-            | "model_output_policy_limit"
-            | "task_budget_ledger_unavailable" => Some("budget"),
-            "provider_window_exhausted"
-            | "provider_retryable_response"
-            | "provider_quota_exhausted"
-            | "provider_rate_limited" => Some("provider"),
-            "worker_lease_lost" | "tool_timeout_without_async_resume" | "confirmation_timeout" => {
-                Some("execution")
-            }
-            "verifier_unrecoverable" | "schema_validation_failed" => Some("verification"),
-            _ => None,
-        };
-        if let Some(category) = category {
-            detail["category"] = json!(category);
-            detail["source_error_code"] = json!(code);
-            if let Some(retryable) = record.get("retryable").and_then(Value::as_bool) {
-                detail["source_retryable"] = json!(retryable);
-            }
-            for field in ["remaining_tokens", "required_token_bound"] {
-                if category == "budget" {
-                    if let Some(count) = record.get(field).and_then(Value::as_u64) {
-                        detail[field] = json!(count);
-                    }
-                }
-            }
-        }
-    }
+    let detail = crate::failure_diagnostics::filtered(&record, phase);
     payload["failure_detail"] = detail;
 }
 
