@@ -337,3 +337,15 @@ test("a due retry still explains its current storage blocker", () => {
   assert.match(view.detail, /more than/);
   assert.doesNotMatch(view.detail, /resume window is due/);
 });
+
+test("resource guidance is scoped to an active sustained wait and distinguishes logical bytes", () => {
+  const wait = {state:"waiting",resume_reason:"resource_admission_wait",
+    resource_budget:{schema_version:1,sustained_wait:true,large_history:true,
+      logical_bytes_lower_bound:134217728,next_retry_seconds:600}};
+  const active=buildTaskLifecycleView(wait,"running","zh");
+  assert.match(active.detail,/10 分钟/);
+  assert.match(active.meta.join(" "),/128 MiB（压缩前）/);
+  assert.doesNotMatch(buildTaskLifecycleView({...wait,resume_due:true},"running","zh").detail,/复查间隔/);
+  assert.doesNotMatch(buildTaskLifecycleView({...wait,state:"succeeded"},"succeeded","zh").detail,/复查间隔/);
+  assert.match(buildTaskLifecycleView(wait,"running","en").detail,/10 min/);
+});

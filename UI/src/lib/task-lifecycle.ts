@@ -19,6 +19,14 @@ export interface TaskLifecycleProjection {
   resume_directive?: string;
   waiting_reason_code?: string;
   resource_wait?: ResourceWaitDiagnostics | null;
+  resource_budget?: {
+    schema_version?: number;
+    sustained_wait?: boolean;
+    extended_backoff?: boolean;
+    logical_bytes_lower_bound?: number;
+    large_history?: boolean;
+    next_retry_seconds?: number;
+  } | null;
   checkpoint_id?: string;
   pending_job_ref?: string;
   poll_ref?: string;
@@ -302,6 +310,22 @@ export function buildTaskLifecycleView(
     detail = t(lang, "任务已经完成。", "The task has completed.");
   } else if (state === "failed" || state === "cancelled" || state === "canceled") {
     detail = t(lang, "任务不会继续执行。", "The task will not continue.");
+  }
+
+  const budget = lifecycle?.resource_budget;
+  if ((state === "waiting" || state === "background") && lifecycle?.resume_reason === "resource_admission_wait"
+      && budget?.schema_version === 1 && budget.sustained_wait === true) {
+    const interval = budget.next_retry_seconds;
+    const bytes = budget.logical_bytes_lower_bound;
+    if (budget.large_history === true && typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes > 0) {
+      meta.push(t(lang, "历史内容至少 ", "History contains at least ") + Math.floor(bytes / 1048576) + t(lang, " MiB（压缩前）", " MiB before compression"));
+    }
+    if (typeof interval === "number" && Number.isSafeInteger(interval) && interval > 0 && !lifecycle.resume_due) {
+      const duration = interval % 60 === 0
+        ? (interval / 60) + t(lang," 分钟"," min") : interval + t(lang," 秒"," s");
+      detail += t(lang, " 本次复查间隔为 ", " This check interval is ") + duration
+        + t(lang, "，无需重复提交。", ". You do not need to resubmit.");
+    }
   }
 
   return {

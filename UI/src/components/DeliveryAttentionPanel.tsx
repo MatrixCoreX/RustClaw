@@ -3,7 +3,7 @@ import { useRequestOwner } from "../hooks/useRequestOwner";
 import { readJsonApiResponse } from "../lib/api-response";
 import type { ApiResponse } from "../types/api";
 
-import { readReviews, reviewKey, reviewVersion, updateReviews, type DeliveryItem } from "../lib/delivery-review";
+import { recoveryHint, readReviews, reviewKey, reviewVersion, updateReviews, type DeliveryItem } from "../lib/delivery-review";
 
 export function DeliveryAttentionPanel({ t, apiFetch, requestScope, reviewScope, onViewTask, onReviewBinding }: {
   t: (zh: string, en: string) => string;
@@ -15,6 +15,9 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, reviewScope,
 }) {
   const owns = useRequestOwner(requestScope);
   const fetchRef = useRef(apiFetch);
+  const lastRead = useRef(0);
+  const paged = useRef(false);
+  const inFlight = useRef<AbortController | null>(null);
   const [items, setItems] = useState<DeliveryItem[]>();
   const [hasMore, setHasMore] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -73,8 +76,12 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, reviewScope,
   }
   const visible = items?.filter(item => (item.reviewed ?? reviews.includes(reviewVersion(item))) === showReviewed);
   useEffect(() => { fetchRef.current = apiFetch; }, [apiFetch]);
-  const refresh = useCallback(async (signal?: AbortSignal, after?: DeliveryItem) => {
+  const refresh = useCallback(async (after?: DeliveryItem) => {
     if (!owns()) return;
+    const controller = new AbortController();
+    inFlight.current?.abort();
+    inFlight.current = controller;
+    const signal = controller.signal;
     setBusy(true);
     setError(false);
     try {
@@ -86,6 +93,8 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, reviewScope,
       const body = await readJsonApiResponse<ApiResponse<{ items: DeliveryItem[]; has_more?: boolean }>>(res);
       if (!res.ok || !body.ok || !body.data || !Array.isArray(body.data.items)) throw new Error("delivery_attention_unavailable");
       if (!owns() || signal?.aborted) return;
+      lastRead.current = Date.now();
+      paged.current = !!after;
       const incoming = body.data.items;
       setItems(previous => {
         if (!after) return incoming;
@@ -96,17 +105,34 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, reviewScope,
     } catch {
       if (owns() && !signal?.aborted) setError(true);
     } finally {
-      if (owns() && !signal?.aborted) setBusy(false);
+      if (inFlight.current === controller) inFlight.current = null;
+      if (owns() && !signal.aborted) setBusy(false);
     }
   }, [owns]);
 
   useEffect(() => {
-    const abort = new AbortController();
+    lastRead.current = 0;
     setItems(undefined);
     setHasMore(false);
-    void refresh(abort.signal);
-    return () => abort.abort();
+    void refresh();
+    return () => inFlight.current?.abort();
   }, [refresh]);
+
+  // Check again on return from the chat app without polling or resetting pagination.
+  const checkOnReturn = !showReviewed && !saving && !busy
+    && visible?.some(item => item.channel === "wechat" && item.provider_rejected);
+  useEffect(() => {
+    if (!checkOnReturn) return;
+    function recheck() {
+      if (!document.hidden && !paged.current && !inFlight.current && Date.now() - lastRead.current > 30_000) void refresh();
+    }
+    window.addEventListener("focus", recheck);
+    document.addEventListener("visibilitychange", recheck);
+    return () => {
+      window.removeEventListener("focus", recheck);
+      document.removeEventListener("visibilitychange", recheck);
+    };
+  }, [checkOnReturn, refresh]);
 
   return <section className="theme-panel-soft space-y-3 p-4 sm:p-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -130,16 +156,21 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, reviewScope,
     {visible && visible.length > 0 && <ul className="divide-y divide-current/10">
       {visible.map(item => <li key={item.task_id} className="space-y-2 py-3 text-sm">
         <p className="font-medium">{item.channel === "wechat" ? t("微信", "WeChat") : item.channel} · {new Date(item.updated_at * 1000).toLocaleString()}</p>
-        <p className="opacity-75">{item.provider_rejected
+        {recoveryHint(item) === "review_retry" ? <div role="status" className="space-y-1">
+          <p className="font-medium">{t("微信会话已更新，可以核对补发", "WeChat context updated. Review retry options")}</p>
+          <p className="opacity-80">{t("上次通知未被接收。请核对原结果，确认后才会补发。", "WeChat rejected the notification. Review the result before confirming a retry.")}</p>
+        </div> : recoveryHint(item) === "refresh_context" ? <p className="opacity-80">
+          {t("请在原微信对话发一条新消息，再回来刷新。原任务结果已保留。", "Send a message in the original WeChat conversation and refresh here. The task result is available.")}
+        </p> : <p className="opacity-75">{item.provider_rejected
           ? t("渠道未接收这条消息。请打开任务查看结果及可用操作。", "The channel did not accept this message. Open the task for results and available actions.")
           : item.action === "review_binding"
           ? t("投递遇到渠道绑定问题。请核对收件账户，处理后再查看结果。", "A channel binding blocked delivery. Check the recipient account before reviewing the result.")
           : item.action === "verify_receipt"
             ? t("渠道未确认送达。请先检查原对话，再决定是否补发。", "Delivery is unconfirmed. Check the original conversation before deciding to retry.")
-            : t("打开任务详情，查看投递状态及可用的补发操作。", "Open the task to see delivery status and available retry actions.")}</p>
-        {item.channel === "wechat" && item.provider_rejected && <p>{t("可先在原微信对话中发一条消息，更新会话后再查看任务。", "Send a message in the original WeChat conversation to refresh its context, then review the task.")}</p>}
+            : t("打开任务详情，查看投递状态及可用的补发操作。", "Open the task to see delivery status and available retry actions.")}</p>}
+        {!recoveryHint(item) && item.channel === "wechat" && item.provider_rejected && <p>{t("可先在原微信对话中发一条消息，更新会话后再查看任务。", "Send a message in the original WeChat conversation to refresh its context, then review the task.")}</p>}
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="theme-secondary-btn px-3 py-1.5" onClick={() => onViewTask(item.task_id)}>{t("查看任务", "View task")}</button>
+          <button type="button" className="theme-secondary-btn px-3 py-1.5" onClick={() => onViewTask(item.task_id)}>{recoveryHint(item) === "review_retry" ? t("查看补发选项", "Review retry options") : t("查看任务", "View task")}</button>
           {key && <button type="button" className="theme-secondary-btn px-3 py-1.5" disabled={saving || busy} onClick={() => void mark(item, !showReviewed)}>
             {showReviewed ? t("移回待核对", "Move to pending") : t("已核对，归档", "Reviewed, archive")}
           </button>}
@@ -149,7 +180,7 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, reviewScope,
     </ul>}
     {hasMore && items && items.length > 0 && <button type="button"
       className="theme-secondary-btn px-3 py-2 text-sm" disabled={busy || saving || !requestScope}
-      onClick={() => void refresh(undefined, items[items.length - 1])}>
+      onClick={() => void refresh(items[items.length - 1])}>
       {t("查看更早的投递", "Show older deliveries")}
     </button>}
   </section>;
