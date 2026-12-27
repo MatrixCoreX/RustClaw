@@ -109,3 +109,35 @@ fn ordinary_rounds_do_not_pay_for_delegated_result_instructions() {
         .project(TEMPLATE)
         .contains("read_only_child_review_v1"));
 }
+
+#[test]
+fn new_round_defers_only_post_observation_details_and_retains_evidence_rules() {
+    let template = include_str!("../../../../../prompts/layers/overlays/native_action_protocol.md");
+    let mut sections = Sections {
+        observations: false,
+        child_contract: false,
+        materialized: false,
+        handoff: false,
+        delegated: false,
+    };
+    let first = sections.project(template);
+    assert!(first.contains("obtain the evidence first"));
+    assert!(first.contains("Listings prove names/metadata"));
+    assert!(first.contains("Never invent completion"));
+    assert!(first.contains("__SKILL_PLAYBOOKS__"));
+    assert!(!first.contains("exact provenance.step_id"));
+    for (observations, child, handoff, delegated) in [
+        (true, false, false, false),
+        (false, true, false, false),
+        (false, false, true, false),
+        (false, false, false, true),
+    ] {
+        sections.observations = observations;
+        sections.child_contract = child;
+        sections.handoff = handoff;
+        sections.delegated = delegated;
+        let active = sections.project(template);
+        assert!(active.contains("exact provenance.step_id"));
+        assert!(active.contains("task_plan_reconciliation_required"));
+    }
+}

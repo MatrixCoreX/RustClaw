@@ -42,7 +42,10 @@ impl Sections {
                     && e.attachment_refs.is_empty()
             }),
             handoff,
-            delegated: state.task_observations.iter().any(|o| o["owner_layer"] == "subagent_runtime"),
+            delegated: state
+                .task_observations
+                .iter()
+                .any(|o| o["owner_layer"] == "subagent_runtime"),
         }
     }
 
@@ -52,6 +55,16 @@ impl Sections {
             ("observations", self.observations),
             ("ledger_help", self.observations),
             ("execution_review", self.observations),
+            // A new unobserved turn cannot cite a completed result or repair
+            // a prior plan. Retain the rules for children and handoffs too.
+            (
+                "observed_fields_help",
+                self.observations || self.child_contract || self.handoff || self.delegated,
+            ),
+            (
+                "plan_update_help",
+                self.observations || self.child_contract || self.handoff || self.delegated,
+            ),
             ("delegated_results", self.delegated || self.handoff),
             ("child_contract", self.child_contract),
             ("materialized", self.materialized),

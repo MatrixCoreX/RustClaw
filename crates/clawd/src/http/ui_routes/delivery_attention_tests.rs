@@ -120,3 +120,25 @@ fn delivery_attention_pages_across_equal_times_and_keeps_old_unresolved_items(
     assert!(collect_delivery_attention(&db, "other", "key", &cursor)?.is_empty());
     Ok(())
 }
+
+#[test]
+fn delivery_list_does_not_offer_retry_for_unknown_or_accepted_parts() {
+    let mut v = json!({"status":"failed","wechat_context_refreshed":false,"can_reconcile":false,
+        "retryable_count":1,"unknown_count":0,"accepted_count":0});
+    assert_eq!(wechat_hint(&v), Some("refresh_context"));
+    v["wechat_context_refreshed"] = json!(true);
+    assert_eq!(wechat_hint(&v), None);
+    v["can_reconcile"] = json!(true);
+    assert_eq!(wechat_hint(&v), Some("review_retry"));
+    for (field, value) in [
+        ("status", json!("partial")),
+        ("unknown_count", json!(1)),
+        ("accepted_count", json!(1)),
+        ("retryable_count", json!(0)),
+        ("wechat_context_refreshed", Value::Null),
+    ] {
+        let mut invalid = v.clone();
+        invalid[field] = value;
+        assert_eq!(wechat_hint(&invalid), None);
+    }
+}

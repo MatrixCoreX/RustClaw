@@ -13,6 +13,8 @@ struct DeliveryAttentionItem {
     updated_at: i64,
     action: &'static str,
     provider_rejected: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery_hint: Option<&'static str>,
     reviewed: bool,
     #[serde(skip)]
     failure: String,
@@ -108,6 +110,7 @@ fn attention_rows(
                 updated_at: row.get(2)?,
                 action: delivery_attention_action(error.as_deref(), &status),
                 provider_rejected: error.as_deref() == Some("channel.provider.not_accepted"),
+                recovery_hint: None,
                 reviewed: row.get(5)?,
                 failure: error.unwrap_or_default(),
                 delivery_state: status,
@@ -115,6 +118,25 @@ fn attention_rows(
         },
     )?;
     rows.collect()
+}
+
+// Read-only guidance for a bounded number of already owner-scoped rows.
+// Never send a receipt digest to the list, or use the hint to authorize a retry.
+fn wechat_hint(view: &Value) -> Option<&'static str> {
+    if view["status"] != "failed" {
+        return None;
+    }
+    match view["wechat_context_refreshed"].as_bool()? {
+        false => Some("refresh_context"),
+        true if view["can_reconcile"] == true
+            && view["retryable_count"].as_u64().unwrap_or(0) > 0
+            && view["unknown_count"] == 0
+            && view["accepted_count"] == 0 =>
+        {
+            Some("review_retry")
+        }
+        _ => None,
+    }
 }
 
 async fn delivery_attention(
@@ -141,6 +163,25 @@ async fn delivery_attention(
             collect_delivery_attention(&db, &identity.principal_id, &identity.user_key, &cursor)?;
         let has_more = items.len() > DELIVERY_ATTENTION_PAGE_SIZE;
         items.truncate(DELIVERY_ATTENTION_PAGE_SIZE);
+        let now = crate::now_ts_u64() as i64;
+        for item in items
+            .iter_mut()
+            .filter(|i| {
+                !i.reviewed
+                    && i.channel == "wechat"
+                    && i.provider_rejected
+                    && i.delivery_state == "failed"
+            })
+            .take(4)
+        {
+            if let Ok(view) = crate::repo::channel_delivery_receipt::reconciliation::inspect(
+                &db,
+                &item.task_id,
+                now,
+            ) {
+                item.recovery_hint = wechat_hint(&view);
+            }
+        }
         Ok(json!({"schema_version":2,"items":items,"has_more":has_more}))
     })
     .await

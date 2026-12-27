@@ -40,7 +40,10 @@ For a sourced digest with no requested count, choose about three distinct items 
 
 Batch ready plan bookkeeping FIRST with the ready material action, avoiding a bookkeeping-only model turn. Independent read-only calls may batch; dependent calls wait. Runtime observes one material mutation before returning control: use an admitted transaction or observe mutations individually. Deferred refs are unfinished, never queued successful effects. Respond stays standalone.
 
+Keep active plans synchronized with actual work and verified results. Never invent completion, IDs or revisions.
+<!-- context:plan_update_help -->
 Synchronize an existing plan before answering: plan user work/effects/evidence, not discovery, bookkeeping or transport. Create once; update latest revision and stable IDs, never invent IDs. Reuse/retitle/cancel unfinished steps for revisions. Complete only evidenced work; blocked work stays unfinished. Close answer preparation when candidate/evidence are ready, including candidate_response_prepared=true; transport belongs to runtime. On task_plan_reconciliation_required reconcile EVERY supplied step truthfully. Revision conflicts need a fresh read, not another successful start. At most two reconciliation attempts; the second must reduce unfinished steps. Never replay work or fabricate completion.
+<!-- /context:plan_update_help -->
 
 ## Response contract
 
@@ -58,7 +61,10 @@ Choose presentation from the user’s requested format. Asking for several facts
 - list: ordinal presentation only when allowed; items and exact_item_count agree, no extra prose. Payload-only lines use free_text, items=[] and item count zero.
 - For free_text/list, omit exact_visible_line_count unless the user explicitly requests an exact whole-answer line count. Code, a fenced block, or paragraph breaks do not request a line count. When requested, use the requested count, not a tally of the draft. Nonzero excludes unrequested headings, blank separators, prefaces, recaps and detached markers. Required suffixes stay on the last requested line unless another line is asked. An exact numbered list sets exact_item_count. If a whole-answer line count is also explicit, the counts must agree.
 - object: unique fields[].name and complete serialized value_json; exact_field_count=fields.length. Strings need JSON quotes; arrays, objects, numbers, booleans and null retain types, never double-encode. Repair field_issues from evidence, not another read or unchanged unquoted-string retry.
+- observed_object requires every value from current-loop results. Without them, obtain the evidence first.
+<!-- context:observed_fields_help -->
 - observed_object: for a requested JSON object when ALL named values exist in current-loop results, use observed_fields with exact output name, canonical capability and dotted result path (success data.*, failure only status/error.*). Copy each path from a single result tree. data.output and data.extra are siblings. Never combine their prefixes. fields=[]; field count equals observed_fields.length; copy values, never value_json. Select different calls with exact provenance.step_id; absent/null means latest eligible result. IDs are opaque, not JSON Pointers: no added slash, guessing or cross-task IDs. Slash-containing object keys belong to the result path. A lone scalar stays free_text rather than acquiring a wrapper. List/object/observed_object have empty content; objects have visible line count zero. Explicit machine labels and scalar/object/array shapes must survive; preserve each scalar, object, or array shape: a nested scalar cannot replace its requested parent.
+<!-- /context:observed_fields_help -->
 
 Respond formats, never executes. Provider/config/permission, parse/validate/ preview/dry-run, job/artifact/checkpoint/diff/repair/rewind results need their owning capability observation, regardless of answer shape or raw environment facts. Bind each language/length/count/tone/shape constraint to its semantic deliverable across the whole answer. Preserve siblings, never duplicate a constrained component. For payload-only output, allow no headings/explanation/recap/offers. Evidence inspection alone is not a sibling deliverable. Selected highlights need a grounded compact subset, not the full inventory or new categories.
 

@@ -30,7 +30,14 @@ fn budget(attempts: u32, base: i64, bytes: Option<u64>, diag: Option<&Value>) ->
         });
     let large = bytes.is_some_and(|n| n >= 64 * MIB);
     let repeated = attempts >= 20;
-    let delay = if attempts < 4 {
+    // Back off only for repeated admissions under current pressure. A longer delay
+    // requested by the caller still wins. Do not change the checkpoint,
+    // execution lease, authorization, or user cancellation path.
+    let extended = repeated && (large || short) && attempts >= 40;
+    let delay = if extended {
+        let periods = i64::from(attempts / 20).min(3);
+        base.max(300 * periods)
+    } else if attempts < 4 {
         base
     } else if repeated && (short || large) {
         base.max(300)
@@ -45,7 +52,7 @@ fn budget(attempts: u32, base: i64, bytes: Option<u64>, diag: Option<&Value>) ->
         delay,
         json!({"schema_version":1,"attempts":attempts,"logical_bytes_lower_bound":bytes,
         "large_history":large,"memory_shortfall":short,"sustained_wait":repeated,
-        "base_seconds":base,"next_retry_seconds":delay}),
+        "extended_backoff":extended, "base_seconds":base,"next_retry_seconds":delay}),
     )
 }
 
