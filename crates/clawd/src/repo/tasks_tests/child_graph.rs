@@ -327,3 +327,45 @@ fn parent_failure_waits_for_an_active_child_runtime_before_settling_cancellation
         "cancelled"
     );
 }
+
+#[test]
+fn resilience_child_claims_adapt_and_leave_other_work_eligible() {
+    use super::super::claim_with_pressure;
+    use claw_core::host_resources::ResourcePressureState::*;
+    let mut state = state_with_tasks_table();
+    insert_task(&state, "adaptive-parent", "running", Some(&json!({})), 1);
+    let parent = ChildTaskParentContext {
+        parent_task_id: "adaptive-parent".to_string(),
+        user_id: 42,
+        chat_id: 7,
+        user_key: Some("test-key".to_string()),
+        channel: "ui".to_string(),
+        external_user_id: None,
+        external_chat_id: None,
+        execution_policy_stamp: None,
+        interactive_approval_available: true,
+    };
+
+    state.worker.queue_limit = 8;
+    let specs: Vec<_> = (1..=3)
+        .map(|n| sample_repo_child_spec("adaptive-parent", &format!("read-{n}"), false))
+        .collect();
+    let result = enqueue_child_task_specs(&state, &parent, &specs, 3, 1, 2).unwrap();
+    assert_eq!(result["scheduler"]["ready_child_count"], 3);
+    let take = |pressure| {
+        claim_with_pressure(&state, pressure)
+            .unwrap()
+            .map(|task| task.task_id)
+    };
+    let first = take(Normal).unwrap();
+    assert!(take(Critical).is_none());
+    insert_task(&state, "unrelated", "queued", None, 2);
+    assert_eq!(take(Constrained).as_deref(), Some("unrelated"));
+    let second = take(Compact).unwrap();
+    assert!(take(Compact).is_none());
+    let third = take(Normal).unwrap();
+    for id in [first, second, third] {
+        assert_eq!(stored_status(&state, &id), "running");
+    }
+    assert!(take(Normal).is_none());
+}

@@ -192,3 +192,15 @@ Future multi-host execution should build on the existing task-row lease columns.
 The service uses `task_store::LeaseStore` and `ReceiptStore` adapters over the existing SQLite database. A worker loses write authority at the database deadline even before the next claim. Older rows where both timestamps are zero retain owner and generation checks. A missed receipt still requires reconciliation by fingerprint.
 
 See the [optional PostgreSQL scheduler](../crates/task-store/README.md) for host placement, verified input, migration and restore exercises. Enabling the library feature leaves the local service database in place.
+
+## Two-device lease exercise
+
+Use the CI-built `task-store` example `lease-drill` with feature `postgres`. Create a disposable local PostgreSQL cluster with no TCP listener in a private directory. Create the empty database `lease_drill` and an empty marker table `public.drill_fixture(id integer)`. Set `APP_TEST_POSTGRES_SOCKET` on each device to its private Unix socket directory. Forward only the temporary socket through a separate, authenticated SSH connection. Do not use a production cluster.
+
+1. Run `prepare` on the origin, then `hold` on the peer. Wait for `leased`. Leave stdin open.
+2. Run `busy` on the origin within 12 seconds. Close only the fixture forwarding connection and send the line `disconnected` to the peer process. Renewal must report lost transport.
+3. After 12 seconds, run `take` on the origin. The peer's confirmed effect must be reused. The unresolved effect must prevent completion until reconciled against the fixture.
+4. Restart the disposable database. Reconnect the temporary tunnel. Run `stale` on the peer, `resume` on the origin, `finish` on the peer and `verify` on the origin. Check for generation 3 and two single-attempt receipts.
+5. Stop the tunnel and disposable cluster. Remove only the test workspace.
+
+This tests the optional store. It does not enable distributed execution of local agents or transfer host-bound jobs.

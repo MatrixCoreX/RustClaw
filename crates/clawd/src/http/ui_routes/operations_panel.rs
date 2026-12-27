@@ -60,7 +60,15 @@ fn daily(db: &Connection) -> rusqlite::Result<Value> {
              CASE WHEN json_type(t.result_json,'$.task_journal.trace.step_results')='array' THEN
                EXISTS(SELECT 1 FROM json_each(t.result_json,'$.task_journal.trace.step_results') e
                  WHERE CASE WHEN e.type='object' THEN json_extract(e.value,'$.requested_action_type') IN ('call_tool','call_capability','call_skill') END)
-             END END END, (SELECT count(*) FROM recent)>500,COALESCE(l.repair_input,0)
+             END END END, (SELECT count(*) FROM recent)>500,COALESCE(l.repair_input,0),
+           CASE WHEN t.status IN ('failed','queued','running') AND length(CAST(t.result_json AS BLOB))<=262144
+             THEN CASE WHEN json_valid(t.result_json) THEN CASE
+               WHEN t.status='failed' THEN CASE json_extract(t.result_json,'$.failure_detail.category')
+                 WHEN 'verification' THEN 'verification' WHEN 'budget' THEN 'budget'
+                 WHEN 'provider' THEN 'provider' WHEN 'execution' THEN 'execution' ELSE NULL END
+               WHEN json_extract(t.result_json,'$.task_lifecycle.resource_budget.sustained_wait')=1
+                AND json_extract(t.result_json,'$.task_lifecycle.resume_reason')='resource_admission_wait' THEN 'waiting'
+             END END END
          FROM sample s CROSS JOIN tasks t ON t.task_id=s.task_id LEFT JOIN ledger l ON l.task_id=s.task_id")?;
     let mut rows = statement.query([])?;
     let mut times = Vec::<i64>::new();
@@ -69,6 +77,7 @@ fn daily(db: &Connection) -> rusqlite::Result<Value> {
     let mut sums = [0i64; 5];
     let mut limited = false;
     let mut repair_input = 0i64;
+    let mut causes = std::collections::BTreeMap::<String, u32>::new();
     while let Some(row) = rows.next()? {
         total += 1;
         match row.get::<_, String>(0)?.as_str() {
@@ -93,6 +102,11 @@ fn daily(db: &Connection) -> rusqlite::Result<Value> {
             journals += 1;
             tools += i32::from(called);
         }
+        if let Some(cause) = row.get::<_, Option<String>>(11)? {
+            *causes.entry(cause).or_default() += 1;
+        } else if row.get_ref(0)?.as_str().ok() == Some("failed") {
+            *causes.entry("unknown".into()).or_default() += 1;
+        }
         limited = row.get(9)?;
         repair_input = repair_input.saturating_add(row.get(10)?);
     }
@@ -103,7 +117,7 @@ fn daily(db: &Connection) -> rusqlite::Result<Value> {
             .copied()
     };
     Ok(
-        json!({"total":total,"limited":limited,"succeeded":succeeded,"failed":failed,"canceled":canceled,
+        json!({"causes":causes,"total":total,"limited":limited,"succeeded":succeeded,"failed":failed,"canceled":canceled,
         "median_seconds":percentile(50),"p95_seconds":percentile(95),"calls":sums[0],"input":sums[1],
         "output":sums[2],"measured":sums[3],"repairs":sums[4],"repair_input":repair_input,"parents":children,"tools":tools,"journals":journals}),
     )

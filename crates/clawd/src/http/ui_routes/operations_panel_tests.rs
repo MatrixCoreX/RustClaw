@@ -81,3 +81,40 @@ fn scheduled_delivery_counts_are_independent_and_redacted() {
         json!({"total":4,"accepted":1,"failed":1,"confirmed":1,"uncertain":1,"wechat_rejected":1,"limited":false})
     );
 }
+
+#[test]
+fn resilience_diagnostics_only_count_known_categories_and_active_waits() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE tasks(task_id TEXT PRIMARY KEY,created_at TEXT,updated_at TEXT,status TEXT,result_json TEXT);
+    CREATE TABLE child_task_graph_nodes(parent_task_id TEXT);
+    CREATE TABLE llm_cost_ledger(task_id TEXT,prompt_label TEXT,record_json TEXT);").unwrap();
+    let wait = json!({"task_lifecycle":{"resource_budget":{"sustained_wait":true},"resume_reason":"resource_admission_wait"}});
+    for (n, (status, data)) in [
+        (
+            "failed",
+            json!({"failure_detail":{"category":"provider","trace":"private"}}),
+        ),
+        ("failed", json!({"failure_detail":{"category":"private"}})),
+        (
+            "failed",
+            json!({"failure_detail":{"category":"execution"},"blob":"x".repeat(262144)}),
+        ),
+        ("queued", wait.clone()),
+        ("succeeded", wait),
+    ]
+    .iter()
+    .enumerate()
+    {
+        db.execute(
+            "INSERT INTO tasks VALUES(?1,unixepoch(),unixepoch(),?2,?3)",
+            rusqlite::params![n.to_string(), status, data.to_string()],
+        )
+        .unwrap();
+    }
+    let result = daily(&db).unwrap();
+    assert_eq!(
+        result["causes"],
+        json!({"waiting":1,"provider":1,"unknown":2})
+    );
+    assert!(!result.to_string().contains("private"));
+}

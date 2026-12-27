@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
+import { OperationsAdvice, type Causes } from "./OperationsAdvice";
 import { readJsonApiResponse } from "../lib/api-response";
 import type { ApiResponse } from "../types/api";
 
 type Translate = (zh: string, en: string) => string;
 type Report = {
   tasks: {
+    causes?: Causes;
     total: number; limited: boolean; succeeded: number; failed: number; canceled: number;
     median_seconds: number | null; p95_seconds: number | null;
     calls: number; measured: number; input: number; output: number; repairs: number; repair_input?: number;
@@ -97,6 +99,7 @@ function Details({ report, t }: { report: Report; t: Translate }) {
         <dd className="break-words font-semibold tabular-nums">{value}</dd>
       </div>)}
     </dl>
+    <OperationsAdvice causes={d.causes} t={t} />
     <DeliverySummary data={report.deliveries} t={t} />
     <div>
       <h4 className="font-semibold">{t("本次启动后的记忆检索", "Retrieval since startup")}</h4>

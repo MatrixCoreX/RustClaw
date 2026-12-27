@@ -163,14 +163,48 @@ pub(crate) fn claim_next_task(state: &AppState) -> anyhow::Result<Option<Claimed
     SqliteWorker(state).claim()
 }
 
+// The same predicate filters the fair queue and rechecks capacity while holding
+// the immediate write transaction. A running node can recover its original slot.
+macro_rules! eligible_graph_node {
+    () => {
+        "(graph_node.readiness='running' OR (graph_node.readiness='ready'
+           AND CASE :pressure WHEN 0 THEN 1 ELSE (
+              SELECT COUNT(*) FROM child_task_graph_nodes occupied
+              WHERE occupied.parent_task_id=graph_node.parent_task_id
+                AND occupied.readiness='running'
+           ) < CASE :pressure WHEN 1 THEN COALESCE((
+              SELECT (g.max_parallel+1)/2 FROM child_task_graphs g
+              WHERE g.parent_task_id=graph_node.parent_task_id
+           ),1) ELSE 1 END END))"
+    };
+}
+
 fn claim_sqlite(state: &AppState) -> anyhow::Result<Option<ClaimedTask>> {
+    let pressure = state
+        .skill_rt
+        .skill_concurrency_gates
+        .resource_broker()
+        .pressure_state();
+    claim_with_pressure(state, pressure)
+}
+
+fn claim_with_pressure(
+    state: &AppState,
+    pressure: claw_core::host_resources::ResourcePressureState,
+) -> anyhow::Result<Option<ClaimedTask>> {
+    use claw_core::host_resources::ResourcePressureState::*;
+    let mode: i64 = match pressure {
+        Normal => 0,
+        Compact => 1,
+        Constrained | Critical => 2,
+    };
     let mut db = state
         .core
         .db
         .get()
         .map_err(|e| anyhow::anyhow!("db pool: {e}"))?;
 
-    let mut stmt = db.prepare(
+    let mut stmt = db.prepare_cached(concat!(
         "SELECT task.task_id, task.user_id, task.chat_id, task.user_key, task.channel,
                 task.external_user_id, task.external_chat_id, task.kind, task.payload_json,
                 COALESCE(claim_attempt, 0)
@@ -184,7 +218,7 @@ fn claim_sqlite(state: &AppState) -> anyhow::Result<Option<ClaimedTask>> {
                ) <= CAST(strftime('%s', 'now') AS INTEGER)
            AND (
                graph_node.child_task_id IS NULL
-               OR graph_node.readiness IN ('ready', 'running')
+               OR ", eligible_graph_node!(), "
            )
          ORDER BY
            COALESCE((
@@ -193,11 +227,11 @@ fn claim_sqlite(state: &AppState) -> anyhow::Result<Option<ClaimedTask>> {
              WHERE recent.user_id = task.user_id AND recent.claimed_at > 0
            ), 0) ASC,
            task.created_at ASC
-         LIMIT 1",
-    )?;
+         LIMIT 1"
+    ))?;
 
     let candidate = stmt
-        .query_row([], |row| {
+        .query_row([mode], |row| {
             let previous_claim_attempt = row.get::<_, i64>(9)?;
             let claim_attempt = previous_claim_attempt.checked_add(1).ok_or_else(|| {
                 rusqlite::Error::IntegralValueOutOfRange(9, previous_claim_attempt)
@@ -227,7 +261,7 @@ fn claim_sqlite(state: &AppState) -> anyhow::Result<Option<ClaimedTask>> {
     let claimed_at = now_ts_u64() as i64;
     let lease_expires_at = worker_task_lease_expires_at(state, claimed_at);
     let changed = tx.execute(
-        "UPDATE tasks
+        concat!("UPDATE tasks
          SET status = 'running',
              updated_at = ?2,
              lease_owner = ?3,
@@ -238,7 +272,7 @@ fn claim_sqlite(state: &AppState) -> anyhow::Result<Option<ClaimedTask>> {
            AND status = 'queued'
            AND COALESCE(claim_attempt, 0) = ?7
            AND COALESCE(CAST(json_extract(result_json,'$.task_lifecycle.next_check_after') AS INTEGER),0)<=?4
-           AND NOT EXISTS(SELECT 1 FROM child_task_graph_nodes WHERE child_task_id=?1 AND readiness NOT IN ('ready','running'))",
+           AND NOT EXISTS(SELECT 1 FROM child_task_graph_nodes graph_node WHERE graph_node.child_task_id=?1 AND NOT (", eligible_graph_node!(), "))"),
         params![
             task.task_id,
             now_text,
@@ -246,7 +280,7 @@ fn claim_sqlite(state: &AppState) -> anyhow::Result<Option<ClaimedTask>> {
             claimed_at,
             lease_expires_at,
             task.claim_attempt,
-            task.claim_attempt - 1
+            task.claim_attempt - 1, mode
         ],
     )?;
 
