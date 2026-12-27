@@ -51,6 +51,7 @@ mod db_init;
 mod delivery_service;
 mod delivery_utils;
 mod event_json_chunks;
+mod event_artifact_delta;
 mod event_json_storage;
 mod evidence_policy;
 mod execution_adapters;

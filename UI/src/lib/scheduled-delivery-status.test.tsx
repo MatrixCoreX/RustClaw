@@ -25,3 +25,15 @@ for (const status of ["query_required", "failed", "accepted"]) {
     }
   });
 }
+
+test("refused schedule shows a recovery path without sending", async () => {
+  const entry = {task_id:"1",job_id:"2",run_id:"3",started_at:"100",task_status:"succeeded",
+    result_summary:{notification:{delivery_status:"failed",error_code:"channel.provider.not_accepted"}}};
+  let reads=0;
+  const apiFetch = async () => { reads++; return new Response(JSON.stringify({ok:true,data:{items:[entry],next_cursor:null}})); };
+  let renderer!: ReactTestRenderer;
+  await act(async () => { renderer=create(<AippScheduledHistory skill="history" t={t} apiFetch={apiFetch}/>); });
+  assert.match(JSON.stringify(renderer.toJSON()), /original chat/);
+  assert.equal(reads,1);
+  await act(async () => renderer.unmount());
+});

@@ -533,7 +533,15 @@ pub(crate) fn read_event_artifact(
         .optional()?;
     payload
         .map(|(raw, version, blob)| {
-            crate::event_json_chunks::read(&db, &raw, version, blob.as_deref())
+            let bytes = crate::event_artifact_delta::decode(
+                &db,
+                task_id,
+                artifact_id,
+                &raw,
+                version,
+                blob.as_deref(),
+            )?;
+            Ok(serde_json::from_str(&bytes)?)
         })
         .transpose()
 }
@@ -799,6 +807,14 @@ fn persist_large_payload_if_needed(
     let stored = crate::event_json_storage::encode(std::str::from_utf8(&serialized)?, false)?;
     let db = state.core.db.get().context("task event artifact db pool")?;
     ensure_event_schema(&db)?;
+    let stored = crate::event_artifact_delta::choose(
+        &db,
+        task_id,
+        &artifact_id,
+        std::str::from_utf8(&serialized)?,
+        stored,
+        i64::MAX,
+    )?;
     db.execute(
         "INSERT OR IGNORE INTO task_event_artifacts
          (task_id, artifact_id, payload_json, payload_bytes, created_at_ms, storage_version, storage_blob)

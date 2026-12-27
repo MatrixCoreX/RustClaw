@@ -77,7 +77,7 @@ export function AippScheduledHistory({ skill, apiFetch, t }: {
             {t("渠道未确认是否送达。为避免重复发送，请先查看接收端消息。", "Delivery is unconfirmed. Check the receiving app before sending again to avoid duplicates.")}
           </p>}
           {deliveryError === "channel.provider.not_accepted" && <p className="text-sm" role="status">
-            {t("渠道未接收消息，已停止自动重发。原结果已保留，请到任务管理查看。", "The channel rejected delivery. Automatic retries stopped. The original result is available in Tasks.")}
+            {t("渠道未接收消息，已停止自动重发。微信用户可在原会话发一条新消息，再到任务管理查看结果和补发选项。", "The channel rejected delivery. Automatic retries stopped. For WeChat, send a new message in the original chat, then check Tasks for the result and retry options.")}
           </p>}
           {bindingMismatch && <p className="text-sm" role="status">{run.task_status === "succeeded"
             ? t("任务已完成，消息未发送。请核对渠道绑定。", "The task completed. Check the channel binding before sending its result.")

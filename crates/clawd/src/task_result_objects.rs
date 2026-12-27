@@ -96,7 +96,8 @@ pub(crate) fn read_snapshot(
     let (raw, version, blob): (String,i64,Option<Vec<u8>>) = db.query_row(
         "SELECT payload_json,storage_version,storage_blob FROM task_event_artifacts WHERE task_id=?1 AND artifact_id=?2", params![task_id,id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))
         .optional()?.context("result_object_missing")?;
-    let decoded = crate::event_json_storage::decode(&raw, version, blob.as_deref())?;
+    let decoded =
+        crate::event_artifact_delta::decode(db, task_id, id, &raw, version, blob.as_deref())?;
     ensure!(
         Some(decoded.len() as u64) == reference["payload_bytes"].as_u64()
             && hex::encode(Sha256::digest(decoded.as_bytes()))

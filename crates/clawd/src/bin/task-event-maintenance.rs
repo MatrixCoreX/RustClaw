@@ -5,6 +5,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{io::Write, path::PathBuf, time::Duration};
 
+#[path = "../event_artifact_delta.rs"]
+mod event_artifact_delta;
 #[path = "../event_json_chunks.rs"]
 mod event_json_chunks;
 #[path = "../event_json_storage.rs"]
@@ -129,6 +131,21 @@ fn run() -> anyhow::Result<()> {
             );
             let rows = event_json_chunks::sidecar::prune(&mut db)?;
             println!("{}", json!({"ok":true,"action":action,"total_rows":rows}));
+        }
+        "pack-artifacts" | "restore-artifacts" => {
+            ensure!(
+                args.iter().any(|arg| arg == "--offline"),
+                "event_maintenance_offline_required"
+            );
+            task_event_storage_maintenance::ensure_schema(&db)?;
+            db.pragma_update(None, "synchronous", "FULL")?;
+            db.pragma_update(None, "wal_autocheckpoint", 256)?;
+            let (rows, saved) = event_artifact_delta::migrate(&mut db, action == "pack-artifacts")?;
+            checkpoint(&db)?;
+            println!(
+                "{}",
+                json!({"ok":true,"action":action,"changed":rows,"saved_bytes":saved})
+            );
         }
         "pack" => {
             task_event_storage_maintenance::ensure_schema(&db)?;
@@ -261,12 +278,23 @@ fn fingerprint(db: &Connection, table: &str) -> anyhow::Result<Value> {
         for n in 0..columns.len() {
             let decoded;
             let value = if Some(n) == payload {
-                decoded = event_json_chunks::decode(
-                    db,
-                    row.get_ref(n)?.as_str()?,
-                    row.get(columns.len())?,
-                    row.get::<_, Option<Vec<u8>>>(columns.len() + 1)?.as_deref(),
-                )?;
+                decoded = if table == "task_event_artifacts" {
+                    event_artifact_delta::decode(
+                        db,
+                        row.get_ref("task_id")?.as_str()?,
+                        row.get_ref("artifact_id")?.as_str()?,
+                        row.get_ref(n)?.as_str()?,
+                        row.get(columns.len())?,
+                        row.get::<_, Option<Vec<u8>>>(columns.len() + 1)?.as_deref(),
+                    )?
+                } else {
+                    event_json_chunks::decode(
+                        db,
+                        row.get_ref(n)?.as_str()?,
+                        row.get(columns.len())?,
+                        row.get::<_, Option<Vec<u8>>>(columns.len() + 1)?.as_deref(),
+                    )?
+                };
                 ValueRef::Text(decoded.as_bytes())
             } else if Some(n) == result_column && task_id_column.is_some() {
                 match row.get_ref(n)? {

@@ -13,7 +13,9 @@ export function TaskDeliveryRecovery(props: { task: TaskQueryResponse; lang: Tas
   const delivery = raw as Record<string, unknown>;
   const t = (zh: string, en: string) => props.lang === "zh" ? zh : en;
   if (delivery.can_reconcile !== true || typeof delivery.snapshot_digest !== "string" || !props.onAction) {
-    const hint = delivery.status === "failed"
+    const hint = delivery.status === "failed" && delivery.wechat_context_refreshed === false
+      ? t("微信未接收这条通知。请在原微信会话发一条新消息，再刷新此处确认能否补发。", "WeChat declined the notification. Send a new message in the original chat, then refresh here to check retry availability.")
+      : delivery.status === "failed"
       ? t("本次投送失败，当前无法直接补发。请先核对渠道绑定，再从任务结果取回内容。", "Delivery failed and retry is unavailable. Check the channel connection and retrieve the result here.")
       : ["query_required", "partial", "unavailable"].includes(String(delivery.status))
         ? t("缺少完整回执。请先核对原聊天记录，避免重复发送。可以在这里查看任务结果。", "Receipts are incomplete. Check the original chat before sending again. You can view the result here.")

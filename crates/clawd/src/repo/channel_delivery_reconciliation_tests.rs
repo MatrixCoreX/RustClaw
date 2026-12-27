@@ -697,3 +697,53 @@ fn legacy_schedule_is_read_only_and_requires_matching_dispatch_evidence() {
     .unwrap();
     assert_eq!(inspect(&db, &id, 10).unwrap()["status"], "unavailable");
 }
+
+#[test]
+fn wechat_refusal_needs_new_context_and_owner_decision() {
+    let (state, id, identity) = fixture();
+    let mut db = state.core.db.get().unwrap();
+    db.execute(
+        "UPDATE tasks SET payload_json='{\"schedule_triggered\":true}' WHERE task_id=?1",
+        [&id],
+    )
+    .unwrap();
+    db.execute("INSERT INTO scheduled_job_runs (run_id,job_id,task_id,thread_ref,task_status,result_json,started_at,created_at,updated_at) VALUES ('run','job',?1,'thread','succeeded','{\"notification\":{\"delivery_owner\":\"terminal_outbox\"}}','1','1','1')",[&id]).unwrap();
+    db.execute("DELETE FROM channel_delivery_part_plans", [])
+        .unwrap();
+    let mut r = part(&db, "parent".into()).unwrap().receipt.unwrap();
+    r.delivery_id = format!("delivery:{id}:schedule-terminal");
+    r.status = ChannelDeliveryStatus::Failed;
+    r.parts.clear();
+    r.error_code = Some("channel.provider.not_accepted".into());
+    r.provider_error_code = Some("-2".into());
+    r.updated_at_ts = 5;
+    db.execute(
+        "UPDATE channel_delivery_dispatch_claims SET delivery_id=?1 WHERE idempotency_key='parent'",
+        [&r.delivery_id],
+    )
+    .unwrap();
+    save_receipt(&db, &r).unwrap();
+    let inbound = |db: &Connection, at: i64, account: &str, token: &str| {
+        let payload = json!({"channel_ingress":{"reply_target":{"external_id":"one"},"account_id":account,"context_token":token}});
+        db.execute("INSERT INTO tasks(task_id,user_id,chat_id,user_key,principal_id,channel,external_user_id,kind,payload_json,status,created_at,updated_at) VALUES (?1,1,2,'delivery-owner',?2,'wechat','one','ask',?3,'succeeded',?4,?4)",params![uuid::Uuid::new_v4().to_string(),identity.principal_id,payload.to_string(),at.to_string()]).unwrap();
+    };
+    inbound(&db, 2, "a", "old");
+    inbound(&db, 6, "a", "old");
+    assert_eq!(inspect(&db, &id, 10).unwrap()["retryable_count"], 0);
+    inbound(&db, 7, "b", "foreign");
+    let d = decision(&db, &id, Operation::RetryFailed);
+    assert!(reconcile(&mut db, &id, &identity, &d, 10).is_err());
+    inbound(&db, 8, "a", "new");
+    let view = inspect(&db, &id, 10).unwrap();
+    assert_eq!(view["retryable_count"], 1);
+    assert!(!view.to_string().contains("foreign"));
+    let d = decision(&db, &id, Operation::RetryFailed);
+    assert_eq!(
+        reconcile(&mut db, &id, &identity, &d, 10).unwrap()["status"],
+        "queued"
+    );
+    assert_eq!(
+        reconcile(&mut db, &id, &identity, &d, 11).unwrap()["status"],
+        "already_recorded"
+    );
+}

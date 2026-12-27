@@ -152,6 +152,9 @@ fn scheduled_outbox_owned(db: &Connection, task_id: &str) -> anyhow::Result<bool
     )?)
 }
 
+#[path = "wechat_recovery.rs"]
+mod wechat;
+
 fn accepted(part: &Part) -> bool {
     part.receipt.as_ref().is_some_and(|r| {
         matches!(
@@ -369,7 +372,9 @@ fn inspect_snapshot(db: &Connection, task_id: &str, now: i64) -> anyhow::Result<
     let count = s.parts.len();
     let accepted_count = s.parts.iter().filter(|p| accepted(p)).count();
     let unknown_count = s.parts.iter().filter(|p| unknown(p, now)).count();
-    let retryable_count = s.parts.iter().filter(|p| retryable(p)).count();
+    let refresh = wechat::refresh(db, task_id, &s)?;
+    let eligible = |p: &Part| retryable(p) || refresh == Some(true);
+    let retryable_count = s.parts.iter().filter(|p| eligible(p)).count();
     let in_progress = active(&s.parent, now) || s.parts.iter().any(|p| active(p, now));
     let user_confirmed=exists(db,"channel_delivery_reconciliations")? && db.query_row("SELECT 1 FROM channel_delivery_reconciliations WHERE task_id=?1 AND operation='confirm_received' LIMIT 1",[task_id], |_|Ok(())).optional()?.is_some();
     let unstarted_count = interrupted_indexes(&s).len();
@@ -399,10 +404,10 @@ fn inspect_snapshot(db: &Connection, task_id: &str, now: i64) -> anyhow::Result<
     };
     Ok(
         json!({"schema_version":1,"status":status,"part_count":count,"accepted_count":accepted_count,
-        "unknown_count":unknown_count,"retryable_count":retryable_count,"unstarted_count":unstarted_count,
+        "wechat_context_refreshed":refresh,"unknown_count":unknown_count,"retryable_count":retryable_count,"unstarted_count":unstarted_count,
         "can_reconcile":!queued && !in_progress && !acknowledged && (unknown_count>0 || retryable_count>0 || unstarted_count>0),
         "snapshot_digest":hash,"provider_query":"callback_only_or_unsupported","user_confirmation_recorded":user_confirmed,
-        "parts":s.parts.iter().enumerate().map(|(i,p)| json!({"part_index":i,"status":if accepted(p){"accepted"}else if unknown(p,now){"unknown"}else if active(p,now){"in_progress"}else if p.receipt.is_none(){"pending"}else{"failed"},"retryable":retryable(p)})).collect::<Vec<_>>() }),
+        "parts":s.parts.iter().enumerate().map(|(i,p)| json!({"part_index":i,"status":if accepted(p){"accepted"}else if unknown(p,now){"unknown"}else if active(p,now){"in_progress"}else if p.receipt.is_none(){"pending"}else{"failed"},"retryable":eligible(p)})).collect::<Vec<_>>() }),
     )
 }
 
@@ -512,10 +517,11 @@ pub(crate) fn reconcile(
     {
         anyhow::bail!("delivery_no_eligible_parts");
     }
+    let refreshed = wechat::refresh(&tx, task_id, &s)? == Some(true);
     let mut changed = changed_indexes.len();
     for (index, p) in s.parts.iter().enumerate() {
         let eligible = match decision.operation {
-            Operation::RetryFailed => retryable(p),
+            Operation::RetryFailed => retryable(p) || refreshed,
             _ => unknown(p, now),
         };
         if !eligible {
