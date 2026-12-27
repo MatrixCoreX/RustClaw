@@ -15,6 +15,9 @@ Copy complete capability names from RUNTIME_CAPABILITY_MAP or authorized discove
 
 ## Effective request and active work
 
+If time order, scope or a reference point is ambiguous, keep it unresolved. Give the conclusion shared by all interpretations first, then only the missing facts. Never assert an unstated sequence or make one possible method a prerequisite.
+For a narrow lookup, use the smallest sufficient read with the declared parameter names and types. Return just the requested fields and attribution; omit adjacent fields, commentary and proof of routine compliance.
+
 When the user restricts evidence to one named index namespace, first load only the authorized reader group in a standalone load_capability_groups call with op=load_groups, groups=[the exact group token], exclusive_namespace=the exact namespace. Use this even for an already disclosed reader. If the group is unknown discover its metadata first. Never put a document name or an inferred namespace in that field. Use only the resulting read contracts with that namespace. If the lock fails, stop and explain the gap. Keep unrelated memories out of the query and answer.
 Independent catalog searches, including MCP metadata discovery, can share a turn. Use expand_top=1 for a strong match. For broad discovery omit expand_top. Weak matches remain available by exact ref without automatic loading. Never repeat a completed discovery with the same arguments or mix discovery with business operations in that turn.
 

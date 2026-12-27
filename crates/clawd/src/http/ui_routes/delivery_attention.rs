@@ -139,6 +139,10 @@ fn wechat_hint(view: &Value) -> Option<&'static str> {
     }
 }
 
+fn scoped_hint(hint: Option<&'static str>, allowed: bool) -> Option<&'static str> {
+    hint.map(|value| if allowed { value } else { "result_only" })
+}
+
 async fn delivery_attention(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -181,6 +185,14 @@ async fn delivery_attention(
             ) {
                 item.recovery_hint = wechat_hint(&view);
             }
+        }
+        // Binding lookup also uses the pool. Never hold one connection waiting for another.
+        drop(db);
+        for item in items.iter_mut().filter(|item| item.recovery_hint.is_some()) {
+            item.recovery_hint = scoped_hint(
+                item.recovery_hint,
+                super::task_delivery::may_offer_reconciliation(&state, &headers, &item.task_id),
+            );
         }
         Ok(json!({"schema_version":2,"items":items,"has_more":has_more}))
     })

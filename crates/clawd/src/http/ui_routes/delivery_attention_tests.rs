@@ -142,3 +142,13 @@ fn delivery_list_does_not_offer_retry_for_unknown_or_accepted_parts() {
         assert_eq!(wechat_hint(&invalid), None);
     }
 }
+
+#[test]
+fn delivery_hints_require_the_same_access_as_the_task_detail() {
+    for hint in ["refresh_context", "review_retry"] {
+        assert_eq!(scoped_hint(Some(hint), false), Some("result_only"));
+        assert_eq!(scoped_hint(Some(hint), true), Some(hint));
+    }
+    assert_eq!(scoped_hint(None, false), None);
+    assert_eq!(scoped_hint(None, true), None);
+}

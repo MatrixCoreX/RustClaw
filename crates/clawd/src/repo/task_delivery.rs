@@ -16,6 +16,23 @@ pub(crate) fn get_task_delivery_record(
     state: &AppState,
     task_id: &str,
 ) -> anyhow::Result<Option<TaskDeliveryRecord>> {
+    load_record(state, task_id, true)
+}
+
+// Access decisions need the original delivery scope, never the output or error.
+// Release the pooled connection before resolving the current channel binding.
+pub(crate) fn get_task_delivery_scope(
+    state: &AppState,
+    task_id: &str,
+) -> anyhow::Result<Option<TaskDeliveryRecord>> {
+    load_record(state, task_id, false)
+}
+
+fn load_record(
+    state: &AppState,
+    task_id: &str,
+    with_result: bool,
+) -> anyhow::Result<Option<TaskDeliveryRecord>> {
     let db = state
         .core
         .db
@@ -24,11 +41,12 @@ pub(crate) fn get_task_delivery_record(
     db.query_row(
         "SELECT task_id, user_id, chat_id, user_key, principal_id, channel,
                 external_user_id, external_chat_id, kind, payload_json,
-                COALESCE(claim_attempt, 0), status, result_json, error_text
+                COALESCE(claim_attempt, 0), status,
+                CASE WHEN ?2 THEN result_json END, CASE WHEN ?2 THEN error_text END
          FROM tasks
          WHERE task_id = ?1
          LIMIT 1",
-        params![task_id],
+        params![task_id, with_result],
         |row| {
             let raw_result: Option<String> = row.get(12)?;
             Ok(TaskDeliveryRecord {

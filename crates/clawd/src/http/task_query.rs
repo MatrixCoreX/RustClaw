@@ -51,18 +51,11 @@ pub(crate) async fn get_task(
                     );
                 }
             }
-            let may_reconcile = repo::get_task_delivery_record(&state, &task_id.to_string())
-                .ok()
-                .flatten()
-                .is_some_and(|record| {
-                    serde_json::from_str(&record.task.payload_json)
-                        .ok()
-                        .is_some_and(|payload| {
-                            super::task_delivery::authorized_delivery_request(
-                                &state, &headers, &record, &payload,
-                            )
-                        })
-                });
+            let may_reconcile = super::task_delivery::may_offer_reconciliation(
+                &state,
+                &headers,
+                &task_id.to_string(),
+            );
             super::task_delivery_reconciliation::attach_status(
                 &state,
                 &mut task,

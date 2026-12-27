@@ -56,6 +56,11 @@ fn delivery_record_preserves_terminal_payload_and_channel_route() {
     let record = get_task_delivery_record(&state, &task_id)
         .expect("load record")
         .expect("record");
+    let scope = get_task_delivery_scope(&state, &task_id).unwrap().unwrap();
+    assert_eq!(scope.task, record.task);
+    assert_eq!(scope.owner_principal_id, record.owner_principal_id);
+    assert_eq!(scope.status, record.status);
+    assert!(scope.result_json.is_none() && scope.error_text.is_none());
     assert_eq!(record.status, "succeeded");
     assert_eq!(record.owner_principal_id.as_deref(), Some("principal-1"));
     assert_eq!(record.task.external_chat_id.as_deref(), Some("9"));

@@ -222,6 +222,30 @@ pub(crate) async fn deliver_loaded_terminal_task(
     .map(crate::delivery_service::ChannelDeliveryServiceResult::into_task_response)
 }
 
+// The dashboard and task detail must agree. Receipt state alone does not
+// establish the caller's current right to reconcile the original delivery.
+// Submission independently reloads and authorizes the record and snapshot.
+pub(super) fn may_offer_reconciliation(
+    state: &AppState,
+    headers: &HeaderMap,
+    task_id: &str,
+) -> bool {
+    let Ok(Some(record)) = crate::repo::get_task_delivery_scope(state, task_id) else {
+        return false;
+    };
+    if record.task.channel == "ui"
+        || !matches!(
+            crate::parse_task_status(&record.status),
+            TaskStatus::Succeeded | TaskStatus::Failed | TaskStatus::Canceled | TaskStatus::Timeout
+        )
+    {
+        return false;
+    }
+    serde_json::from_str(&record.task.payload_json)
+        .ok()
+        .is_some_and(|payload| authorized_delivery_request(state, headers, &record, &payload))
+}
+
 pub(super) fn authorized_delivery_request(
     state: &AppState,
     headers: &HeaderMap,

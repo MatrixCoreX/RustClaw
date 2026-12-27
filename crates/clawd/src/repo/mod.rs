@@ -109,7 +109,7 @@ pub(crate) use task_control_mailbox::{
     applied_task_steering_directives, apply_task_control_directive,
     pending_task_control_directives, TaskControlDirective,
 };
-pub(crate) use task_delivery::{get_task_delivery_record, TaskDeliveryRecord};
+pub(crate) use task_delivery::{get_task_delivery_record, get_task_delivery_scope, TaskDeliveryRecord};
 pub(crate) use task_goal::{update_task_goal_payload, TaskGoalControlOperation};
 pub(crate) use task_mutation_ledger::{
     begin_task_mutation, commit_task_mutation, mark_task_mutation_uncertain,

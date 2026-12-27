@@ -124,6 +124,8 @@ fn new_round_defers_only_post_observation_details_and_retains_evidence_rules() {
     assert!(first.contains("obtain the evidence first"));
     assert!(first.contains("Listings prove names/metadata"));
     assert!(first.contains("Never invent completion"));
+    assert!(first.contains("Never assert an unstated sequence"));
+    assert!(first.contains("declared parameter names and types"));
     assert!(first.contains("__SKILL_PLAYBOOKS__"));
     assert!(!first.contains("exact provenance.step_id"));
     for (observations, child, handoff, delegated) in [
