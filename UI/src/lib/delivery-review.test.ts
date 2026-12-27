@@ -36,3 +36,11 @@ test("retry advice is scoped to an explicitly rejected WeChat task", () => {
   assert.equal(recoveryHint({...row,recovery_hint:undefined}),null);
   assert.equal(reviewVersion({...row,recovery_hint:undefined}),reviewVersion(row));
 });
+
+test("an unavailable retry is distinct from refreshing a conversation", () => {
+  const row = {task_id:"a", channel:"wechat", action:"review_result", updated_at:3, provider_rejected:true, recovery_hint:"result_only"} as const;
+  assert.equal(recoveryHint(row), "result_only");
+  assert.equal(recoveryHint({...row, provider_rejected:false}), null);
+  assert.equal(recoveryHint({...row, action:"verify_receipt"}), null);
+  assert.equal(reviewVersion(row), reviewVersion({...row, recovery_hint:"review_retry"}));
+});

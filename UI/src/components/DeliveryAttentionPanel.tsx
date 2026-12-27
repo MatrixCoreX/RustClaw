@@ -159,7 +159,9 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, reviewScope,
         {recoveryHint(item) === "review_retry" ? <div role="status" className="space-y-1">
           <p className="font-medium">{t("微信会话已更新，可以核对补发", "WeChat context updated. Review retry options")}</p>
           <p className="opacity-80">{t("上次通知未被接收。请核对原结果，确认后才会补发。", "WeChat rejected the notification. Review the result before confirming a retry.")}</p>
-        </div> : recoveryHint(item) === "refresh_context" ? <p className="opacity-80">
+        </div> : recoveryHint(item) === "result_only" ? <p className="opacity-80">
+          {t("微信未接收这条通知。当前无法直接补发，可以打开原任务查看结果。", "WeChat declined the notification. Retry is unavailable. Open the original task to view its result.")}
+        </p> : recoveryHint(item) === "refresh_context" ? <p className="opacity-80">
           {t("请在原微信对话发一条新消息，再回来刷新。原任务结果已保留。", "Send a message in the original WeChat conversation and refresh here. The task result is available.")}
         </p> : <p className="opacity-75">{item.provider_rejected
           ? t("渠道未接收这条消息。请打开任务查看结果及可用操作。", "The channel did not accept this message. Open the task for results and available actions.")
@@ -170,7 +172,11 @@ export function DeliveryAttentionPanel({ t, apiFetch, requestScope, reviewScope,
             : t("打开任务详情，查看投递状态及可用的补发操作。", "Open the task to see delivery status and available retry actions.")}</p>}
         {!recoveryHint(item) && item.channel === "wechat" && item.provider_rejected && <p>{t("可先在原微信对话中发一条消息，更新会话后再查看任务。", "Send a message in the original WeChat conversation to refresh its context, then review the task.")}</p>}
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="theme-secondary-btn px-3 py-1.5" onClick={() => onViewTask(item.task_id)}>{recoveryHint(item) === "review_retry" ? t("查看补发选项", "Review retry options") : t("查看任务", "View task")}</button>
+          <button type="button" className="theme-secondary-btn px-3 py-1.5" onClick={() => onViewTask(item.task_id)}>{
+            recoveryHint(item) === "review_retry" ? t("查看补发选项", "Review retry options")
+              : recoveryHint(item) === "result_only" ? t("查看原结果", "View original result")
+              : t("查看任务", "View task")
+          }</button>
           {key && <button type="button" className="theme-secondary-btn px-3 py-1.5" disabled={saving || busy} onClick={() => void mark(item, !showReviewed)}>
             {showReviewed ? t("移回待核对", "Move to pending") : t("已核对，归档", "Reviewed, archive")}
           </button>}

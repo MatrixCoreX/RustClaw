@@ -6,7 +6,7 @@ export type DeliveryItem = {
   updated_at: number;
   action: "review_binding" | "verify_receipt" | "review_result";
   provider_rejected?: boolean;
-  recovery_hint?: "refresh_context" | "review_retry" | null;
+  recovery_hint?: "refresh_context" | "review_retry" | "result_only" | null;
   reviewed?: boolean;
 };
 
@@ -38,5 +38,12 @@ export function updateReviews(previous: string[], version: string, archive: bool
 // For display only. The task page obtains a new receipt and asks for confirmation.
 export function recoveryHint(row: DeliveryItem) {
   if (row.channel !== "wechat" || row.provider_rejected !== true || row.action !== "review_result") return null;
-  return row.recovery_hint === "review_retry" || row.recovery_hint === "refresh_context" ? row.recovery_hint : null;
+  switch (row.recovery_hint) {
+    case "review_retry":
+    case "refresh_context":
+    case "result_only":
+      return row.recovery_hint;
+    default:
+      return null;
+  }
 }

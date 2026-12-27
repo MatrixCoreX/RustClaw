@@ -125,6 +125,7 @@ function Details({ report, t }: { report: Report; t: Translate }) {
     <div>
       <h4 className="font-semibold">{t("本次启动后的记忆检索", "Retrieval since startup")}</h4>
       <p>{t("检索次数", "Passes")} {r.passes} · {t("返回结果", "With results")} {r.nonempty} · {t("含知识库内容", "With knowledge documents")} {r.knowledge}</p>
+      {r.passes === 0 && <p className="text-xs opacity-75">{t("还没有检索记录，有记录后会显示占比。", "The percentage will appear after the first retrieval.")}</p>}
       {r.passes > 0 && <p className="text-xs opacity-75">{t("有结果的检索占比", "Retrievals with results")} {(100 * r.nonempty / r.passes).toFixed(1)}% · {t("此比例只反映是否找到内容，准确性需核对引用。", "Check citations to assess accuracy.")}</p>}
       {!!r.vector_fallbacks && <p>{t("个人记忆向量检索暂不可用，已使用其他检索结果的次数", "Personal vector lookups that fell back to other results")} · {r.vector_fallbacks}</p>}
     </div>
@@ -160,7 +161,7 @@ function DeliverySummary({data, t}: {data: Report["deliveries"]; t: Translate}) 
         ? t("统计最近 500 次执行成功的渠道任务中已有结论的投递。", "Final delivery states from the latest 500 successful channel runs.")
         : t("只统计执行成功且有投递结论的任务。渠道接收不代表已读。", "Completed runs with a delivery outcome. Acceptance does not imply a read receipt.")}</p>
       <p className="tabular-nums">{t("渠道接收", "Accepted")} {data.accepted} · {t("用户确认", "Confirmed")} {data.confirmed} · {t("失败", "Failed")} {data.failed} · {t("待核对", "Unconfirmed")} {data.uncertain}</p>
-      {!!data.wechat_rejected && <p role="status">{t("微信未接收", "Rejected by WeChat")} {data.wechat_rejected} {t("次。请在下方核对通知，按提示更新会话或查看补发选项。", "times. Review the notifications below for guidance on refreshing the conversation or retrying.")}</p>}
+      {!!data.wechat_rejected && <p role="status">{t("微信未接收", "Rejected by WeChat")} {data.wechat_rejected} {t("次。请在下方核对通知，查看原结果和可用操作。", "times. Review the notifications below for task results and available actions.")}</p>}
       {!!data.uncertain && <p>{t("待核对的消息可能已经送达，补发前请先检查原对话。", "Check the original conversation before retrying an unconfirmed delivery.")}</p>}
     </>}
   </section>;
