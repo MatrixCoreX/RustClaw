@@ -118,3 +118,35 @@ fn resilience_diagnostics_only_count_known_categories_and_active_waits() {
     );
     assert!(!result.to_string().contains("private"));
 }
+
+#[test]
+fn period_usage_excludes_missing_measurements_and_keeps_timeouts() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE tasks(task_id TEXT PRIMARY KEY,created_at TEXT,updated_at TEXT,status TEXT,result_json TEXT);
+        CREATE TABLE child_task_graph_nodes(parent_task_id TEXT);
+        CREATE TABLE llm_cost_ledger(task_id TEXT,prompt_label TEXT,record_json TEXT);
+        INSERT INTO tasks VALUES ('y',unixepoch()-172800,unixepoch()-172790,'timeout',NULL),
+          ('old',unixepoch()-691200,unixepoch(),'succeeded',NULL);
+        INSERT INTO llm_cost_ledger VALUES
+        ('y','plan',json_object('usage',json_object('prompt_tokens',24,'cached_tokens',12))),
+        ('y','verifier',json_object('usage',json_object('prompt_tokens',6,'cached_tokens',12))),
+        ('y','other',json_object('usage',json_object('prompt_tokens','99','completion_tokens',0))),
+        ('y','other','broken');").unwrap();
+    assert_eq!(daily(&db).unwrap()["total"], 0);
+    let r = task_summary(&db, true).unwrap();
+    for (key, n) in [
+        ("failed", 1),
+        ("total", 1),
+        ("input", 30),
+        ("plan_input", 24),
+        ("verifier_input", 6),
+        ("cached_input", 12),
+        ("cache_measured", 1),
+        ("calls", 4),
+        ("measured", 2),
+        ("output_measured", 1),
+    ] {
+        assert_eq!(r[key], n, "{key}");
+    }
+    assert_eq!(r["causes"]["execution"], 1);
+}
