@@ -1,7 +1,8 @@
 type Category = "budget" | "execution" | "provider" | "verification" | "unknown" | "waiting";
 export type Causes = Partial<Record<Category, number>>;
 
-export function OperationsAdvice({ causes, t }: {
+export function OperationsAdvice({ causes, t, week }: {
+  week?: boolean;
   causes?: Causes;
   t: (zh: string, en: string) => string;
 }) {
@@ -17,7 +18,7 @@ export function OperationsAdvice({ causes, t }: {
   const shown = rows.filter(([key]) => Number.isSafeInteger(causes[key]) && (causes[key] ?? 0) > 0);
   if (!shown.length) return null;
   return <section className="space-y-2">
-    <h4 className="font-semibold">{t("今日任务排查建议", "Today’s troubleshooting tips")}</h4>
+    <h4 className="font-semibold">{week ? t("近 7 天任务排查建议", "Troubleshooting the past 7 days") : t("今日任务排查建议", "Today’s troubleshooting tips")}</h4>
     {shown.map(([key, title, tip]) => <div key={key}>
       <p className="font-medium">{title} · {causes[key]}</p>
       <p className="opacity-80">{tip}</p>
