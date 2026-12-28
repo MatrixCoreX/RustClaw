@@ -39,12 +39,12 @@ pub(crate) use mutation_ledger::{
 };
 pub(crate) mod observed_output;
 mod parallel_read_batch;
-mod read_history;
 mod plan_verifier_observation;
 pub(crate) mod planner_protocol_failure;
 mod planner_skill_context;
 mod planning;
 mod progress_contract;
+mod read_history;
 mod required_followups;
 mod scratch_cleanup_args;
 pub(crate) use explicit_machine_command::explicit_machine_syntax_command_segment;
@@ -319,8 +319,10 @@ pub(crate) struct LoopState {
     pub(crate) pending_resume_context: Option<Value>,
     /// Provider-independent machine results. Ordinary final language must be
     /// synthesized from these envelopes instead of domain-specific Rust renderers.
-    pub(crate) capability_results: Vec<claw_core::capability_result::CapabilityResultEnvelope>,
-    pub(crate) executed_step_results: read_history::ReadHistory<crate::executor::StepExecutionResult>,
+    pub(crate) capability_results:
+        read_history::ReadHistory<claw_core::capability_result::CapabilityResultEnvelope>,
+    pub(crate) executed_step_results:
+        read_history::ReadHistory<crate::executor::StepExecutionResult>,
     pub(crate) round_traces: Vec<crate::task_journal::TaskJournalRoundTrace>,
     pub(crate) rollout_attribution: Vec<crate::task_journal::TaskJournalRolloutAttribution>,
     pub(crate) execution_recipe: crate::execution_recipe::ExecutionRecipeRuntimeState,

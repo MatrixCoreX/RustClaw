@@ -31,8 +31,8 @@ fn merge_preserves_each_isolated_read_delta_in_order() {
         .successful_action_fingerprints
         .insert("second".to_string(), 1);
 
-    merge_child_read_state(&mut target, &baseline, &first);
-    merge_child_read_state(&mut target, &baseline, &second);
+    merge_child_read_state(&mut target, &baseline, first);
+    merge_child_read_state(&mut target, &baseline, second);
 
     assert_eq!(target.tool_calls_total, 2);
     assert_eq!(target.total_steps_executed, 2);
@@ -171,3 +171,77 @@ mod measurements;
 
 #[path = "parallel_read_recovery_tests.rs"]
 mod ordered_recovery;
+
+#[test]
+fn parallel_reads_share_structured_evidence_then_move_private_outputs() {
+    use claw_core::capability_result::CapabilityResultEnvelope;
+
+    let result = |body: &str| {
+        CapabilityResultEnvelope::ok("batch.read", None, serde_json::json!({"output":body}))
+    };
+    let mut target = LoopState::new();
+    target.capability_results.push(result("previous"));
+    let old = target.capability_results[0].data["output"]
+        .as_str()
+        .unwrap()
+        .as_ptr();
+    let base = target.read_baseline();
+    let mut child = base.clone();
+    let sibling = base.clone();
+    assert_eq!(
+        child.capability_results[0].data["output"]
+            .as_str()
+            .unwrap()
+            .as_ptr(),
+        old
+    );
+    let body = "payload".repeat(4096);
+    child.capability_results.push(result(&body));
+    child.executed_step_results.push(step("step_1", &body));
+    child.output_vars.insert("key".into(), body.clone());
+    child.last_output = Some(body.clone());
+    let evidence = child.capability_results.last().unwrap().data["output"]
+        .as_str()
+        .unwrap()
+        .as_ptr();
+    let step_body = child
+        .executed_step_results
+        .last()
+        .unwrap()
+        .output
+        .as_ref()
+        .unwrap()
+        .as_ptr();
+    let variable = child.output_vars["key"].as_ptr();
+    let output = child.last_output.as_ref().unwrap().as_ptr();
+    merge_child_read_state(&mut target, &base, child);
+    assert_eq!(sibling.capability_results.len(), 1);
+    assert_eq!(sibling.capability_results[0].data["output"], "previous");
+    drop((base, sibling));
+    target.complete_read_batch();
+    assert_eq!(target.capability_results.len(), 2);
+    assert_eq!(
+        target.capability_results[0].data["output"]
+            .as_str()
+            .unwrap()
+            .as_ptr(),
+        old
+    );
+    assert_eq!(
+        target.capability_results[1].data["output"]
+            .as_str()
+            .unwrap()
+            .as_ptr(),
+        evidence
+    );
+    assert_eq!(
+        target.executed_step_results[0]
+            .output
+            .as_ref()
+            .unwrap()
+            .as_ptr(),
+        step_body
+    );
+    assert_eq!(target.output_vars["key"].as_ptr(), variable);
+    assert_eq!(target.last_output.unwrap().as_ptr(), output);
+}

@@ -63,16 +63,14 @@ pub(super) fn next_attempt_number(entries: &[AttemptLedgerEntry]) -> u128 {
 pub(in crate::agent_engine) fn merge_parallel_attempts(
     target: &mut LoopState,
     baseline: &LoopState,
-    child: &LoopState,
+    child_entries: Vec<AttemptLedgerEntry>,
 ) {
     let first = next_attempt_number(&target.attempt_ledger_entries);
-    for (offset, entry) in child
-        .attempt_ledger_entries
-        .iter()
+    for (offset, mut entry) in child_entries
+        .into_iter()
         .skip(baseline.attempt_ledger_entries.len())
         .enumerate()
     {
-        let mut entry = entry.clone();
         entry.attempt_id = format!("a{}", first + offset as u128);
         target.attempt_ledger_entries.push(entry);
     }

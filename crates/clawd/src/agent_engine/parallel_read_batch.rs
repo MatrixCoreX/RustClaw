@@ -20,24 +20,24 @@ struct ChildReadResult {
     decision: Result<ActionLoopDecision, String>,
 }
 
-fn append_delta<T: Clone>(target: &mut Vec<T>, baseline: &[T], child: &[T]) {
-    target.extend(child.iter().skip(baseline.len()).cloned());
+fn append_delta<T>(target: &mut Vec<T>, baseline: &[T], child: Vec<T>) {
+    target.extend(child.into_iter().skip(baseline.len()));
 }
 
 fn merge_count_deltas(
     target: &mut HashMap<String, usize>,
     baseline: &HashMap<String, usize>,
-    child: &HashMap<String, usize>,
+    child: HashMap<String, usize>,
 ) {
     for (key, child_count) in child {
-        let delta = child_count.saturating_sub(baseline.get(key).copied().unwrap_or_default());
+        let delta = child_count.saturating_sub(baseline.get(&key).copied().unwrap_or_default());
         if delta > 0 {
-            *target.entry(key.clone()).or_insert(0) += delta;
+            *target.entry(key).or_insert(0) += delta;
         }
     }
 }
 
-fn merge_child_read_state(target: &mut LoopState, baseline: &LoopState, child: &LoopState) {
+fn merge_child_read_state(target: &mut LoopState, baseline: &LoopState, child: LoopState) {
     target.tool_calls_total = target.tool_calls_total.saturating_add(
         child
             .tool_calls_total
@@ -50,100 +50,95 @@ fn merge_child_read_state(target: &mut LoopState, baseline: &LoopState, child: &
     );
     target
         .loaded_capability_skills
-        .extend(child.loaded_capability_skills.iter().cloned());
+        .extend(child.loaded_capability_skills);
     target
         .loaded_mcp_capabilities
-        .extend(child.loaded_mcp_capabilities.iter().cloned());
-    for scope in &child.active_capability_scopes {
-        if !target.active_capability_scopes.contains(scope) {
-            target.active_capability_scopes.push(scope.clone());
+        .extend(child.loaded_mcp_capabilities);
+    for scope in child.active_capability_scopes {
+        if !target.active_capability_scopes.contains(&scope) {
+            target.active_capability_scopes.push(scope);
         }
     }
     append_delta(
         &mut target.progress_messages,
         &baseline.progress_messages,
-        &child.progress_messages,
+        child.progress_messages,
     );
     append_delta(
         &mut target.delivery_messages,
         &baseline.delivery_messages,
-        &child.delivery_messages,
+        child.delivery_messages,
     );
     target
         .subtask_results
-        .append_since(&baseline.subtask_results, &child.subtask_results);
+        .append_since(&baseline.subtask_results, child.subtask_results);
     target
         .history_compact
-        .append_since(&baseline.history_compact, &child.history_compact);
-    super::attempt_ledger::merge_parallel_attempts(target, baseline, child);
-    append_delta(
-        &mut target.capability_results,
-        &baseline.capability_results,
-        &child.capability_results,
-    );
-    target.executed_step_results.append_since(
-        &baseline.executed_step_results,
-        &child.executed_step_results,
-    );
+        .append_since(&baseline.history_compact, child.history_compact);
+    super::attempt_ledger::merge_parallel_attempts(target, baseline, child.attempt_ledger_entries);
+    target
+        .capability_results
+        .append_since(&baseline.capability_results, child.capability_results);
+    target
+        .executed_step_results
+        .append_since(&baseline.executed_step_results, child.executed_step_results);
     append_delta(
         &mut target.round_traces,
         &baseline.round_traces,
-        &child.round_traces,
+        child.round_traces,
     );
     append_delta(
         &mut target.rollout_attribution,
         &baseline.rollout_attribution,
-        &child.rollout_attribution,
+        child.rollout_attribution,
     );
     target
         .task_observations
-        .append_since(&baseline.task_observations, &child.task_observations);
+        .append_since(&baseline.task_observations, child.task_observations);
     merge_count_deltas(
         &mut target.successful_action_fingerprints,
         &baseline.successful_action_fingerprints,
-        &child.successful_action_fingerprints,
+        child.successful_action_fingerprints,
     );
     merge_count_deltas(
         &mut target.failed_action_fingerprints,
         &baseline.failed_action_fingerprints,
-        &child.failed_action_fingerprints,
+        child.failed_action_fingerprints,
     );
-    for (key, value) in &child.output_vars {
-        if baseline.output_vars.get(key) != Some(value) {
-            target.output_vars.insert(key.clone(), value.clone());
+    for (key, value) in child.output_vars {
+        if baseline.output_vars.get(&key) != Some(&value) {
+            target.output_vars.insert(key, value);
         }
     }
-    for (key, value) in &child.written_file_aliases {
-        if baseline.written_file_aliases.get(key) != Some(value) {
-            target
-                .written_file_aliases
-                .insert(key.clone(), value.clone());
+    for (key, value) in child.written_file_aliases {
+        if baseline.written_file_aliases.get(&key) != Some(&value) {
+            target.written_file_aliases.insert(key, value);
         }
     }
 
     if child.last_output != baseline.last_output {
-        target.last_output = child.last_output.clone();
+        target.last_output = child.last_output;
     }
     if child.last_written_file_path != baseline.last_written_file_path {
-        target.last_written_file_path = child.last_written_file_path.clone();
+        target.last_written_file_path = child.last_written_file_path;
     }
     if child.last_user_visible_respond != baseline.last_user_visible_respond {
-        target.last_user_visible_respond = child.last_user_visible_respond.clone();
+        target.last_user_visible_respond = child.last_user_visible_respond;
     }
     if child.last_publishable_synthesis_output != baseline.last_publishable_synthesis_output {
-        target.last_publishable_synthesis_output = child.last_publishable_synthesis_output.clone();
+        target.last_publishable_synthesis_output = child.last_publishable_synthesis_output;
     }
     if child.last_capability_synthesis_output != baseline.last_capability_synthesis_output {
-        target.last_capability_synthesis_output = child.last_capability_synthesis_output.clone();
+        target.last_capability_synthesis_output = child.last_capability_synthesis_output;
     }
     if child.latest_validation_result != baseline.latest_validation_result {
-        target.latest_validation_result = child.latest_validation_result.clone();
+        target.latest_validation_result = child.latest_validation_result;
     }
     if child.task_lifecycle != baseline.task_lifecycle {
-        target.task_lifecycle = child.task_lifecycle.clone();
+        target.task_lifecycle = child.task_lifecycle;
     }
     if child.task_checkpoint != baseline.task_checkpoint {
-        target.task_checkpoint = child.task_checkpoint.clone();
+        target.task_checkpoint = child.task_checkpoint;
     }
     if child.execution_recipe != baseline.execution_recipe {
         target.execution_recipe = child.execution_recipe;
@@ -278,7 +273,6 @@ pub(super) async fn dispatch_independent_read_batch(
         // Children share immutable prefixes. Merge private deltas before
         // allocating the next chunk, always dispatching from the same baseline.
         for (offset, mut child) in join_all(futures).await.into_iter().enumerate() {
-            merge_child_read_state(loop_state, &baseline, &child.state);
             executed_actions += child.executed_actions;
             ended_with_user_visible_output |= child.ended_with_user_visible_output;
             match child.decision {
@@ -292,6 +286,7 @@ pub(super) async fn dispatch_independent_read_batch(
                 Err(error) if first_error.is_none() => first_error = Some(error),
                 Err(_) => {}
             }
+            merge_child_read_state(loop_state, &baseline, child.state);
         }
     }
     drop(baseline);

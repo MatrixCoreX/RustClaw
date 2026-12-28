@@ -751,7 +751,7 @@ fn parallel_attempts_and_legacy_collisions_survive_repeated_checkpoint_restore()
             "completed",
         );
         child.attempt_ledger_entries[0].execution_step_id = Some(step.into());
-        super::merge_parallel_attempts(&mut merged, &baseline, &child);
+        super::merge_parallel_attempts(&mut merged, &baseline, child.attempt_ledger_entries);
     }
     let mut snapshot = build_attempt_ledger_snapshot(&merged).unwrap();
     for i in 0usize..3 {

@@ -74,7 +74,7 @@ fn block(state: &AppState, task: &ClaimedTask) {
 #[test]
 fn quota_failure_preserves_completed_results_without_a_resume_checkpoint() {
     let (state, task, mut loop_state) = fixture();
-    let results = loop_state.capability_results.clone();
+    let results = loop_state.capability_results.to_vec();
     let steps = loop_state.executed_step_results.len();
     state.note_task_provider_quota_exhausted(&task.task_id, "fixture-provider".into());
     assert!(checkpoint_blocked_model_error(&state, &task, &mut loop_state).unwrap());
@@ -83,7 +83,7 @@ fn quota_failure_preserves_completed_results_without_a_resume_checkpoint() {
     assert_eq!(lifecycle["state"], "failed");
     assert_eq!(lifecycle["retryable"], false);
     assert!(lifecycle.get("next_check_after").is_none());
-    assert_eq!(loop_state.capability_results, results);
+    assert_eq!(loop_state.capability_results.as_slice(), results);
     assert_eq!(loop_state.executed_step_results.len(), steps);
     let reply =
         crate::agent_engine::provider_quota_failure::reply(&task, "继续执行", &loop_state, None);

@@ -32,7 +32,7 @@ fn pending_evidence() -> (TaskCheckpoint, Value) {
         state: json!({}),
     });
     pending.provenance = json!({"step_id": "step-1", "task_id": "task-1"});
-    loop_state.capability_results = vec![prior, pending.clone()];
+    loop_state.capability_results = vec![prior, pending.clone()].into();
     let observation =
         crate::agent_engine::observed_output::structured_capability_observation(&pending).unwrap();
     assert!(observation.contains("dependency.install"));
@@ -53,7 +53,7 @@ fn pending_evidence() -> (TaskCheckpoint, Value) {
     entry.status = "waiting".to_string();
     checkpoint.attempt_ledger =
         crate::agent_engine::attempt_ledger::build_attempt_ledger_snapshot(&loop_state);
-    checkpoint.capability_results = loop_state.capability_results;
+    checkpoint.capability_results = loop_state.capability_results.to_vec();
     (checkpoint, previous_attempt)
 }
 

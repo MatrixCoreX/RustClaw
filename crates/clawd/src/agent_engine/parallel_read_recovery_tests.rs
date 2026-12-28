@@ -51,6 +51,13 @@ async fn reverse_completion_resumes_only_rejected_slots_then_unstarted_tail() {
                     .borrow_mut()
                     .push(args["path"].as_str().unwrap().to_owned());
                 branch.history_compact.push(format!("read-{idx}"));
+                branch.capability_results.push(
+                    claw_core::capability_result::CapabilityResultEnvelope::ok(
+                        "batch.read",
+                        None,
+                        args.clone(),
+                    ),
+                );
                 branch
                     .executed_step_results
                     .push(step(&format!("read-{idx}"), "ok"));
@@ -65,10 +72,10 @@ async fn reverse_completion_resumes_only_rejected_slots_then_unstarted_tail() {
     assert_eq!(*calls.borrow(), ["d", "b"]);
     let mut waits = ReadWaits::default();
     for (idx, mut child) in results.into_iter().enumerate() {
-        merge_child_read_state(&mut target, &base, &child);
         if child.resource_wait_replay_action.is_some() {
             waits.record(idx, &mut child);
         }
+        merge_child_read_state(&mut target, &base, child);
     }
     drop(base);
     target.complete_read_batch();
@@ -83,6 +90,24 @@ async fn reverse_completion_resumes_only_rejected_slots_then_unstarted_tail() {
     assert_eq!(target.total_steps_executed, 2);
     assert_eq!(target.resource_wait_attempts, 3);
     assert_eq!(&target.history_compact[..], ["history", "read-1", "read-3"]);
+    target.task_checkpoint = Some(serde_json::json!({
+        "schema_version": 1, "checkpoint_id": "ordered", "boundary_context": {},
+        "budget": {"round": 1, "step": 2, "llm_calls": 1, "tool_calls": 2, "elapsed_ms": 1},
+        "resume_entrypoint": "next_planner_round"
+    }));
+    crate::agent_engine::support::refresh_agent_loop_checkpoint_snapshot(&mut target);
+    let checkpoint = serde_json::from_value(target.task_checkpoint.take().unwrap()).unwrap();
+    let mut seeded = LoopState::new();
+    crate::agent_engine::seed_loop_state_from_task_checkpoint(&mut seeded, &checkpoint);
+    let paths = seeded
+        .capability_results
+        .iter()
+        .map(|entry| entry.data["path"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(paths, ["b", "d"]);
+    assert_eq!(seeded.tool_calls_total, 2);
+    assert_eq!(seeded.total_steps_executed, 2);
+
     let saved = build_checkpoint_resume_state(&target, AgentCheckpointStage::ToolExecution);
     let mut restored = LoopState::new();
     restore_checkpoint_resume_state(

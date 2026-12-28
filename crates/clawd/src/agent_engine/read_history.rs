@@ -83,17 +83,73 @@ impl<T: Clone> ReadHistory<T> {
         self.len() == 0
     }
 
-    pub(super) fn append_since(&mut self, base: &Self, child: &Self) {
+    // Move private outputs before the next chunk starts. A child that
+    // modified its history may already own a full copy instead of a tail.
+    pub(super) fn append_since(&mut self, base: &Self, child: Self) {
         let n = base.len();
-        if let Some(prefix) = &child.prefix {
-            if prefix.values.len() == n {
-                self.extend(child.tail.iter().cloned());
-                return;
-            }
+        let prefix = child.prefix_slice();
+        if n < prefix.len() {
+            // Only possible if the child froze additional entries itself.
+            self.extend(prefix[n..].iter().cloned());
         }
-        self.extend(child.iter().skip(n).cloned());
+        let skip = n.saturating_sub(prefix.len());
+        self.extend(child.tail.into_iter().skip(skip));
+    }
+
+    // A checkpoint needs an owned vector, but never a second contiguous
+    // copy in the branch's slice cache.
+    pub(crate) fn to_vec(&self) -> Vec<T> {
+        let mut values = Vec::with_capacity(self.len());
+        values.extend_from_slice(self.prefix_slice());
+        values.extend_from_slice(&self.tail);
+        values
     }
 }
+
+impl<T> ReadHistory<T> {
+    fn prefix_slice(&self) -> &[T] {
+        self.prefix.as_ref().map_or(&[], |p| p.values.as_slice())
+    }
+
+    pub(crate) fn last(&self) -> Option<&T> {
+        self.tail.last().or_else(|| self.prefix_slice().last())
+    }
+
+    pub(crate) fn iter(&self) -> ReadIter<'_, T> {
+        ReadIter {
+            prefix: self.prefix_slice().iter(),
+            tail: self.tail.iter(),
+        }
+    }
+}
+
+// Preserve the exact length for reverse indexed scans without joining the
+// slices. Both halves are disjoint pieces of one vector-sized history.
+#[derive(Clone)]
+pub(crate) struct ReadIter<'a, T> {
+    prefix: std::slice::Iter<'a, T>,
+    tail: std::slice::Iter<'a, T>,
+}
+
+impl<'a, T> Iterator for ReadIter<'a, T> {
+    type Item = &'a T;
+    fn next(&mut self) -> Option<Self::Item> {
+        self.prefix.next().or_else(|| self.tail.next())
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.prefix.len() + self.tail.len();
+        (len, Some(len))
+    }
+}
+
+impl<T> DoubleEndedIterator for ReadIter<'_, T> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.tail.next_back().or_else(|| self.prefix.next_back())
+    }
+}
+
+impl<T> ExactSizeIterator for ReadIter<'_, T> {}
+impl<T> std::iter::FusedIterator for ReadIter<'_, T> {}
 
 impl<T> Extend<T> for ReadHistory<T> {
     fn extend<I: IntoIterator<Item = T>>(&mut self, items: I) {
@@ -109,9 +165,7 @@ impl<T: Clone> Deref for ReadHistory<T> {
         match &self.prefix {
             None => &self.tail,
             Some(p) if self.tail.is_empty() => &p.values,
-            Some(p) => p
-                .contiguous
-                .get_or_init(|| p.values.iter().chain(&self.tail).cloned().collect()),
+            Some(p) => p.contiguous.get_or_init(|| self.to_vec()),
         }
     }
 }
@@ -121,16 +175,16 @@ impl<T: Clone> DerefMut for ReadHistory<T> {
         &mut self.tail
     }
 }
-impl<'a, T: Clone> IntoIterator for &'a ReadHistory<T> {
+impl<'a, T> IntoIterator for &'a ReadHistory<T> {
     type Item = &'a T;
-    type IntoIter = std::slice::Iter<'a, T>;
+    type IntoIter = ReadIter<'a, T>;
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
 }
-impl<T: Clone + serde::Serialize> serde::Serialize for ReadHistory<T> {
+impl<T: serde::Serialize> serde::Serialize for ReadHistory<T> {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        self.as_slice().serialize(s)
+        s.collect_seq(self)
     }
 }
 
@@ -138,6 +192,7 @@ impl super::LoopState {
     pub(super) fn read_baseline(&mut self) -> Self {
         self.history_compact.freeze();
         self.subtask_results.freeze();
+        self.capability_results.freeze();
         self.executed_step_results.freeze();
         self.task_observations.freeze();
         self.clone()
@@ -146,6 +201,7 @@ impl super::LoopState {
     pub(super) fn complete_read_batch(&mut self) {
         self.history_compact.thaw();
         self.subtask_results.thaw();
+        self.capability_results.thaw();
         self.executed_step_results.thaw();
         self.task_observations.thaw();
     }

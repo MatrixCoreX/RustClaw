@@ -143,7 +143,7 @@ async fn measure_isolated_read_state_forks() {
             }
             for child in join_all(pending).await {
                 let mark = BYTES.load(Ordering::Relaxed);
-                merge_child_read_state(&mut dest, &baseline, &child);
+                merge_child_read_state(&mut dest, &baseline, child);
                 merge_bytes += BYTES.load(Ordering::Relaxed) - mark;
             }
         }

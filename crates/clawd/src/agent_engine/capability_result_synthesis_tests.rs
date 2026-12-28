@@ -110,7 +110,7 @@ fn latest_successful_transcription_contract_drives_review() {
     assert_eq!(contract.text_filename, "transcript.txt");
 
     let loop_state = LoopState {
-        capability_results: results,
+        capability_results: results.into(),
         ..LoopState::default()
     };
     let context = AgentRunContext {
@@ -662,7 +662,7 @@ async fn raw_transcript_uses_one_published_reference_and_never_rewrites_original
     );
     let mut journal =
         crate::task_journal::TaskJournal::for_task(&task.task_id, "ask", "Transcribe the audio");
-    journal.capability_results = loop_state.capability_results;
+    journal.capability_results = loop_state.capability_results.to_vec();
     let contract = crate::answer_verifier::AnswerContract::new(
         "Transcribe the audio",
         crate::IntentOutputContract::default(),

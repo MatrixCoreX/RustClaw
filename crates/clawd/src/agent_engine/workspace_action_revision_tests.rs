@@ -195,7 +195,9 @@ fn execution_keys_change_only_after_attested_same_path_effects() {
         // therefore derives the same key for the mutation ledger to reconcile.
         let mut resumed = LoopState::new();
         resumed.capability_results =
-            serde_json::from_value(json!(loop_state.capability_results)).unwrap();
+            serde_json::from_value::<Vec<_>>(json!(loop_state.capability_results))
+                .unwrap()
+                .into();
         assert_eq!(
             execution_fingerprint(&state, &task, &policy, &resumed, &action),
             next
