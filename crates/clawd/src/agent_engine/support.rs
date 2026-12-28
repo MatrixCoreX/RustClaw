@@ -747,6 +747,16 @@ fn checkpoint_resume_state(
 }
 
 pub(super) fn refresh_agent_loop_checkpoint_snapshot(loop_state: &mut super::LoopState) {
+    // Subagents may finish without a resumable checkpoint. Do not walk
+    // history or allocate a snapshot unless there is a boundary to update.
+    if !loop_state
+        .task_checkpoint
+        .as_ref()
+        .and_then(|value| value.get("boundary_context"))
+        .is_some_and(Value::is_object)
+    {
+        return;
+    }
     let resume_state = checkpoint_resume_state(
         loop_state,
         super::checkpoint_resume_state::AgentCheckpointStage::Planning,
@@ -782,7 +792,7 @@ pub(super) fn refresh_agent_loop_checkpoint_snapshot(loop_state: &mut super::Loo
         return;
     };
     boundary.insert("agent_loop_resume_state".to_string(), resume_state);
-    checkpoint.insert("observations".to_string(), json!(observations));
+    checkpoint.insert("observations".to_string(), Value::Array(observations));
     checkpoint.insert("capability_results".to_string(), json!(capability_results));
     checkpoint.insert("evidence_refs".to_string(), json!(evidence_refs));
     checkpoint.insert("artifact_refs".to_string(), json!(artifact_refs));
@@ -790,7 +800,10 @@ pub(super) fn refresh_agent_loop_checkpoint_snapshot(loop_state: &mut super::Loo
         "completed_side_effect_refs".to_string(),
         json!(completed_side_effect_refs),
     );
-    checkpoint.insert("attempt_ledger".to_string(), json!(attempt_ledger));
+    checkpoint.insert(
+        "attempt_ledger".to_string(),
+        attempt_ledger.unwrap_or(Value::Null),
+    );
     checkpoint.insert(
         "last_successful_round".to_string(),
         json!((loop_state.round_no > 0).then_some(saturating_u32(loop_state.round_no))),

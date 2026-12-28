@@ -59,3 +59,24 @@ fn contract_repair_window_is_bounded_even_without_a_budget_slice() {
     let progress = super::super::NativeRepairProgress::from_loop_state(&state);
     assert_eq!(progress.max_repair_calls, 3);
 }
+
+#[test]
+fn different_arguments_and_changed_missing_evidence_are_distinct_recovery_attempts() {
+    let mut state = LoopState::new();
+    for (id, arg, missing) in [("1", "a", "x"), ("2", "b", "x"), ("3", "b", "y")] {
+        state.attempt_ledger_entries.push(
+            super::super::super::attempt_ledger::AttemptLedgerEntry {
+                attempt_id: id.into(),
+                status: "error".into(),
+                action_ref: "read".into(),
+                args_fingerprint: arg.into(),
+                retry_allowed: true,
+                missing_evidence: vec![missing.into()],
+                ..Default::default()
+            },
+        );
+        let report = execution_progress(&state);
+        assert_eq!(report["recovery"]["same_failure_count"], 1);
+        assert_eq!(report["recovery"]["change_approach"], false);
+    }
+}

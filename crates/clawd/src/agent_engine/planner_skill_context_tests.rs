@@ -694,11 +694,11 @@ fn structured_plan_can_select_three_skill_playbooks_without_a_fixed_count_cap() 
     });
     let loop_state = loop_state_with_plan(plan);
 
-    let scope = candidate_skill_scope_from_loop_state(&state, &task(), &loop_state);
+    let scope = active_playbooks(&state, &task(), &loop_state);
     assert_eq!(scope.len(), 3, "scope={scope:?}");
-    assert!(scope.contains("fs_basic"));
-    assert!(scope.contains("system_basic"));
-    assert!(scope.contains("task_control"));
+    assert!(scope.contains_key("fs_basic"));
+    assert!(scope.contains_key("system_basic"));
+    assert!(scope.contains_key("task_control"));
 }
 
 #[test]
@@ -792,5 +792,53 @@ fn measure_multi_round_playbook_disclosure() {
             "index_chars": context.quick_index_chars,
             "skills": context.selected_skills,
         })
+    );
+}
+
+#[test]
+fn later_round_retires_old_playbooks_without_hiding_tools_or_manual_loads() {
+    let state = state();
+    let mut runtime = multi_round_fixture();
+    let current = build_planner_skill_context(&state, &task(), &runtime);
+    assert_eq!(current.selected_skills, ["task_control"]);
+    assert!(current.quick_index_text.contains("filesystem.list_entries"));
+    assert!(current.quick_index_text.contains("system.runtime_status"));
+    runtime.loaded_capability_skills.insert("fs_basic".into());
+    runtime
+        .loaded_capability_skills
+        .insert("unknown_skill".into());
+    let loaded = build_planner_skill_context(&state, &task(), &runtime);
+    assert_eq!(loaded.selected_skills, ["fs_basic", "task_control"]);
+    assert_eq!(loaded.quick_index_text, current.quick_index_text);
+    assert!(loaded.playbook_chars > current.playbook_chars);
+    assert_eq!(runtime.round_traces.len(), 3);
+}
+
+#[test]
+fn latest_plan_selects_all_its_actions_but_not_earlier_operations() {
+    let state = state();
+    let mut runtime = multi_round_fixture();
+    let mut plan = plan_with_step(
+        "call_capability",
+        "filesystem.read_text_range",
+        json!({"path":"README.md","start_line":1,"end_line":1}),
+    );
+    plan.steps.extend(
+        plan_with_step(
+            "call_capability",
+            "system.runtime_status",
+            json!({"kind":"current_time"}),
+        )
+        .steps,
+    );
+    runtime.round_traces.last_mut().unwrap().plan_result = Some(plan);
+    let scope = active_playbooks(&state, &task(), &runtime);
+    assert_eq!(
+        scope.keys().cloned().collect::<Vec<_>>(),
+        ["fs_basic", "system_basic"]
+    );
+    assert_eq!(
+        scope["fs_basic"],
+        BTreeSet::from(["read_text_range".to_string()])
     );
 }

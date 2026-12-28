@@ -145,3 +145,63 @@ fn measure_repeated_attempt_excerpts() {
         json!({"canonical_bytes":ledger.len(),"view_bytes":view.len()})
     );
 }
+
+#[test]
+fn repeated_excerpts_keep_one_literal_in_the_same_visible_window() {
+    let text = "例子\n".repeat(400);
+    let first = json!({"attempt_id":"a9","action_ref":"fixture.read","args_fingerprint":"p","observed_output":text});
+    let mut second = first.clone();
+    second["attempt_id"] = json!("a10");
+    second["status"] = json!("error");
+    let mut third = second.clone();
+    third["attempt_id"] = json!("a11");
+    let original = json!({"complete":false,"original_count":11,"returned_count":3,
+        "canonical_sha256":"fixture","recent_attempts":[first,second,third]});
+    let full = original.to_string();
+    let compact = project(&full, "other");
+    assert!(compact.len() < full.len());
+    let mut restored: Value = serde_json::from_str(&compact).unwrap();
+    for idx in [1, 2] {
+        let row = &mut restored["recent_attempts"][idx];
+        let reference = row
+            .as_object_mut()
+            .unwrap()
+            .remove("observed_output_reference")
+            .unwrap();
+        assert_eq!(reference["source"], "ATTEMPT_LEDGER");
+        assert_eq!(reference["source_index"], 0);
+        assert_eq!(reference["projection"], "identity");
+        assert_eq!(reference["excerpt_chars"], text.chars().count());
+        assert_eq!(
+            reference["excerpt_sha256"],
+            format!("sha256:{:x}", Sha256::digest(text.as_bytes()))
+        );
+        row["observed_output"] = json!(text);
+    }
+    assert_eq!(restored, original);
+}
+
+#[test]
+fn duplicate_projection_ignores_other_arguments_unknown_shapes_and_existing_links() {
+    let text = "x".repeat(1200);
+    let row = json!({"action_ref":"fixture.read","args_fingerprint":"p","observed_output":text});
+    for other in [
+        json!({"action_ref":"fixture.read","args_fingerprint":"q","observed_output":text}),
+        json!({"action_ref":"fixture.write","args_fingerprint":"p","observed_output":text}),
+        json!({"action_ref":"fixture.read","args_fingerprint":"p","observed_output":text,"observed_output_reference":{}}),
+        json!({"observed_output":text}),
+    ] {
+        let before = json!([row, other]).to_string();
+        assert_eq!(project(&before, "other"), before);
+    }
+    let input = json!([row, row, row]).to_string();
+    let projected = project(&input, &text);
+    let view: Value = serde_json::from_str(&projected).unwrap();
+    assert_eq!(view[0], row);
+    assert_eq!(view[1]["observed_output_reference"]["source_index"], 0);
+    assert_eq!(
+        view[2]["observed_output_reference"]["source"],
+        "LAST_TOOL_OR_MODEL_OUTPUT"
+    );
+    assert_eq!(project(&projected, &text), projected);
+}

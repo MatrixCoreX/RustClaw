@@ -59,6 +59,9 @@ fn execution_progress(runtime: &LoopState) -> Value {
                 .take_while(|a| {
                     a.status == last.status
                         && a.action_ref == last.action_ref
+                        && a.args_fingerprint == last.args_fingerprint
+                        && a.missing_evidence == last.missing_evidence
+                        && a.recovery_action == last.recovery_action
                         && a.error_code == last.error_code
                 })
                 .count();
@@ -68,6 +71,29 @@ fn execution_progress(runtime: &LoopState) -> Value {
         }
     }
     progress
+}
+
+/// Add feedback only to a repeated native repair. Keep the existing tool
+/// schema, permissions, retry budget and required call unchanged.
+pub(super) fn annotate_repeated_repair(signal: String, stagnant: u32) -> String {
+    if stagnant == 0 {
+        return signal;
+    }
+    let Ok(mut value) = serde_json::from_str::<Value>(&signal) else {
+        return signal;
+    };
+    let Some(observation) = value
+        .get_mut("protocol_observation")
+        .and_then(Value::as_object_mut)
+    else {
+        return signal;
+    };
+    observation.entry("repair_progress").or_insert_with(|| {
+        json!({
+            "unchanged_attempts":stagnant, "change_approach":true,
+        })
+    });
+    value.to_string()
 }
 
 fn plan_state(db: &Connection, task_id: &str) -> rusqlite::Result<Value> {

@@ -142,7 +142,7 @@ impl NativeRepairProgress {
 
 fn native_repair_progress_digest(error_code: &str, turn: &ModelTurnResponse) -> String {
     // Rewriting the answer or changing the claimed count does not resolve the
-    // same shape violation. Keep full evidence for execution and mixed turns.
+    // same shape violation. Preserve all calls and their arguments for mixed turns.
     if let [call] = turn.tool_calls.as_slice() {
         if let Some(issue) = native_respond_repair::count_mismatch(error_code, call) {
             let key = json!([error_code, issue["shape"]]);
@@ -156,7 +156,8 @@ fn native_repair_progress_digest(error_code: &str, turn: &ModelTurnResponse) -> 
         .collect::<Vec<_>>();
     let evidence = json!({
         "error_code": error_code,
-        "text": turn.text,
+        // The native contract validates structured calls. Rewording an
+        // explanation alone cannot fix a missing or malformed call.
         "tool_calls": tool_calls,
         "finish_reason": turn.finish_reason,
     });
@@ -734,6 +735,10 @@ pub(super) async fn plan_round_actions(
                         &native_capability_argument_schemas,
                         Some(loop_state),
                         &native_callable_capability_names,
+                    );
+                    let repair_signal = execution_brief::annotate_repeated_repair(
+                        repair_signal,
+                        repair_progress.consecutive_stagnant,
                     );
                     let mut repair_request =
                         native_contract_retry_request(&native_request, &repair_signal);

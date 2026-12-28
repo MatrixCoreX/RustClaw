@@ -330,84 +330,58 @@ fn render_quick_index(
     )
 }
 
-fn candidate_skill_scope_from_loop_state(
+/// Only the latest concrete plan expands action docs. Registry loads remain
+/// active until the existing scope manager evicts them. The complete catalog
+/// and the execution/authorization path are independent of this projection.
+fn active_playbooks(
     state: &AppState,
     task: &ClaimedTask,
     loop_state: &super::LoopState,
-) -> BTreeSet<String> {
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut selected = BTreeMap::new();
     if loop_state.round_no <= 1 {
-        return BTreeSet::new();
+        return selected;
     }
-    let available = state
+    let available: BTreeSet<_> = state
         .planner_available_skills_for_task(task)
         .into_iter()
-        .collect::<BTreeSet<_>>();
-    let mut selected = loop_state
-        .loaded_capability_skills
-        .iter()
-        .filter(|skill| available.contains(*skill))
-        .cloned()
-        .collect::<Vec<_>>();
-    for round in loop_state.round_traces.iter().rev() {
-        let Some(plan) = round.plan_result.as_ref() else {
-            continue;
-        };
-        for step in &plan.steps {
-            let Some(action) = step.to_agent_action() else {
-                continue;
-            };
-            let resolved =
-                crate::capability_resolver::resolve_agent_action_for_state(state, action);
-            let candidate = match resolved {
-                crate::AgentAction::CallSkill { skill, .. } => Some(skill),
-                crate::AgentAction::CallTool { tool, .. } => Some(tool),
-                _ => None,
-            };
-            let Some(candidate) = candidate else {
-                continue;
-            };
-            let canonical = state.resolve_canonical_skill_name(&candidate);
-            if available.contains(&canonical) && !selected.contains(&canonical) {
-                selected.push(canonical);
-            }
-        }
+        .collect();
+    for skill in loop_state.loaded_capability_skills.intersection(&available) {
+        selected.insert(skill.clone(), BTreeSet::new());
     }
-    selected.into_iter().collect()
-}
-
-fn structured_action_scope(
-    state: &AppState,
-    loop_state: &super::LoopState,
-) -> BTreeMap<String, BTreeSet<String>> {
-    let mut actions: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for round in &loop_state.round_traces {
-        let Some(plan) = &round.plan_result else {
+    let Some(plan) = loop_state
+        .round_traces
+        .iter()
+        .rev()
+        .filter_map(|round| round.plan_result.as_ref())
+        .find(|plan| !plan.steps.is_empty())
+    else {
+        return selected;
+    };
+    for step in &plan.steps {
+        let Some(action) = step.to_agent_action() else {
             continue;
         };
-        for step in &plan.steps {
-            let Some(action) = step.to_agent_action() else {
-                continue;
-            };
-            let resolved =
-                crate::capability_resolver::resolve_agent_action_for_state(state, action);
-            let (skill, args) = match resolved {
+        let (skill, args) =
+            match crate::capability_resolver::resolve_agent_action_for_state(state, action) {
                 crate::AgentAction::CallSkill { skill, args } => (skill, args),
                 crate::AgentAction::CallTool { tool, args } => (tool, args),
                 _ => continue,
             };
-            if let Some(action) = args
-                .get("action")
-                .and_then(serde_json::Value::as_str)
-                .filter(|v| !v.is_empty())
-            {
-                actions
-                    .entry(state.resolve_canonical_skill_name(&skill))
-                    .or_default()
-                    .insert(action.to_string());
-            }
+        let canonical = state.resolve_canonical_skill_name(&skill);
+        if !available.contains(&canonical) {
+            continue;
+        }
+        let actions = selected.entry(canonical).or_default();
+        if let Some(action) = args
+            .get("action")
+            .and_then(serde_json::Value::as_str)
+            .filter(|a| !a.is_empty())
+        {
+            actions.insert(action.to_owned());
         }
     }
-    actions
+    selected
 }
 
 pub(super) fn build_planner_skill_context(
@@ -433,8 +407,8 @@ pub(super) fn build_planner_skill_context(
     let fitted = fit_catalog_to_provider_window(state, &canonical_quick_index, &catalog_entries);
     let quick_index = fitted.text;
     let quick_index_chars = quick_index.chars().count();
-    let scope = candidate_skill_scope_from_loop_state(state, task, loop_state);
-    let action_scope = structured_action_scope(state, loop_state);
+    let action_scope = active_playbooks(state, task, loop_state);
+    let scope: BTreeSet<_> = action_scope.keys().cloned().collect();
     let playbooks = if scope.is_empty() {
         SkillPlaybookBundle::default()
     } else {

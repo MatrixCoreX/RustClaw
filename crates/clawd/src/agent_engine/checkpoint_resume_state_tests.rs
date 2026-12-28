@@ -342,3 +342,44 @@ fn checkpoint_resume_state_keeps_recent_recovery_records_bounded() {
         json!("step-32")
     );
 }
+
+#[test]
+fn refresh_skips_unbound_snapshots_and_keeps_the_latest_window_on_resume() {
+    let mut runtime = LoopState::new();
+    for index in 0..(CHECKPOINT_RECENT_HISTORY_LIMIT + 3) {
+        runtime.history_compact.push(format!("entry-{index}"));
+        runtime.task_observations.push(json!({"index": index}));
+    }
+    for bad in [None, Some(json!({})), Some(json!({"boundary_context": []}))] {
+        runtime.task_checkpoint = bad.clone();
+        crate::agent_engine::support::refresh_agent_loop_checkpoint_snapshot(&mut runtime);
+        assert_eq!(runtime.task_checkpoint, bad);
+    }
+    let initial = json!({"boundary_context":{"existing":true},"checkpoint_id":"same"});
+    runtime.task_checkpoint = Some(initial);
+    crate::agent_engine::support::refresh_agent_loop_checkpoint_snapshot(&mut runtime);
+    let first = runtime.task_checkpoint.clone().unwrap();
+    assert_eq!(first["checkpoint_id"], "same");
+    assert_eq!(first["boundary_context"]["existing"], true);
+    assert_eq!(
+        first["boundary_context"]["agent_loop_resume_state"]["history_compact"][0],
+        "entry-3"
+    );
+    assert_eq!(first["attempt_ledger"], Value::Null);
+    let mut restored = LoopState::new();
+    restore_checkpoint_resume_state(&mut restored, &first["boundary_context"]);
+    assert_eq!(
+        restored.history_compact.len(),
+        CHECKPOINT_RECENT_HISTORY_LIMIT
+    );
+    assert_eq!(
+        restored.history_compact.last(),
+        runtime.history_compact.last()
+    );
+    assert_eq!(
+        restored.task_observations.last(),
+        runtime.task_observations.last()
+    );
+    crate::agent_engine::support::refresh_agent_loop_checkpoint_snapshot(&mut runtime);
+    assert_eq!(runtime.task_checkpoint.as_ref(), Some(&first));
+}

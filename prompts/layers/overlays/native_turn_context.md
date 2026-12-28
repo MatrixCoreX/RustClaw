@@ -33,8 +33,10 @@ __HISTORY_COMPACT__
 __ATTEMPT_LEDGER__
 
 <!-- context:ledger_help -->
-A host `observed_output_reference` points to the following
-`LAST_TOOL_OR_MODEL_OUTPUT` block instead of repeating the same recorded value.
+A host `observed_output_reference` names its source. `LAST_TOOL_OR_MODEL_OUTPUT`
+points to the following block. For `ATTEMPT_LEDGER`, use the literal
+`observed_output` at zero-based `source_index` in this same visible array
+(or `recent_attempts`). Never follow nested links or infer omitted rows.
 `projection=identity` means that value; `projection=agent_trace_v1` means only the
 recorded bounded trace excerpt, not the rest of the source. The excerpt hash and
 character count bind that view. This does not merge operations or prove another

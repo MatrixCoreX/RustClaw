@@ -666,3 +666,52 @@ fn observed_response_requires_the_actual_branch_even_with_duplicate_leaf_names()
         "native_respond_observed_path_missing"
     );
 }
+
+#[test]
+fn changing_only_explanatory_text_cannot_reset_a_protocol_repair() {
+    let mut progress = NativeRepairProgress::from_loop_state(&LoopState::new());
+    let code = "native_plan_respond_tool_required";
+    assert!(matches!(
+        progress.observe(code, &turn(vec![], "one")),
+        NativeRepairDecision::Retry {
+            new_evidence: true,
+            ..
+        }
+    ));
+    assert!(matches!(
+        progress.observe(code, &turn(vec![], "two")),
+        NativeRepairDecision::Retry {
+            new_evidence: false,
+            ..
+        }
+    ));
+    let signal = native_contract_repair_signal(code);
+    let repeated =
+        execution_brief::annotate_repeated_repair(signal.clone(), progress.consecutive_stagnant);
+    let mut updated: Value = serde_json::from_str(&repeated).unwrap();
+    let note = updated["protocol_observation"]
+        .as_object_mut()
+        .unwrap()
+        .remove("repair_progress")
+        .unwrap();
+    assert_eq!(note["unchanged_attempts"], 1);
+    assert_eq!(note["change_approach"], true);
+    assert_eq!(updated, serde_json::from_str::<Value>(&signal).unwrap());
+    assert_eq!(
+        execution_brief::annotate_repeated_repair(signal.clone(), 0),
+        signal
+    );
+    let call = |arg: i64| ModelToolCall {
+        id: "opaque".into(),
+        name: "call_capability".into(),
+        arguments: json!({"field":arg}),
+    };
+    let digest = |arg, text| {
+        native_repair_progress_digest(
+            "native_plan_capability_missing",
+            &turn(vec![call(arg)], text),
+        )
+    };
+    assert_eq!(digest(1, "one"), digest(1, "two"));
+    assert_ne!(digest(1, "two"), digest(2, "two"));
+}

@@ -42,14 +42,12 @@ pub(crate) fn build_checkpoint_resume_state(
     loop_state: &LoopState,
     stage: AgentCheckpointStage,
 ) -> Value {
-    let executed_step_provenance = recent_values(
-        &crate::task_journal::checkpoint_step_provenance_records(
-            &loop_state.round_traces,
-            &loop_state.executed_step_results,
-            &loop_state.task_observations,
-        ),
-        CHECKPOINT_RECENT_OBSERVATION_LIMIT,
+    let provenance = crate::task_journal::checkpoint_step_provenance_records(
+        &loop_state.round_traces,
+        &loop_state.executed_step_results,
+        &loop_state.task_observations,
     );
+    let executed_step_provenance = recent_values(&provenance, CHECKPOINT_RECENT_OBSERVATION_LIMIT);
     let history_compact =
         recent_values(&loop_state.history_compact, CHECKPOINT_RECENT_HISTORY_LIMIT);
     let task_observations = recent_values(
@@ -60,7 +58,7 @@ pub(crate) fn build_checkpoint_resume_state(
         &loop_state.executed_step_results,
         CHECKPOINT_RECENT_STEP_RESULT_LIMIT,
     );
-    json!({
+    let mut snapshot = json!({
         "schema_version": 1,
         "stage": stage.as_str(),
         "loaded_capability_skills": loop_state
@@ -91,23 +89,28 @@ pub(crate) fn build_checkpoint_resume_state(
         "verification_answer_repair_used": loop_state.output_vars.contains_key(
             super::verification_resume::ANSWER_REPAIR_USED
         ),
-        "executed_step_results": executed_step_results
+    });
+    snapshot["executed_step_results"] = Value::Array(
+        executed_step_results
             .iter()
-            .map(|step| json!({
-                "step_id": step.step_id,
-                "skill": step.skill,
-                "status": step.status.as_str(),
-                "output": step.output,
-                "error": step.error,
-                "started_at": step.started_at,
-                "finished_at": step.finished_at,
-            }))
-            .collect::<Vec<_>>(),
-    })
+            .map(|step| {
+                json!({
+                    "step_id": step.step_id,
+                    "skill": step.skill,
+                    "status": step.status.as_str(),
+                    "output": step.output,
+                    "error": step.error,
+                    "started_at": step.started_at,
+                    "finished_at": step.finished_at,
+                })
+            })
+            .collect(),
+    );
+    snapshot
 }
 
-fn recent_values<T: Clone>(values: &[T], limit: usize) -> Vec<T> {
-    values[values.len().saturating_sub(limit)..].to_vec()
+fn recent_values<T>(values: &[T], limit: usize) -> &[T] {
+    &values[values.len().saturating_sub(limit)..]
 }
 
 pub(crate) fn restore_checkpoint_resume_state(
