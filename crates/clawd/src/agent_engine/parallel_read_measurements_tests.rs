@@ -1,6 +1,7 @@
 //! Run one input per fresh test process to avoid retaining a previous RSS peak.
 //! Only the optional, single-threaded benchmark binary counts allocations.
 use super::*;
+use claw_core::capability_result::CapabilityResultEnvelope;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
@@ -74,6 +75,11 @@ async fn measure_isolated_read_state_forks() {
     let mut target = LoopState::new();
     for idx in 0..size {
         let text = format!("{idx}:{}", "x".repeat(4096));
+        target.capability_results.push(CapabilityResultEnvelope::ok(
+            "batch.read",
+            None,
+            serde_json::json!({"index":idx,"output":text}),
+        ));
         target.history_compact.push(text.clone());
         target.subtask_results.push(text.clone());
         target
@@ -87,6 +93,7 @@ async fn measure_isolated_read_state_forks() {
     let mut allocations = Vec::new();
     let mut per_baseline = Vec::new();
     let mut per_child = Vec::new();
+    let mut per_merge = Vec::new();
     for _ in 0..7 {
         let mut dest = snapshot(&target);
         let before = BYTES.load(Ordering::Relaxed);
@@ -98,6 +105,7 @@ async fn measure_isolated_read_state_forks() {
         };
         let baseline_bytes = BYTES.load(Ordering::Relaxed) - before;
         let mut child_bytes = 0;
+        let mut merge_bytes = 0;
         for first in (0..4).step_by(width) {
             let mut pending = Vec::new();
             for idx in first..first + width {
@@ -112,20 +120,31 @@ async fn measure_isolated_read_state_forks() {
                     assert_eq!(child.history_compact.len(), size);
                     assert_eq!(child.executed_step_results.len(), size);
                     child.history_compact.push(idx.to_string());
-                    child.subtask_results.push(idx.to_string());
+                    let body = "r".repeat(64 * 1024);
+                    child.subtask_results.push(body.clone());
+                    child.capability_results.push(CapabilityResultEnvelope::ok(
+                        "batch.read",
+                        None,
+                        serde_json::json!({"index":idx,"output":body}),
+                    ));
+                    assert_eq!(child.capability_results.last().unwrap().data["index"], idx);
+                    child.output_vars.insert(idx.to_string(), body.clone());
+                    child.last_output = Some(body.clone());
                     child
                         .executed_step_results
-                        .push(step(&idx.to_string(), "ok"));
+                        .push(step(&idx.to_string(), &body));
                     child
                         .task_observations
-                        .push(serde_json::json!({"index":idx}));
+                        .push(serde_json::json!({"index":idx,"observed":body}));
                     child.tool_calls_total += 1;
                     drop(permit);
                     child
                 });
             }
             for child in join_all(pending).await {
+                let mark = BYTES.load(Ordering::Relaxed);
                 merge_child_read_state(&mut dest, &baseline, &child);
+                merge_bytes += BYTES.load(Ordering::Relaxed) - mark;
             }
         }
         assert_eq!(baseline.history_compact.len(), size);
@@ -138,6 +157,13 @@ async fn measure_isolated_read_state_forks() {
         elapsed.push(elapsed_us);
         per_baseline.push(baseline_bytes);
         per_child.push(child_bytes);
+        per_merge.push(merge_bytes);
+        assert_eq!(dest.capability_results.len(), size + 4);
+        for idx in 0..4 {
+            let result = &dest.capability_results[size + idx];
+            assert_eq!(result.data["index"], idx);
+            assert_eq!(result.data["output"].as_str().unwrap().len(), 64 * 1024);
+        }
         assert_eq!(gate.available_permits(), permits);
         assert_eq!(dest.tool_calls_total, 4);
         assert_eq!(dest.executed_step_results.len(), size + 4);
@@ -148,6 +174,6 @@ async fn measure_isolated_read_state_forks() {
         "FORK_SAMPLE {}",
         serde_json::json!({"shared":shared,"history":size,"permits":permits,"width":width,
         "rss_hwm_kib":rss_hwm_kib(),"bytes":allocations,"baseline_bytes":per_baseline,
-        "child_bytes":per_child,"elapsed_us":elapsed})
+        "child_bytes":per_child,"merge_bytes":per_merge,"elapsed_us":elapsed})
     );
 }
