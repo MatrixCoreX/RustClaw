@@ -9,23 +9,23 @@ pub(super) fn context_length_recovery_request(
     task: &ClaimedTask,
     request: &ModelTurnRequest,
     original_prompt: &str,
-) -> Option<(String, ModelTurnRequest, Value)> {
-    let policy = crate::task_context_builder::ContextWindowPolicy::for_task(state, task)?;
-    Some(build_context_length_recovery_request(
-        &policy,
-        request,
-        original_prompt,
-    ))
+    rejection: &str,
+) -> Result<(String, ModelTurnRequest, Value), String> {
+    let policy = crate::task_context_builder::ContextWindowPolicy::for_task(state, task)
+        .ok_or_else(|| "context_window_capability_missing".to_string())?;
+    build_context_length_recovery_request(&policy, request, original_prompt)
+        .ok_or_else(|| rejection.to_owned())
 }
 
 fn build_context_length_recovery_request(
     policy: &crate::task_context_builder::ContextWindowPolicy,
     request: &ModelTurnRequest,
     original_prompt: &str,
-) -> (String, ModelTurnRequest, Value) {
+) -> Option<(String, ModelTurnRequest, Value)> {
     let request_json = serde_json::to_string(request).unwrap_or_default();
     let original_tokens =
         crate::token_estimator::estimate_generic_tokens(&request_json).provider_tokens;
+    drop(request_json);
     let reserved_tokens = policy
         .output_reserve_tokens
         .saturating_add(policy.tool_observation_reserve_tokens)
@@ -82,6 +82,15 @@ fn build_context_length_recovery_request(
         "context_length_recovery_attempt".to_string(),
         Value::Number(1_u64.into()),
     );
+    let recovery_tokens = crate::token_estimator::estimate_generic_tokens(
+        &serde_json::to_string(&recovery_request).unwrap_or_default(),
+    )
+    .provider_tokens;
+    // Protected system instructions and tool schemas can fill the whole
+    // window. Do not consume a second attempt for an unchanged input.
+    if recovery_tokens >= original_tokens || recovery_request.messages == request.messages {
+        return None;
+    }
     let recovery_prompt = recovery_request
         .messages
         .iter()
@@ -92,10 +101,6 @@ fn build_context_length_recovery_request(
         })
         .collect::<Vec<_>>()
         .join("\n\n");
-    let recovery_tokens = crate::token_estimator::estimate_generic_tokens(
-        &serde_json::to_string(&recovery_request).unwrap_or_default(),
-    )
-    .provider_tokens;
     let observation = json!({
         "schema_version": 1,
         "observation_kind": "context_length_recovery_snapshot",
@@ -114,7 +119,7 @@ fn build_context_length_recovery_request(
         "completed_side_effect_replay": false,
         "canonical_task_events_preserved": true,
     });
-    (recovery_prompt, recovery_request, observation)
+    Some((recovery_prompt, recovery_request, observation))
 }
 
 pub(super) fn compact_text_to_token_budget(text: &str, token_budget: usize) -> String {

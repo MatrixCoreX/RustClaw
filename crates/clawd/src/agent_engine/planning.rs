@@ -620,8 +620,13 @@ pub(super) async fn plan_round_actions(
                 || error == llm_gateway::NATIVE_INPUT_TOO_LARGE_ERR =>
         {
             let (recovery_prompt, recovery_request, mut recovery_observation) =
-                context_length_recovery_request(state, task, &native_request, &native_prompt)
-                    .ok_or_else(|| "context_window_capability_missing".to_string())?;
+                context_length_recovery_request(
+                    state,
+                    task,
+                    &native_request,
+                    &native_prompt,
+                    &error,
+                )?;
             if error == llm_gateway::NATIVE_INPUT_TOO_LARGE_ERR {
                 recovery_observation["source"] = json!("host_context_estimate");
                 recovery_observation["reason_code"] =

@@ -694,7 +694,7 @@ fn structured_plan_can_select_three_skill_playbooks_without_a_fixed_count_cap() 
     });
     let loop_state = loop_state_with_plan(plan);
 
-    let scope = active_playbooks(&state, &task(), &loop_state);
+    let scope = candidate_skill_scope_from_loop_state(&state, &task(), &loop_state);
     assert_eq!(scope.len(), 3, "scope={scope:?}");
     assert!(scope.contains_key("fs_basic"));
     assert!(scope.contains_key("system_basic"));
@@ -832,7 +832,7 @@ fn latest_plan_selects_all_its_actions_but_not_earlier_operations() {
         .steps,
     );
     runtime.round_traces.last_mut().unwrap().plan_result = Some(plan);
-    let scope = active_playbooks(&state, &task(), &runtime);
+    let scope = candidate_skill_scope_from_loop_state(&state, &task(), &runtime);
     assert_eq!(
         scope.keys().cloned().collect::<Vec<_>>(),
         ["fs_basic", "system_basic"]

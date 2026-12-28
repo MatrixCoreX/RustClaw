@@ -38,7 +38,8 @@ fn preserves_authoritative_context_and_tool_catalog() {
     };
 
     let (prompt, recovered, observation) =
-        build_context_length_recovery_request(&policy, &request, "original prompt");
+        build_context_length_recovery_request(&policy, &request, "original prompt")
+            .expect("long dynamic context has a smaller recovery request");
 
     assert_eq!(recovered.messages[0], system);
     assert_eq!(recovered.tools, request.tools);
@@ -54,6 +55,34 @@ fn preserves_authoritative_context_and_tool_catalog() {
     assert_eq!(observation["tool_catalog_preserved"], true);
     assert_eq!(observation["completed_side_effect_replay"], false);
     assert!(observation.get("original_prompt").is_none());
+}
+
+#[test]
+fn protected_tool_catalog_alone_cannot_trigger_an_identical_retry() {
+    let policy = crate::task_context_builder::ContextWindowPolicy::new(
+        "fixture-provider".to_string(),
+        "fixture-model".to_string(),
+        4_096,
+        512,
+        512,
+        256,
+        1_000,
+        crate::task_context_builder::ContextTokenScope::Total,
+    );
+    let request = ModelTurnRequest {
+        messages: vec![ModelMessage::text(ModelRole::User, "short")],
+        tools: vec![ModelToolDefinition {
+            name: "fixture.lookup".to_string(),
+            description: "tool description ".repeat(4_000),
+            input_schema: json!({"type":"object"}),
+            strict: true,
+        }],
+        tool_choice: ModelToolChoice::Required,
+        response_schema: None,
+        stream: false,
+        metadata: BTreeMap::new(),
+    };
+    assert!(build_context_length_recovery_request(&policy, &request, "short").is_none());
 }
 
 #[test]

@@ -333,7 +333,7 @@ fn render_quick_index(
 /// Only the latest concrete plan expands action docs. Registry loads remain
 /// active until the existing scope manager evicts them. The complete catalog
 /// and the execution/authorization path are independent of this projection.
-fn active_playbooks(
+fn candidate_skill_scope_from_loop_state(
     state: &AppState,
     task: &ClaimedTask,
     loop_state: &super::LoopState,
@@ -407,7 +407,7 @@ pub(super) fn build_planner_skill_context(
     let fitted = fit_catalog_to_provider_window(state, &canonical_quick_index, &catalog_entries);
     let quick_index = fitted.text;
     let quick_index_chars = quick_index.chars().count();
-    let action_scope = active_playbooks(state, task, loop_state);
+    let action_scope = candidate_skill_scope_from_loop_state(state, task, loop_state);
     let scope: BTreeSet<_> = action_scope.keys().cloned().collect();
     let playbooks = if scope.is_empty() {
         SkillPlaybookBundle::default()
