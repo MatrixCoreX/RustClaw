@@ -8,15 +8,10 @@ pub(super) fn parallelism(
     pressure: ResourcePressureState,
     cooling: bool,
 ) -> usize {
-    use ResourcePressureState::*;
     if cooling {
         return requested.min(1);
     }
-    match pressure {
-        Critical | Constrained => requested.min(1),
-        Compact => requested.div_ceil(2),
-        Normal => requested,
-    }
+    crate::agent_engine::action_batch_contract::pressure_limited_width(requested, pressure)
 }
 
 /// Explicitly named nodes may be independent reviews of the same evidence.

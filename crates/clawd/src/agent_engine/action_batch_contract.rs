@@ -2,6 +2,20 @@ use serde_json::Value;
 
 use crate::{AgentAction, AppState};
 
+/// Apply the same pressure policy to new child graphs and to the next
+/// group of independent reads. Running operations keep their grants.
+pub(super) fn pressure_limited_width(
+    requested: usize,
+    pressure: claw_core::host_resources::ResourcePressureState,
+) -> usize {
+    use claw_core::host_resources::ResourcePressureState::*;
+    match pressure {
+        Normal => requested,
+        Compact => requested.div_ceil(2),
+        Constrained | Critical => requested.min(1),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SameTurnActionClass {
     IndependentRead,

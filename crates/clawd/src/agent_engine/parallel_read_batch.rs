@@ -225,17 +225,25 @@ pub(super) async fn dispatch_independent_read_batch(
     agent_run_context: Option<&AgentRunContext>,
 ) -> Result<ParallelReadBatchResult, String> {
     let baseline = loop_state.read_baseline();
-    let parallel_width = bounded_parallel_read_width(
-        batch_len,
-        state.skill_rt.skill_semaphore.available_permits(),
-    );
     let mut executed_actions = 0;
     let mut ended_with_user_visible_output = false;
     let mut stop_signal = "independent_read_batch_observed".to_string();
     let mut first_error = None;
     let mut waits = ReadWaits::default();
-    for chunk_start in (0..batch_len).step_by(parallel_width) {
-        let chunk_end = (chunk_start + parallel_width).min(batch_len);
+    let mut chunk_start = 0;
+    while chunk_start < batch_len {
+        // Sample the existing broker between chunks. Never interrupt a
+        // running read or replace its admission decision with a permit guess.
+        let width = next_read_width(
+            batch_len - chunk_start,
+            state.skill_rt.skill_semaphore.available_permits(),
+            state
+                .skill_rt
+                .skill_concurrency_gates
+                .resource_broker()
+                .pressure_state(),
+        );
+        let chunk_end = chunk_start + width;
         let futures = (chunk_start..chunk_end).map(|idx| {
             let mut child_state = baseline.clone();
             let action = actions[idx].clone();
@@ -288,6 +296,7 @@ pub(super) async fn dispatch_independent_read_batch(
             }
             merge_child_read_state(loop_state, &baseline, child.state);
         }
+        chunk_start = chunk_end;
     }
     drop(baseline);
     loop_state.complete_read_batch();
@@ -311,6 +320,20 @@ pub(super) async fn dispatch_independent_read_batch(
         ended_with_user_visible_output,
         stop_signal,
     })
+}
+
+fn next_read_width(
+    remaining: usize,
+    permits: usize,
+    pressure: claw_core::host_resources::ResourcePressureState,
+) -> usize {
+    if remaining == 0 {
+        return 0;
+    }
+    super::action_batch_contract::pressure_limited_width(
+        bounded_parallel_read_width(remaining, permits),
+        pressure,
+    )
 }
 
 fn bounded_parallel_read_width(batch_len: usize, available_skill_permits: usize) -> usize {

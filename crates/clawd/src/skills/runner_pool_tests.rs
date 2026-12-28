@@ -155,3 +155,52 @@ async fn runner_larger_than_its_reservation_is_not_kept_warm() {
     pool.checkin(underreported, epoch, process);
     assert_eq!(pool.idle_count(), 0);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn periodic_cleanup_reaps_only_expired_idle_workers_without_another_checkout() {
+    use std::time::{Duration, Instant};
+    let pool = WarmRunnerPool::new(true, 2, 0, 60);
+    let epoch = match pool.checkout(&key(1)) {
+        WarmPoolCheckout::Spawn(epoch) => epoch,
+        _ => panic!("expected spawn"),
+    };
+    let spawn = || {
+        let mut command = tokio::process::Command::new("sh");
+        command.args(["-c", "while IFS= read -r line; do :; done"]);
+        super::WarmRunnerProcess::spawn(command).expect("runner")
+    };
+    let old = spawn();
+    let pid = old.id().unwrap() as i32;
+    pool.checkin(key(1), epoch, old);
+    let now = Instant::now();
+    let fresh = spawn();
+    let fresh_id = fresh.id();
+    pool.checkin(key(1), epoch, fresh);
+    {
+        let mut slots = pool.idle.lock().unwrap();
+        let workers = slots.get_mut(&key(1)).unwrap();
+        workers[0].process.last_used = now;
+        workers[1].process.last_used = now + Duration::from_secs(30);
+    }
+    pool.reap_idle_at(now + Duration::from_secs(61));
+    assert_eq!(pool.idle_count(), 1);
+    let mut checked_out = match pool.checkout(&key(1)) {
+        WarmPoolCheckout::Reused(process, token) => {
+            assert_eq!(token, epoch);
+            process
+        }
+        _ => panic!("fresh runner was evicted"),
+    };
+    pool.reap_idle_at(now + Duration::from_secs(180));
+    assert_eq!(checked_out.id(), fresh_id);
+    assert!(checked_out.is_alive());
+    checked_out.kill_and_wait().await;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("expired process should be reaped");
+}

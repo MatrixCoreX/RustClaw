@@ -171,22 +171,21 @@ impl WarmRunnerPool {
             return WarmPoolCheckout::Fallback("warm_pool_low_memory");
         }
         let mut idle = self.idle.lock().unwrap();
+        // A request may only reuse its exact scope and generation. The
+        // periodic sweep handles unrelated scopes without probing every
+        // process on the hot path.
         idle.retain(|candidate, runners| {
-            if candidate.scope_token == key.scope_token && candidate != key {
-                return false;
-            }
-            runners.retain_mut(|runner| {
-                runner.process.last_used.elapsed() <= self.idle_timeout && runner.process.is_alive()
-            });
-            !runners.is_empty()
+            (candidate.scope_token != key.scope_token || candidate == key) && !runners.is_empty()
         });
-        while let Some(runner) = idle.get_mut(key).and_then(Vec::pop) {
-            if runner.process.last_used.elapsed() <= self.idle_timeout {
+        while let Some(mut runner) = idle.get_mut(key).and_then(Vec::pop) {
+            if runner.process.last_used.elapsed() <= self.idle_timeout && runner.process.is_alive()
+            {
                 return WarmPoolCheckout::Reused(
                     runner.process,
                     self.epoch.load(Ordering::Acquire),
                 );
             }
+            schedule_runner_reap(runner.process);
         }
         WarmPoolCheckout::Spawn(self.epoch.load(Ordering::Acquire))
     }
@@ -228,6 +227,35 @@ impl WarmRunnerPool {
             runners.push(IdleRunner { process });
         } else {
             drop(idle);
+            schedule_runner_reap(process);
+        }
+    }
+
+    /// A quiet device should release expired runners even if no later
+    /// request arrives. Never advance the epoch for an ordinary timeout.
+    pub(crate) fn reap_idle_at(&self, now: Instant) {
+        if !self.enabled || self.max_idle_per_scope == 0 {
+            return;
+        }
+        let mut expired = Vec::new();
+        {
+            let mut idle = self.idle.lock().unwrap();
+            idle.retain(|_, runners| {
+                let mut index = 0;
+                while index < runners.len() {
+                    let process = &mut runners[index].process;
+                    if now.saturating_duration_since(process.last_used) > self.idle_timeout
+                        || !process.is_alive()
+                    {
+                        expired.push(runners.swap_remove(index).process);
+                    } else {
+                        index += 1;
+                    }
+                }
+                !runners.is_empty()
+            });
+        }
+        for process in expired {
             schedule_runner_reap(process);
         }
     }

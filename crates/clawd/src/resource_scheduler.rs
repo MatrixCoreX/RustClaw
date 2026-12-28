@@ -1185,6 +1185,11 @@ pub(crate) fn spawn_resource_pressure_monitor(state: crate::AppState) {
                         ResourcePressureState::Constrained | ResourcePressureState::Critical
                     ) {
                         state.skill_rt.runner_pool.invalidate_all();
+                    } else {
+                        state
+                            .skill_rt
+                            .runner_pool
+                            .reap_idle_at(std::time::Instant::now());
                     }
                     let reclaimed_browsers =
                         if status.pressure_state == ResourcePressureState::Critical {

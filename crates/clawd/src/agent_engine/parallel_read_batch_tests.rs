@@ -245,3 +245,29 @@ fn parallel_reads_share_structured_evidence_then_move_private_outputs() {
     assert_eq!(target.output_vars["key"].as_ptr(), variable);
     assert_eq!(target.last_output.unwrap().as_ptr(), output);
 }
+
+#[test]
+fn changing_pressure_between_chunks_never_skips_or_replays_a_read() {
+    use claw_core::host_resources::ResourcePressureState::*;
+    let inputs = [
+        (Normal, 3),
+        (Compact, 6),
+        (Constrained, 5),
+        (Critical, 0),
+        (Normal, 8),
+    ];
+    let mut next = 0;
+    let mut ids = Vec::new();
+    let mut widths = Vec::new();
+    for (pressure, permits) in inputs {
+        let width = next_read_width(13 - next, permits, pressure);
+        widths.push(width);
+        ids.extend(next..next + width);
+        next += width;
+    }
+    assert_eq!(widths, [3, 3, 1, 1, 5]);
+    assert_eq!(ids, (0..13).collect::<Vec<_>>());
+    assert_eq!(next_read_width(0, 4, Normal), 0);
+    assert_eq!(next_read_width(8, 0, Critical), 1);
+    assert_eq!(next_read_width(9, 5, Compact), 3);
+}
