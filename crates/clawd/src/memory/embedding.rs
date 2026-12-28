@@ -85,25 +85,52 @@ impl MemoryEmbeddingProvider for LocalHashEmbeddingProvider {
                 + 'a,
         >,
     > {
-        Box::pin(async move {
-            items
-                .iter()
-                .map(|item| {
-                    let vector = claw_core::retrieval_embedding::embed_local_hash_with_context(
-                        &item.text,
-                        item.purpose,
-                        &item.principal_id,
-                    )
-                    .map_err(|error| provider_error(error.error_code, error.retryable, None, None))?
-                    .vector;
-                    Ok(EmbeddingResponseItem {
-                        request_item_id: item.request_item_id.clone(),
-                        vector,
-                    })
-                })
-                .collect()
-        })
+        Box::pin(embed_local_batch(items, |item| {
+            claw_core::retrieval_embedding::embed_local_hash_with_context(
+                &item.text,
+                item.purpose,
+                &item.principal_id,
+            )
+            .map(|result| result.vector)
+            .map_err(|error| provider_error(error.error_code, error.retryable, None, None))
+        }))
     }
+}
+
+/// One immutable local provider per invocation. Borrow the request keys
+/// and point at prior results instead of retaining a second copy of vectors.
+async fn embed_local_batch(
+    items: &[EmbeddingRequestItem],
+    mut encode: impl FnMut(&EmbeddingRequestItem) -> Result<Vec<f32>, EmbeddingProviderError>,
+) -> Result<Vec<EmbeddingResponseItem>, EmbeddingProviderError> {
+    use claw_core::retrieval_embedding::EmbeddingPurpose;
+    let mut first = std::collections::HashMap::<_, usize>::new();
+    let mut results: Vec<EmbeddingResponseItem> = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        // Let interactive tasks and cancellation run between local encodes.
+        if index != 0 {
+            tokio::task::yield_now().await;
+        }
+        let query = match item.purpose {
+            EmbeddingPurpose::Query => true,
+            EmbeddingPurpose::Document => false,
+        };
+        let key = (item.principal_id.as_str(), query, item.text.as_str());
+        let vector = if items.len() == 1 {
+            encode(item)?
+        } else if let Some(&prior) = first.get(&key) {
+            results[prior].vector.clone()
+        } else {
+            let vector = encode(item)?;
+            first.insert(key, index);
+            vector
+        };
+        results.push(EmbeddingResponseItem {
+            request_item_id: item.request_item_id.clone(),
+            vector,
+        });
+    }
+    Ok(results)
 }
 
 #[derive(Debug, Clone)]

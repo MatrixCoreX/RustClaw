@@ -222,3 +222,49 @@ fn routing_uses_observed_latency_and_places_open_breaker_last() {
     assert_eq!(evaluation.latency_sample_count, 1);
     assert_eq!(evaluation.routing_latency_ms, 50);
 }
+
+#[test]
+fn native_route_accounts_for_tool_schemas_and_only_retries_reducible_input() {
+    use claw_core::model_turn::{
+        ModelMessage, ModelRole, ModelToolChoice, ModelToolDefinition, ModelTurnRequest,
+    };
+    let narrow = provider("small", 1, Some(2048), &["text"], true, 10, Some(0.1));
+    let large = provider("large", 2, Some(128_000), &["text"], true, 100, Some(1.0));
+    let mut hints = ChatRequestHints {
+        requires_native_tools: true,
+        max_tokens: Some(256),
+        ..Default::default()
+    };
+    let mut request = ModelTurnRequest {
+        messages: vec![ModelMessage::text(ModelRole::User, "small turn")],
+        tools: Vec::new(),
+        tool_choice: ModelToolChoice::Auto,
+        response_schema: None,
+        stream: false,
+        metadata: Default::default(),
+    };
+    let run = |providers, request: &ModelTurnRequest, hints: &ChatRequestHints| {
+        route_providers(providers, &serde_json::to_string(request).unwrap(), hints)
+    };
+    let short = run(vec![narrow.clone(), large.clone()], &request, &hints);
+    assert_eq!(short.providers[0].config.name, "small");
+    request.tools.push(ModelToolDefinition {
+        name: "fixture.read".into(),
+        description: "schema ".repeat(4000),
+        input_schema: serde_json::json!({"type":"object"}),
+        strict: true,
+    });
+    let long = run(vec![narrow.clone(), large], &request, &hints);
+    assert_eq!(long.providers.len(), 1);
+    assert_eq!(long.providers[0].config.name, "large");
+    assert!(!long.can_retry_shorter_input(&hints));
+    let pinned = run(vec![narrow.clone()], &request, &hints);
+    assert!(pinned.providers.is_empty());
+    assert!(pinned.can_retry_shorter_input(&hints));
+    hints.minimum_context_window_tokens = Some(4096);
+    assert!(!run(vec![narrow.clone()], &request, &hints).can_retry_shorter_input(&hints));
+    hints.minimum_context_window_tokens = None;
+    hints.required_input_modalities = vec!["image".into()];
+    assert!(!run(vec![narrow], &request, &hints).can_retry_shorter_input(&hints));
+    assert!(!run(vec![], &request, &hints).can_retry_shorter_input(&hints));
+}

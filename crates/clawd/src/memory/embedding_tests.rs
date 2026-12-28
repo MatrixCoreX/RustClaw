@@ -393,3 +393,53 @@ async fn pinned_local_semantic_profile_is_used_by_queue_and_query_then_rolled_ba
     assert!(provider_for_profile(&profile, &defaults).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+async fn local_batch_reuses_only_identical_inputs_within_one_principal_and_purpose() {
+    use claw_core::retrieval_embedding::EmbeddingPurpose::{Document, Query};
+    let items: Vec<_> = [
+        ("a", Document, "记忆"),
+        ("b", Document, "记忆"),
+        ("a", Query, "记忆"),
+        ("a", Document, "memory"),
+        ("a", Document, "记忆"),
+        ("a", Query, "记忆"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (who, purpose, text))| EmbeddingRequestItem {
+        principal_id: who.into(),
+        request_item_id: index.to_string(),
+        text: text.into(),
+        purpose,
+    })
+    .collect();
+    let mut calls = 0;
+    for pass in 1..=2 {
+        let batch = super::embed_local_batch(&items, |_| {
+            calls += 1;
+            Ok(vec![calls as f32])
+        })
+        .await
+        .unwrap();
+        assert_eq!(calls, 4 * pass);
+        assert_eq!(batch[0].vector, batch[4].vector);
+        assert_eq!(batch[2].vector, batch[5].vector);
+        assert_ne!(batch[0].vector, batch[1].vector);
+        assert_ne!(batch[0].vector, batch[2].vector);
+        assert_ne!(batch[0].vector, batch[3].vector);
+        for (index, item) in batch.iter().enumerate() {
+            assert_eq!(item.request_item_id, index.to_string());
+        }
+    }
+    let mut invalid = items;
+    invalid[4].principal_id.clear();
+    assert_eq!(
+        LocalHashEmbeddingProvider
+            .embed_batch(&invalid)
+            .await
+            .unwrap_err()
+            .error_code,
+        "embedding_request_invalid"
+    );
+}

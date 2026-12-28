@@ -615,10 +615,18 @@ pub(super) async fn plan_round_actions(
     )
     .await;
     let native_turn_result = match native_turn_result {
-        Err(error) if error == llm_gateway::CONTEXT_LENGTH_EXCEEDED_ERR => {
-            let (recovery_prompt, recovery_request, recovery_observation) =
+        Err(error)
+            if error == llm_gateway::CONTEXT_LENGTH_EXCEEDED_ERR
+                || error == llm_gateway::NATIVE_INPUT_TOO_LARGE_ERR =>
+        {
+            let (recovery_prompt, recovery_request, mut recovery_observation) =
                 context_length_recovery_request(state, task, &native_request, &native_prompt)
                     .ok_or_else(|| "context_window_capability_missing".to_string())?;
+            if error == llm_gateway::NATIVE_INPUT_TOO_LARGE_ERR {
+                recovery_observation["source"] = json!("host_context_estimate");
+                recovery_observation["reason_code"] =
+                    json!(llm_gateway::NATIVE_INPUT_TOO_LARGE_ERR);
+            }
             loop_state
                 .task_observations
                 .push(recovery_observation.clone());

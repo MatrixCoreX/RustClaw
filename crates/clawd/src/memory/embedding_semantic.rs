@@ -69,20 +69,11 @@ impl MemoryEmbeddingProvider for Provider {
                 + 'a,
         >,
     > {
-        Box::pin(async move {
-            let mut results = Vec::with_capacity(items.len());
-            for item in items {
-                let output = self
-                    .0
-                    .encode(&item.text, item.purpose, &item.principal_id)
-                    .map_err(|e| provider_error(e.error_code, e.retryable, None, None))?;
-                results.push(EmbeddingResponseItem {
-                    request_item_id: item.request_item_id.clone(),
-                    vector: output.vector,
-                });
-                tokio::task::yield_now().await;
-            }
-            Ok(results)
-        })
+        Box::pin(embed_local_batch(items, |item| {
+            self.0
+                .encode(&item.text, item.purpose, &item.principal_id)
+                .map(|result| result.vector)
+                .map_err(|e| provider_error(e.error_code, e.retryable, None, None))
+        }))
     }
 }

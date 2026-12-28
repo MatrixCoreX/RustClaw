@@ -90,17 +90,24 @@ async fn run_native_model_turn_attempt(
         prompt_label,
         &mut hints,
     )?);
-    state.note_task_llm_call_with_label_and_prompt_size(&task.task_id, prompt_label, prompt.len());
-    let logical_call_index = state.task_llm_call_count(&task.task_id);
-    let routing_plan = crate::providers::route_providers(task_providers, prompt, &hints);
+    // Match host admission: the prompt alone omits tool definitions and
+    // response schemas, which can be larger than the conversation itself.
+    let routing_plan = crate::providers::route_providers(task_providers, &serialized_input, &hints);
+    let input_too_large = routing_plan.can_retry_shorter_input(&hints);
+    drop(serialized_input);
     state.note_task_provider_routing_plan_with_label(
         &task.task_id,
         prompt_label,
         routing_plan.evaluations,
     );
+    if input_too_large {
+        return Err(super::NATIVE_INPUT_TOO_LARGE_ERR.to_string());
+    }
     if routing_plan.providers.is_empty() {
         return Err(NO_ELIGIBLE_LLM_PROVIDER_ERR.to_string());
     }
+    state.note_task_llm_call_with_label_and_prompt_size(&task.task_id, prompt_label, prompt.len());
+    let logical_call_index = state.task_llm_call_count(&task.task_id);
 
     touch_llm_task_lease(
         state,

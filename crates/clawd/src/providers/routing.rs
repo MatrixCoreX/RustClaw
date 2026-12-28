@@ -67,6 +67,29 @@ pub(crate) struct LlmProviderRoutingPlan {
     pub(crate) evaluations: Vec<LlmProviderRouteEvaluation>,
 }
 
+impl LlmProviderRoutingPlan {
+    /// Recovery may shrink the input, never relax a modality, required tool,
+    /// output reservation or explicit minimum context window.
+    pub(crate) fn can_retry_shorter_input(&self, hints: &ChatRequestHints) -> bool {
+        self.providers.is_empty()
+            && self.evaluations.iter().any(|candidate| {
+                let [reason] = candidate.exclusion_codes.as_slice() else {
+                    return false;
+                };
+                let Some(capacity) = candidate.context_window_tokens else {
+                    return false;
+                };
+                let output = hints
+                    .max_tokens
+                    .and_then(|n| usize::try_from(n).ok())
+                    .unwrap_or(candidate.output_reserve_tokens);
+                reason == "context_window_insufficient"
+                    && capacity >= hints.minimum_context_window_tokens.unwrap_or(0)
+                    && capacity > output
+            })
+    }
+}
+
 pub(crate) fn route_providers(
     providers: Vec<Arc<LlmProviderRuntime>>,
     prompt: &str,

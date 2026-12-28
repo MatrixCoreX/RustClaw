@@ -230,3 +230,41 @@ async fn mixed_quota_and_temporary_provider_failure_do_not_select_the_fixed_noti
         }
     }
 }
+
+#[tokio::test]
+async fn oversize_native_input_never_contacts_or_charges_the_configured_provider() {
+    let server = server(StatusCode::BAD_REQUEST, HeaderMap::new(), "{}".into()).await;
+    let mut state = crate::AppState::test_default_with_fixture_provider().with_seeded_db_schema();
+    let mut provider = runtime("fixture", "openai_compat", &server.url);
+    Arc::get_mut(&mut provider)
+        .unwrap()
+        .config
+        .context_window_tokens = Some(4096);
+    state.core.llm_providers = vec![provider];
+    let mut job = task(&state, "route-native-size", "fixture");
+    let mut payload: serde_json::Value = serde_json::from_str(&job.payload_json).unwrap();
+    payload["resolved_model_policy"] = json!({"max_output_tokens":1024});
+    job.payload_json = payload.to_string();
+    let mut native = request(false);
+    native
+        .tools
+        .push(claw_core::model_turn::ModelToolDefinition {
+            name: "lookup".into(),
+            description: "schema ".repeat(5000),
+            input_schema: json!({"type":"object"}),
+            strict: true,
+        });
+    let err = crate::llm_gateway::run_native_model_turn_with_fallback(
+        &state,
+        &job,
+        "protocol fixture",
+        "native_action_protocol",
+        &native,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err, crate::llm_gateway::NATIVE_INPUT_TOO_LARGE_ERR);
+    assert_eq!(state.task_llm_call_count(&job.task_id), 0);
+    assert_eq!(server.calls.load(Ordering::SeqCst), 0);
+    assert!(state.task_provider_quota_exhausted(&job.task_id).is_none());
+}
