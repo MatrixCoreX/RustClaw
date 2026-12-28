@@ -177,3 +177,40 @@ async fn measure_isolated_read_state_forks() {
         "child_bytes":per_child,"merge_bytes":per_merge,"elapsed_us":elapsed})
     );
 }
+
+#[test]
+fn measure_checkpoint_refresh_allocations() {
+    let mut runtime = LoopState::new();
+    let text = "item".repeat(1024);
+    for idx in 0..160 {
+        runtime
+            .executed_step_results
+            .push(step(&idx.to_string(), &text));
+        runtime.history_compact.push(text.clone());
+        runtime
+            .task_observations
+            .push(serde_json::json!({"value":text,"index":idx}));
+    }
+    for bound in [false, true] {
+        if bound {
+            runtime.task_checkpoint = Some(serde_json::json!({"boundary_context":{}}));
+        }
+        let before = BYTES.load(Ordering::Relaxed);
+        crate::agent_engine::support::refresh_agent_loop_checkpoint_snapshot(&mut runtime);
+        let bytes = BYTES.load(Ordering::Relaxed) - before;
+        if let Some(checkpoint) = &runtime.task_checkpoint {
+            let saved = &checkpoint["boundary_context"]["agent_loop_resume_state"];
+            assert_eq!(
+                saved["executed_step_results"].as_array().unwrap().len(),
+                128
+            );
+            assert_eq!(saved["task_observations"][0]["index"], 32);
+            assert_eq!(saved["task_observations"][127]["index"], 159);
+        }
+        assert_eq!(runtime.task_checkpoint.is_some(), bound);
+        println!(
+            "CHECKPOINT_SAMPLE {}",
+            serde_json::json!({"bound":bound,"bytes":bytes})
+        );
+    }
+}

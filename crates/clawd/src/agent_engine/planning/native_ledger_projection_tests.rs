@@ -123,3 +123,25 @@ fn repair_reuses_only_an_identical_bound_tool_schema_and_preserves_other_evidenc
         &ModelMessage::text(ModelRole::User, compact.as_ref())
     );
 }
+
+#[test]
+fn measure_repeated_attempt_excerpts() {
+    let output = "multilingual 测量 ".repeat(128);
+    let rows: Vec<_> = (1..=6)
+        .map(|i| {
+            json!({
+                "attempt_id":format!("a{i}"),"action_ref":"fixture.read",
+                "args_fingerprint":"fp","observed_output":output,"status":"ok"
+            })
+        })
+        .collect();
+    let ledger = serde_json::to_string(&rows).unwrap();
+    let view = project(&ledger, "different final result");
+    let projected: Vec<Value> = serde_json::from_str(&view).unwrap();
+    assert_eq!(projected.len(), rows.len());
+    assert_eq!(projected[0], rows[0]);
+    println!(
+        "LEDGER_SAMPLE {}",
+        json!({"canonical_bytes":ledger.len(),"view_bytes":view.len()})
+    );
+}

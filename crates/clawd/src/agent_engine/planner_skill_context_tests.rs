@@ -758,3 +758,39 @@ fn action_scoped_playbook_keeps_other_capabilities_discoverable() {
     assert!(context.quick_index_text.contains("filesystem.write_file"));
     assert!(context.playbook_text.contains("## Boundaries"));
 }
+
+fn multi_round_fixture() -> super::super::LoopState {
+    let mut runtime = loop_state_with_plan(plan_with_step(
+        "call_capability",
+        "filesystem.list_entries",
+        json!({"path":"."}),
+    ));
+    for (name, args) in [
+        ("system.runtime_status", json!({"kind":"current_time"})),
+        ("task_control.list", json!({"action":"list"})),
+    ] {
+        let mut trace = runtime.round_traces[0].clone();
+        trace.round_no = runtime.round_no;
+        trace.plan_result = Some(plan_with_step("call_capability", name, args));
+        runtime.round_traces.push(trace);
+        runtime.round_no += 1;
+    }
+    runtime
+}
+
+#[test]
+fn measure_multi_round_playbook_disclosure() {
+    let state = state();
+    let context = build_planner_skill_context(&state, &task(), &multi_round_fixture());
+    assert!(context.selected_skills.iter().any(|s| s == "task_control"));
+    assert!(context.quick_index_text.contains("filesystem.list_entries"));
+    println!(
+        "PLAYBOOK_SAMPLE {}",
+        json!({
+            "chars": context.text.chars().count(),
+            "playbook_chars": context.playbook_chars,
+            "index_chars": context.quick_index_chars,
+            "skills": context.selected_skills,
+        })
+    );
+}
