@@ -4,24 +4,23 @@ use sha2::{Digest, Sha256};
 
 use crate::{AppState, ClaimedTask};
 
-pub(super) fn context_length_recovery_request(
+pub(super) fn apply_context_length_recovery(
     state: &AppState,
     task: &ClaimedTask,
-    request: &ModelTurnRequest,
-    original_prompt: &str,
+    request: &mut ModelTurnRequest,
+    original_prompt: &mut String,
     rejection: &str,
-) -> Result<(String, ModelTurnRequest, Value), String> {
+) -> Result<Value, String> {
     let policy = crate::task_context_builder::ContextWindowPolicy::for_task(state, task)
         .ok_or_else(|| "context_window_capability_missing".to_string())?;
-    build_context_length_recovery_request(&policy, request, original_prompt)
-        .ok_or_else(|| rejection.to_owned())
+    apply_recovery_for_policy(&policy, request, original_prompt).ok_or_else(|| rejection.to_owned())
 }
 
-fn build_context_length_recovery_request(
+fn apply_recovery_for_policy(
     policy: &crate::task_context_builder::ContextWindowPolicy,
-    request: &ModelTurnRequest,
-    original_prompt: &str,
-) -> Option<(String, ModelTurnRequest, Value)> {
+    request: &mut ModelTurnRequest,
+    original_prompt: &mut String,
+) -> Option<Value> {
     let request_json = serde_json::to_string(request).unwrap_or_default();
     let original_tokens =
         crate::token_estimator::estimate_generic_tokens(&request_json).provider_tokens;
@@ -119,7 +118,11 @@ fn build_context_length_recovery_request(
         "completed_side_effect_replay": false,
         "canonical_task_events_preserved": true,
     });
-    Some((recovery_prompt, recovery_request, observation))
+    // Subsequent protocol repairs must use the same bounded request. Replace
+    // both representations only after a smaller recovery has been verified.
+    *request = recovery_request;
+    *original_prompt = recovery_prompt;
+    Some(observation)
 }
 
 pub(super) fn compact_text_to_token_budget(text: &str, token_budget: usize) -> String {

@@ -25,7 +25,7 @@ use crate::{llm_gateway, AgentAction, AppState, ClaimedTask, PlanKind, PlanResul
 use crate::capability_map::loader_contract::tool_definition as native_capability_loader_tool_definition;
 #[path = "planning/context_length_recovery.rs"]
 mod context_length_recovery;
-use context_length_recovery::{compact_text_to_token_budget, context_length_recovery_request};
+use context_length_recovery::{apply_context_length_recovery, compact_text_to_token_budget};
 #[path = "planning/child_native_argument_fields.rs"]
 mod child_native_argument_fields;
 #[path = "planning/execution_brief.rs"]
@@ -508,7 +508,7 @@ pub(super) async fn plan_round_actions(
             },
         ],
     );
-    let native_prompt = format!("{native_system_prompt}\n\n{native_user_prompt}");
+    let mut native_prompt = format!("{native_system_prompt}\n\n{native_user_prompt}");
     let native_prompt_source = format!("{}+{}", native_protocol.source, native_turn_context.source);
     info!(
         "plan_llm_request task_id={} round={} planner_mode=native_tools prompt_chars={} tool_spec_chars={} skill_context_chars={} skill_context_mode={} selected_skills={} quick_index_chars={} playbook_chars={} recent_replies_chars={} user_request={}",
@@ -619,14 +619,13 @@ pub(super) async fn plan_round_actions(
             if error == llm_gateway::CONTEXT_LENGTH_EXCEEDED_ERR
                 || error == llm_gateway::NATIVE_INPUT_TOO_LARGE_ERR =>
         {
-            let (recovery_prompt, recovery_request, mut recovery_observation) =
-                context_length_recovery_request(
-                    state,
-                    task,
-                    &native_request,
-                    &native_prompt,
-                    &error,
-                )?;
+            let mut recovery_observation = apply_context_length_recovery(
+                state,
+                task,
+                &mut native_request,
+                &mut native_prompt,
+                &error,
+            )?;
             if error == llm_gateway::NATIVE_INPUT_TOO_LARGE_ERR {
                 recovery_observation["source"] = json!("host_context_estimate");
                 recovery_observation["reason_code"] =
@@ -644,9 +643,9 @@ pub(super) async fn plan_round_actions(
             llm_gateway::run_native_model_turn_with_fallback(
                 state,
                 task,
-                &recovery_prompt,
+                &native_prompt,
                 &format!("{native_prompt_source}+context_length_recovery_v1"),
-                &recovery_request,
+                &native_request,
             )
             .await
         }

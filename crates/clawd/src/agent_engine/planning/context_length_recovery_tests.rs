@@ -37,9 +37,10 @@ fn preserves_authoritative_context_and_tool_catalog() {
         metadata: BTreeMap::new(),
     };
 
-    let (prompt, recovered, observation) =
-        build_context_length_recovery_request(&policy, &request, "original prompt")
-            .expect("long dynamic context has a smaller recovery request");
+    let mut prompt = "original prompt".to_owned();
+    let mut recovered = request.clone();
+    let observation = apply_recovery_for_policy(&policy, &mut recovered, &mut prompt)
+        .expect("long dynamic context has a smaller recovery request");
 
     assert_eq!(recovered.messages[0], system);
     assert_eq!(recovered.tools, request.tools);
@@ -55,6 +56,15 @@ fn preserves_authoritative_context_and_tool_catalog() {
     assert_eq!(observation["tool_catalog_preserved"], true);
     assert_eq!(observation["completed_side_effect_replay"], false);
     assert!(observation.get("original_prompt").is_none());
+
+    let repair = super::super::native_contract_retry_request(
+        &recovered,
+        r#"{"protocol_observation":{"error_code":"native_plan_tool_unknown"}}"#,
+    );
+    assert_eq!(repair.messages.len(), recovered.messages.len() + 1);
+    assert!(repair.messages.starts_with(&recovered.messages));
+    assert_eq!(repair.metadata["context_length_recovery_attempt"], 1);
+    assert_ne!(repair.messages[1], request.messages[1]);
 }
 
 #[test]
@@ -82,7 +92,13 @@ fn protected_tool_catalog_alone_cannot_trigger_an_identical_retry() {
         stream: false,
         metadata: BTreeMap::new(),
     };
-    assert!(build_context_length_recovery_request(&policy, &request, "short").is_none());
+    let mut active = request.clone();
+    let mut prompt = "short".to_owned();
+    assert!(apply_recovery_for_policy(&policy, &mut active, &mut prompt).is_none());
+    assert_eq!(prompt, "short");
+    assert_eq!(active.messages, request.messages);
+    assert_eq!(active.metadata, request.metadata);
+    assert_eq!(active.tools, request.tools);
 }
 
 #[test]
