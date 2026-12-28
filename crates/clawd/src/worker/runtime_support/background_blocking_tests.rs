@@ -29,6 +29,9 @@ async fn observe_database_wait(stage: &str) {
     let (outcome, timer_delay) = tokio::join!(
         async {
             match stage {
+                "conversation_delivery" => conversation_reply_delivery_once(&state)
+                    .await
+                    .map(|work| assert!(!work)),
                 "cleanup" => cleanup_tick(state).await,
                 "schedule" => schedule_tick(state).await,
                 "task_heartbeat" => task_heartbeat_tick(state, "absent".into(), 0)
@@ -52,6 +55,11 @@ async fn observe_database_wait(stage: &str) {
         timer_delay < Duration::from_millis(400),
         "{stage}: {timer_delay:?}"
     );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn conversation_delivery_pool_wait_keeps_async_runtime_responsive() {
+    observe_database_wait("conversation_delivery").await;
 }
 
 #[tokio::test(flavor = "current_thread")]

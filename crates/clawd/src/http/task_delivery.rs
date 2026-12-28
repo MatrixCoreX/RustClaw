@@ -323,8 +323,14 @@ pub(crate) async fn deliver_loaded_conversation_reply(
     state: &AppState,
     item: &crate::repo::conversation_reply_items::ConversationReplyItem,
 ) -> anyhow::Result<crate::delivery_service::ChannelDeliveryServiceResult> {
-    let record = crate::repo::get_task_delivery_record(state, &item.task_id)?
-        .ok_or_else(|| anyhow::anyhow!("task_not_found"))?;
+    let task_id = item.task_id.clone();
+    let worker = state.clone();
+    let record = crate::worker::runtime_support::run_blocking_tick(
+        "conversation_delivery_record",
+        move || crate::repo::get_task_delivery_record(&worker, &task_id),
+    )
+    .await?
+    .ok_or_else(|| anyhow::anyhow!("task_not_found"))?;
     if record.task.channel == "ui" {
         anyhow::bail!("task_channel_delivery_not_supported");
     }

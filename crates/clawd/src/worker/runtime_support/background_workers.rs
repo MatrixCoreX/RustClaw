@@ -295,92 +295,93 @@ pub(crate) fn spawn_conversation_reply_delivery_worker(state: AppState) {
 }
 
 async fn conversation_reply_delivery_once(state: &AppState) -> anyhow::Result<bool> {
-    if repo::reconcile_cancelled_task_settlements(state, 64)? > 0 {
-        return Ok(true);
-    }
-    let Some(claim) = repo::claim_due_conversation_reply_delivery(
-        &state.core.db,
-        now_ts_u64(),
-        CHANNEL_TERMINAL_DELIVERY_LEASE_SECONDS,
-    )?
-    else {
-        return Ok(false);
-    };
-    if channel_terminal_delivery_retry_budget_exhausted(claim.attempt_count) {
-        repo::finish_conversation_reply_delivery(
+    use std::ops::ControlFlow::{Break, Continue};
+
+    // Cancellation settlement, claims and SQLite reads may wait for a pool
+    // connection. Release it before awaiting any channel operation.
+    let worker = state.clone();
+    let ready = run_blocking_tick("conversation_delivery_claim", move || {
+        let state = &worker;
+        if repo::reconcile_cancelled_task_settlements(state, 64)? > 0 {
+            return Ok(Break(true));
+        }
+        let Some(claim) = repo::claim_due_conversation_reply_delivery(
             &state.core.db,
-            &claim,
-            false,
-            None,
-            Some("channel_delivery_retry_budget_exhausted"),
             now_ts_u64(),
-        )?;
-        return Ok(true);
-    }
-    let Some(item) = repo::get_conversation_reply_item(&state.core.db, &claim.reply_id)? else {
-        repo::finish_conversation_reply_delivery(
-            &state.core.db,
-            &claim,
-            false,
-            None,
-            Some("conversation_reply_not_found"),
-            now_ts_u64(),
-        )?;
-        return Ok(true);
-    };
-    match crate::http::task_delivery::deliver_loaded_conversation_reply(state, &item).await {
-        Ok(response) if response.accepted() => repo::finish_conversation_reply_delivery(
-            &state.core.db,
-            &claim,
-            true,
-            None,
-            None,
-            now_ts_u64(),
-        )?,
-        Ok(response) if !response.retryable => repo::finish_conversation_reply_delivery(
-            &state.core.db,
-            &claim,
-            false,
-            None,
-            response.error_code.as_deref(),
-            now_ts_u64(),
-        )?,
-        Ok(response) => repo::finish_conversation_reply_delivery(
-            &state.core.db,
-            &claim,
-            false,
-            Some(channel_terminal_delivery_retry_delay(
-                5,
-                claim.attempt_count,
-            )),
-            response.error_code.as_deref(),
-            now_ts_u64(),
-        )?,
-        Err(error) => {
-            let error_code = error.to_string();
-            let retry_after = (!matches!(
-                error_code.as_str(),
-                "channel_delivery_authorization_revoked"
-                    | "channel_delivery_owner_missing"
-                    | "channel_delivery_owner_mismatch"
-                    | "channel_delivery_ingress_missing"
-                    | "channel_delivery_ingress_invalid"
-                    | "channel_delivery_scope_mismatch"
-                    | "channel_delivery_reply_target_missing"
-                    | "channel_delivery_reply_target_mismatch"
-                    | "task_not_found"
-            ))
-            .then(|| channel_terminal_delivery_retry_delay(1, claim.attempt_count));
+            CHANNEL_TERMINAL_DELIVERY_LEASE_SECONDS,
+        )?
+        else {
+            return Ok(Break(false));
+        };
+        if channel_terminal_delivery_retry_budget_exhausted(claim.attempt_count) {
             repo::finish_conversation_reply_delivery(
                 &state.core.db,
                 &claim,
                 false,
-                retry_after,
-                Some(&error_code),
+                None,
+                Some("channel_delivery_retry_budget_exhausted"),
                 now_ts_u64(),
             )?;
+            return Ok(Break(true));
         }
-    }
+        let Some(item) = repo::get_conversation_reply_item(&state.core.db, &claim.reply_id)? else {
+            repo::finish_conversation_reply_delivery(
+                &state.core.db,
+                &claim,
+                false,
+                None,
+                Some("conversation_reply_not_found"),
+                now_ts_u64(),
+            )?;
+            return Ok(Break(true));
+        };
+        Ok(Continue((claim, item)))
+    })
+    .await?;
+    let (claim, item) = match ready {
+        Break(did_work) => return Ok(did_work),
+        Continue(ready) => ready,
+    };
+    let (accepted, retry_after, error_code) =
+        match crate::http::task_delivery::deliver_loaded_conversation_reply(state, &item).await {
+            Ok(response) if response.accepted() => (true, None, None),
+            Ok(response) => (
+                false,
+                response
+                    .retryable
+                    .then(|| channel_terminal_delivery_retry_delay(5, claim.attempt_count)),
+                response.error_code,
+            ),
+            Err(error) => {
+                let error_code = error.to_string();
+                let retry_after = (!matches!(
+                    error_code.as_str(),
+                    "channel_delivery_authorization_revoked"
+                        | "channel_delivery_owner_missing"
+                        | "channel_delivery_owner_mismatch"
+                        | "channel_delivery_ingress_missing"
+                        | "channel_delivery_ingress_invalid"
+                        | "channel_delivery_scope_mismatch"
+                        | "channel_delivery_reply_target_missing"
+                        | "channel_delivery_reply_target_mismatch"
+                        | "task_not_found"
+                ))
+                .then(|| channel_terminal_delivery_retry_delay(1, claim.attempt_count));
+                (false, retry_after, Some(error_code))
+            }
+        };
+    let pool = state.core.db.clone();
+    run_blocking_tick("conversation_delivery_finish", move || {
+        repo::finish_conversation_reply_delivery(
+            &pool,
+            &claim,
+            accepted,
+            retry_after,
+            error_code.as_deref(),
+            now_ts_u64(),
+        )
+    })
+    .await?;
     Ok(true)
 }
 
