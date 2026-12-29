@@ -294,3 +294,78 @@ async fn text_and_native_gateways_preserve_waiting_when_every_circuit_is_unavail
         }
     }
 }
+
+fn throttled(seconds: u64) -> super::super::client::ProviderError {
+    let mut error = super::super::client::ProviderError::rate_limited_with_response(
+        "fixture".into(),
+        serde_json::Value::Null,
+        String::new(),
+        None,
+    );
+    error.retry_after_seconds = Some(seconds);
+    error
+}
+
+#[test]
+fn retry_after_respects_concurrent_replies_and_releases_a_single_trial() {
+    let breaker = CircuitBreaker::new();
+    let first = breaker.before_attempt();
+    let later = breaker.before_attempt();
+    let stale_success = breaker.before_attempt();
+    let shorter = breaker.before_attempt();
+    let stale_after_trial = breaker.before_attempt();
+    first.note_error(&throttled(30));
+    assert_eq!(breaker.snapshot().current_cooldown_ms, 30_000);
+    later.note_error(&throttled(120));
+    stale_success.note_success();
+    shorter.note_error(&throttled(5));
+    let status = breaker.snapshot();
+    assert_eq!(status.state, "open");
+    assert_eq!(status.current_cooldown_ms, 120_000);
+    assert_eq!(status.consecutive_failures, 0);
+    assert!(matches!(
+        breaker.before_attempt().decision,
+        AttemptDecision::SkipCooldown { .. }
+    ));
+    breaker.inner.lock().unwrap().opened_at = Some(Instant::now() - Duration::from_secs(121));
+    let trial = breaker.before_attempt();
+    assert_eq!(trial.decision, AttemptDecision::AllowTrial);
+    assert!(matches!(
+        breaker.before_attempt().decision,
+        AttemptDecision::SkipTrialInFlight { .. }
+    ));
+    trial.note_success();
+    stale_after_trial.note_error(&throttled(3600));
+    assert_eq!(breaker.snapshot().state, "closed");
+    assert_eq!(breaker.snapshot().current_cooldown_ms, INITIAL_COOLDOWN_MS);
+    assert_eq!(breaker.before_attempt().decision, AttemptDecision::Allow);
+}
+
+#[test]
+fn explicit_defer_does_not_weaken_local_failure_backoff_or_reclassify_quota() {
+    use super::super::client::ProviderError;
+    let breaker = CircuitBreaker::new();
+    let mut quota = ProviderError::quota_exhausted_with_response(
+        "fixture".into(),
+        serde_json::Value::Null,
+        String::new(),
+        None,
+    );
+    quota.retry_after_seconds = Some(45);
+    breaker.before_attempt().note_error(&quota);
+    breaker.before_attempt().note_error(&throttled(0));
+    assert_eq!(breaker.snapshot().state, "closed");
+    for _ in 0..FAILURE_THRESHOLD - 1 {
+        breaker.before_attempt().note_failure();
+    }
+    let mut temporary = ProviderError::retryable_with_response(
+        "fixture".into(),
+        serde_json::Value::Null,
+        String::new(),
+        None,
+    );
+    temporary.retry_after_seconds = Some(4);
+    breaker.before_attempt().note_error(&temporary);
+    assert_eq!(breaker.snapshot().current_cooldown_ms, INITIAL_COOLDOWN_MS);
+    assert_eq!(breaker.snapshot().consecutive_failures, FAILURE_THRESHOLD);
+}

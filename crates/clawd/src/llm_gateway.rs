@@ -435,9 +435,6 @@ pub(crate) async fn run_with_provider_resource(
     let mut last_error = "unknown llm error".to_string();
     let mut attempted_provider_count = 0_u64;
     let mut context_length_error_count = 0_u64;
-    let mut quota_error_count = 0_u64;
-    let mut quota_provider = None;
-    let mut recoverable_provider_blocker: Option<TaskProviderBlocker> = None;
     let conversation_interrupt = state.worker.model_turn_interrupt_token(&task.task_id);
 
     for provider in &providers {
@@ -647,10 +644,6 @@ pub(crate) async fn run_with_provider_resource(
                     return Err(err.message);
                 }
                 crate::runtime::provider_diagnostics::record(err.kind, err.retryable);
-                if err.kind == ProviderErrorKind::QuotaExhausted {
-                    quota_error_count = quota_error_count.saturating_add(1);
-                    quota_provider = Some(provider.config.name.clone());
-                }
                 if err.kind == ProviderErrorKind::ContextLengthExceeded {
                     context_length_error_count = context_length_error_count.saturating_add(1);
                 }
@@ -662,20 +655,7 @@ pub(crate) async fn run_with_provider_resource(
                     "provider_error",
                 );
                 let error_kind = err.observability_kind();
-                if let Some(retry_after_seconds) = err.background_wait_seconds() {
-                    let message_key = match err.kind {
-                        ProviderErrorKind::QuotaExhausted => "provider.quota_exhausted",
-                        ProviderErrorKind::RateLimited => "provider.rate_limited",
-                        _ => "provider.temporarily_unavailable",
-                    };
-                    recoverable_provider_blocker = Some(TaskProviderBlocker {
-                        provider: provider.config.name.clone(),
-                        status_code: error_kind.to_string(),
-                        retry_after_seconds,
-                        external_provider_blocked: true,
-                        message_key: message_key.to_string(),
-                    });
-                }
+                call.record_failure(provider, &provider_name, breaker_attempt, &err);
                 state.note_task_provider_attempts_with_label(
                     &task.task_id,
                     prompt_label,
@@ -683,20 +663,6 @@ pub(crate) async fn run_with_provider_resource(
                     err.retryable_error_count,
                     None,
                     Some(error_kind),
-                );
-                if err.should_trip_breaker() {
-                    breaker_attempt.note_failure();
-                } else if err.should_reset_breaker() {
-                    // breaker 只跟踪 provider 基础设施健康。当前这次调用已经拿到了
-                    // 有效 provider 响应（哪怕业务上是 4xx/429/blocked），说明
-                    // 上游链路已恢复，不应继续维持 Open/HalfOpen。
-                    breaker_attempt.note_success();
-                }
-                state.note_task_provider_breaker_snapshot_with_label(
-                    &task.task_id,
-                    prompt_label,
-                    &provider_name,
-                    provider.breaker.snapshot(),
                 );
                 last_error =
                     format!("provider={provider_name} error_kind={error_kind} failed: {err}");
@@ -782,14 +748,12 @@ pub(crate) async fn run_with_provider_resource(
             "call_failed",
         );
     }
+    call.finish_failure(attempted_provider_count);
     let skipped_providers = &call.skipped;
     if attempted_provider_count == 0 && !skipped_providers.is_empty() {
         // 全员被 breaker 拦下，所有 provider 当前都在 cooldown。
         // 这种情况要给一个**明确的可识别错误**，让上游日志/指标里能看见
         // "短时间集中失败"信号，而不是含糊的 "unknown llm error"。
-        if let Some(blocker) = provider_circuit_wait_blocker(skipped_providers) {
-            state.note_task_provider_blocker(&task.task_id, blocker);
-        }
         let detail = skipped_providers
             .iter()
             .map(|(provider, remaining_ms)| format!("{provider}(cooldown_ms={remaining_ms})"))
@@ -812,15 +776,8 @@ pub(crate) async fn run_with_provider_resource(
     if attempted_provider_count > 0 && context_length_error_count == attempted_provider_count {
         return Err(CONTEXT_LENGTH_EXCEEDED_ERR.to_string());
     }
-    if attempted_provider_count > 0 && quota_error_count == attempted_provider_count {
-        if skipped_providers.is_empty() {
-            state.note_task_provider_quota_exhausted(&task.task_id, quota_provider.unwrap());
-            return Err(PROVIDER_QUOTA_TERMINATED.to_string());
-        }
-        recoverable_provider_blocker = provider_circuit_wait_blocker(skipped_providers);
-    }
-    if let Some(blocker) = recoverable_provider_blocker {
-        state.note_task_provider_blocker(&task.task_id, blocker);
+    if state.task_provider_quota_exhausted(&task.task_id).is_some() {
+        return Err(PROVIDER_QUOTA_TERMINATED.to_string());
     }
     Err(last_error)
 }

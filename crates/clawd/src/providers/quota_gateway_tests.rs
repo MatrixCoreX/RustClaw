@@ -341,3 +341,58 @@ async fn incompatible_plain_request_does_not_consume_a_logical_call() {
     assert_eq!(metrics.provider_route_evaluations.len(), 1);
     assert!(!metrics.provider_route_evaluations[0].eligible);
 }
+
+#[tokio::test]
+async fn earlier_provider_wait_survives_fallback_and_next_turn_uses_only_a_ready_route() {
+    for native in [false, true] {
+        for reverse in [false, true] {
+            let mut headers = HeaderMap::new();
+            headers.insert("retry-after", "30".parse().unwrap());
+            let limited = server(StatusCode::TOO_MANY_REQUESTS, headers.clone(),
+                json!({"error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"fixture"}}).to_string()).await;
+            headers.insert("retry-after", "120".parse().unwrap());
+            let busy = server(
+                StatusCode::SERVICE_UNAVAILABLE,
+                headers,
+                json!({"error":{"type":"server_error","message":"fixture"}}).to_string(),
+            )
+            .await;
+            let mut state =
+                crate::AppState::test_default_with_fixture_provider().with_seeded_db_schema();
+            let mut short = runtime("vendor-minimax", "openai_compat", &limited.url);
+            let mut long = runtime("fixture-busy", "openai_compat", &busy.url);
+            Arc::get_mut(&mut short).unwrap().config.priority = if reverse { 2 } else { 1 };
+            Arc::get_mut(&mut long).unwrap().config.priority = if reverse { 1 } else { 2 };
+            state.core.llm_providers = vec![short, long];
+            let job = task(&state, "wait-and-fallback", "fixture");
+            assert!(call(&state, &job, native).await.is_err());
+            let blocked = state.task_provider_blocker(&job.task_id).unwrap();
+            assert_eq!(blocked.status_code, "rate_limited");
+            assert_eq!(blocked.retry_after_seconds, 30);
+            assert_eq!(state.task_llm_call_count(&job.task_id), 1);
+            // Both APIs share a cooldown for the same runtime and credentials.
+            assert!(call(&state, &job, !native).await.is_err());
+            assert_eq!(state.task_llm_call_count(&job.task_id), 1);
+            assert_eq!(
+                state
+                    .task_provider_blocker(&job.task_id)
+                    .unwrap()
+                    .status_code,
+                "provider_circuit_open"
+            );
+            let success = server(StatusCode::OK, HeaderMap::new(), json!({
+                "choices":[{"message":{"role":"assistant","content":"fixture-success"},"finish_reason":"stop"}]
+            }).to_string()).await;
+            state
+                .core
+                .llm_providers
+                .push(runtime("fixture-ready", "openai_compat", &success.url));
+            assert!(call(&state, &job, native).await.is_ok());
+            assert!(state.task_provider_blocker(&job.task_id).is_none());
+            assert_eq!(state.task_llm_call_count(&job.task_id), 2);
+            assert_eq!(limited.calls.load(Ordering::SeqCst), 1);
+            assert_eq!(busy.calls.load(Ordering::SeqCst), 1);
+            assert_eq!(success.calls.load(Ordering::SeqCst), 1);
+        }
+    }
+}

@@ -23,7 +23,9 @@
 //!   `breaker_disabled: bool` 字段即可。
 
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+#[cfg(test)]
+use std::time::Duration;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -71,6 +73,24 @@ struct Inner {
     current_cooldown_ms: u64,
     /// Open 状态进入时刻；HalfOpen / Closed 时为 None。
     opened_at: Option<Instant>,
+    /// Effective delay for this open period only. Never use a server hint
+    /// to seed the exponential backoff for a later transport failure.
+    requested_delay_ms: Option<u64>,
+}
+
+impl Inner {
+    fn cooldown_ms(&self) -> u64 {
+        self.requested_delay_ms.unwrap_or(self.current_cooldown_ms)
+    }
+
+    fn remaining_ms(&self, now: Instant) -> u64 {
+        let Some(opened) = self.opened_at else {
+            return 0;
+        };
+        let elapsed = now.saturating_duration_since(opened).as_millis();
+        self.cooldown_ms()
+            .saturating_sub(u64::try_from(elapsed).unwrap_or(u64::MAX))
+    }
 }
 
 #[derive(Debug)]
@@ -105,13 +125,35 @@ pub(crate) struct CircuitAttempt<'a> {
 impl CircuitAttempt<'_> {
     pub(crate) fn note_success(mut self) {
         if let Some(generation) = self.generation.take() {
-            self.breaker.finish_attempt(generation, true);
+            self.breaker.finish_attempt(generation, true, None);
+        }
+    }
+
+    pub(crate) fn note_error(mut self, error: &super::client::ProviderError) {
+        use super::client::ProviderErrorKind;
+        // Only provider-scoped throttling and temporary service failures
+        // may defer future attempts. Quota and invalid input stay task-local.
+        let wait_ms = match error.kind {
+            ProviderErrorKind::RateLimited | ProviderErrorKind::ProviderRetryableResponse => error
+                .retry_after_seconds
+                .filter(|&s| s > 0)
+                .map(|s| s.saturating_mul(1000)),
+            _ => None,
+        };
+        if let (Some(wait_ms), Some(generation)) = (wait_ms, self.generation) {
+            self.generation = None;
+            self.breaker
+                .finish_attempt(generation, !error.should_trip_breaker(), Some(wait_ms));
+        } else if error.should_trip_breaker() {
+            self.note_failure();
+        } else if error.should_reset_breaker() {
+            self.note_success();
         }
     }
 
     pub(crate) fn note_failure(mut self) {
         if let Some(generation) = self.generation.take() {
-            self.breaker.finish_attempt(generation, false);
+            self.breaker.finish_attempt(generation, false, None);
         }
     }
 }
@@ -145,6 +187,7 @@ impl CircuitBreaker {
                 consecutive_failures: 0,
                 current_cooldown_ms: INITIAL_COOLDOWN_MS,
                 opened_at: None,
+                requested_delay_ms: None,
             }),
         }
     }
@@ -160,18 +203,14 @@ impl CircuitBreaker {
                 retry_after_ms: TRIAL_RECHECK_MS,
             },
             State::Open => {
-                let cooldown = Duration::from_millis(inner.current_cooldown_ms);
-                let elapsed = inner
-                    .opened_at
-                    .map(|t| now.saturating_duration_since(t))
-                    .unwrap_or(cooldown);
-                if elapsed >= cooldown {
+                let remaining_ms = inner.remaining_ms(now);
+                if remaining_ms == 0 {
+                    inner.requested_delay_ms = None;
                     inner.state = State::HalfOpen;
                     inner.generation = inner.generation.wrapping_add(1);
                     inner.opened_at = None;
                     AttemptDecision::AllowTrial
                 } else {
-                    let remaining_ms = (cooldown - elapsed).as_millis() as u64;
                     AttemptDecision::SkipCooldown { remaining_ms }
                 }
             }
@@ -188,57 +227,61 @@ impl CircuitBreaker {
     }
 
     /// Apply only the current generation's completed attempt, never a late predecessor.
-    fn finish_attempt(&self, generation: u64, success: bool) {
+    fn finish_attempt(&self, generation: u64, healthy: bool, wait_ms: Option<u64>) {
         let mut inner = self.inner.lock().expect("circuit breaker mutex poisoned");
+        let now = Instant::now();
         if inner.generation != generation {
+            // Concurrent replies from the generation that just opened this
+            // circuit can extend its wait, never shorten or reopen a trial.
+            if let Some(delay) = wait_ms {
+                if inner.state == State::Open
+                    && inner.generation == generation.wrapping_add(1)
+                    && delay > inner.remaining_ms(now)
+                {
+                    inner.requested_delay_ms = Some(delay);
+                    inner.opened_at = Some(now);
+                }
+            }
             return;
         }
-        if success {
-            if inner.state == State::HalfOpen {
+        let was_trial = inner.state == State::HalfOpen;
+        if healthy {
+            inner.consecutive_failures = 0;
+            inner.current_cooldown_ms = INITIAL_COOLDOWN_MS;
+        } else {
+            inner.consecutive_failures = inner.consecutive_failures.saturating_add(1);
+        }
+        let trip = !healthy && (was_trial || inner.consecutive_failures >= FAILURE_THRESHOLD);
+        if !trip && wait_ms.is_none() {
+            if was_trial {
                 inner.generation = inner.generation.wrapping_add(1);
             }
             inner.state = State::Closed;
-            inner.consecutive_failures = 0;
-            inner.current_cooldown_ms = INITIAL_COOLDOWN_MS;
             inner.opened_at = None;
             return;
         }
-        inner.consecutive_failures = inner.consecutive_failures.saturating_add(1);
-        let was_half_open = inner.state == State::HalfOpen;
-        let should_open = was_half_open || inner.consecutive_failures >= FAILURE_THRESHOLD;
-        if should_open {
-            if was_half_open {
-                inner.current_cooldown_ms =
-                    (inner.current_cooldown_ms.saturating_mul(2)).min(MAX_COOLDOWN_MS);
-            } else if inner.state == State::Closed {
-                // 首次 Closed → Open，使用初始 cooldown。
-                inner.current_cooldown_ms = INITIAL_COOLDOWN_MS;
-            }
-            inner.state = State::Open;
-            inner.generation = inner.generation.wrapping_add(1);
-            inner.opened_at = Some(Instant::now());
+        if trip && was_trial {
+            inner.current_cooldown_ms = inner
+                .current_cooldown_ms
+                .saturating_mul(2)
+                .min(MAX_COOLDOWN_MS);
         }
+        let floor = if trip { inner.current_cooldown_ms } else { 0 };
+        inner.requested_delay_ms = wait_ms.map(|delay| delay.max(floor));
+        inner.state = State::Open;
+        inner.generation = inner.generation.wrapping_add(1);
+        inner.opened_at = Some(now);
     }
 
     /// Machine-only runtime snapshot for task telemetry and tests.
     pub(crate) fn snapshot(&self) -> CircuitBreakerSnapshot {
         let now = Instant::now();
         let inner = self.inner.lock().unwrap();
-        let remaining_cooldown_ms = if inner.state == State::Open {
-            let cooldown = Duration::from_millis(inner.current_cooldown_ms);
-            let elapsed = inner
-                .opened_at
-                .map(|opened_at| now.saturating_duration_since(opened_at))
-                .unwrap_or(cooldown);
-            cooldown.saturating_sub(elapsed).as_millis() as u64
-        } else {
-            0
-        };
         CircuitBreakerSnapshot {
             state: inner.state.as_str().to_string(),
             consecutive_failures: inner.consecutive_failures,
-            current_cooldown_ms: inner.current_cooldown_ms,
-            remaining_cooldown_ms,
+            current_cooldown_ms: inner.cooldown_ms(),
+            remaining_cooldown_ms: inner.remaining_ms(now),
         }
     }
 }

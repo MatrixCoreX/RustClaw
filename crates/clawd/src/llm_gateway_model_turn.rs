@@ -10,7 +10,6 @@ use super::{
     TASK_LLM_COST_POLICY_BLOCKED_ERR,
 };
 use crate::providers::client::ProviderErrorKind;
-use crate::runtime::TaskProviderBlocker;
 use crate::{AppState, ClaimedTask};
 
 const MODEL_DELTA_ARCHIVE_SAMPLE_INTERVAL: u64 = 64;
@@ -109,11 +108,8 @@ async fn run_native_model_turn_attempt(
         super::call::ModelCall::new(state, task, prompt_label, prompt_source, prompt.len());
     let call_started_at = std::time::Instant::now();
     let mut last_error = NO_ELIGIBLE_LLM_PROVIDER_ERR.to_string();
-    let mut recoverable_blocker = None;
     let mut attempted_provider_count = 0_u64;
     let mut context_length_error_count = 0_u64;
-    let mut quota_error_count = 0_u64;
-    let mut quota_provider = None;
     let model_event_index = Arc::new(AtomicU64::new(0));
     let conversation_interrupt = state.worker.model_turn_interrupt_token(&task.task_id);
 
@@ -302,34 +298,11 @@ async fn run_native_model_turn_attempt(
                 if err.host_admission_blocked {
                     return Err(err.message);
                 }
-                if err.kind == ProviderErrorKind::QuotaExhausted {
-                    quota_error_count = quota_error_count.saturating_add(1);
-                    quota_provider = Some(provider.config.name.clone());
-                }
                 if err.kind == ProviderErrorKind::ContextLengthExceeded {
                     context_length_error_count = context_length_error_count.saturating_add(1);
                 }
                 let error_kind = err.observability_kind();
-                if err.should_trip_breaker() {
-                    breaker_attempt.note_failure();
-                } else if err.should_reset_breaker() {
-                    breaker_attempt.note_success();
-                }
-                state.note_task_provider_breaker_snapshot_with_label(
-                    &task.task_id,
-                    prompt_label,
-                    &provider_name,
-                    provider.breaker.snapshot(),
-                );
-                if let Some(retry_after_seconds) = err.background_wait_seconds() {
-                    recoverable_blocker = Some(TaskProviderBlocker {
-                        provider: provider.config.name.clone(),
-                        status_code: error_kind.to_string(),
-                        retry_after_seconds,
-                        external_provider_blocked: true,
-                        message_key: provider_message_key(err.kind).to_string(),
-                    });
-                }
+                call.record_failure(&provider, &provider_name, breaker_attempt, &err);
                 state.note_task_provider_attempts_with_label(
                     &task.task_id,
                     prompt_label,
@@ -375,20 +348,7 @@ async fn run_native_model_turn_attempt(
         }
     }
 
-    if attempted_provider_count == 0 {
-        recoverable_blocker = super::provider_circuit_wait_blocker(&call.skipped);
-    }
-    if attempted_provider_count > 0 && quota_error_count == attempted_provider_count {
-        if call.skipped.is_empty() {
-            state.note_task_provider_quota_exhausted(&task.task_id, quota_provider.unwrap());
-            recoverable_blocker = None;
-        } else {
-            recoverable_blocker = super::provider_circuit_wait_blocker(&call.skipped);
-        }
-    }
-    if let Some(blocker) = recoverable_blocker {
-        state.note_task_provider_blocker(&task.task_id, blocker);
-    }
+    call.finish_failure(attempted_provider_count);
     state.note_task_llm_elapsed_with_label(
         &task.task_id,
         prompt_label,
@@ -413,14 +373,6 @@ fn model_turn_log_response(turn: &ModelTurnResponse) -> String {
         "finish_reason": turn.finish_reason,
     })
     .to_string()
-}
-
-fn provider_message_key(kind: ProviderErrorKind) -> &'static str {
-    match kind {
-        ProviderErrorKind::QuotaExhausted => "provider.quota_exhausted",
-        ProviderErrorKind::RateLimited => "provider.rate_limited",
-        _ => "provider.temporarily_unavailable",
-    }
 }
 
 fn publish_model_turn_event(

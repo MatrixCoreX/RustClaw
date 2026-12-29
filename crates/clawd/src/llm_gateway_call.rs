@@ -3,7 +3,9 @@
 use tokio::sync::oneshot;
 use tracing::{info, warn};
 
+use crate::providers::client::{ProviderError, ProviderErrorKind};
 use crate::providers::{circuit::CircuitAttempt, AttemptDecision};
+use crate::runtime::TaskProviderBlocker;
 use crate::{AppState, ClaimedTask, LlmProviderRuntime};
 
 use super::{
@@ -19,6 +21,9 @@ pub(super) struct ModelCall<'a> {
     prompt_bytes: usize,
     // Dropping the sender also terminates the heartbeat on cancellation.
     active: Option<(u64, oneshot::Sender<()>)>,
+    wait: Option<TaskProviderBlocker>,
+    quota_errors: u64,
+    quota_provider: Option<String>,
     pub(super) skipped: Vec<(String, u64)>,
 }
 
@@ -37,6 +42,9 @@ impl<'a> ModelCall<'a> {
             source,
             prompt_bytes,
             active: None,
+            wait: None,
+            quota_errors: 0,
+            quota_provider: None,
             skipped: Vec::new(),
         }
     }
@@ -133,5 +141,76 @@ impl<'a> ModelCall<'a> {
             (index, heartbeat)
         });
         Ok(Some((attempt, *index)))
+    }
+
+    pub(super) fn record_failure(
+        &mut self,
+        provider: &LlmProviderRuntime,
+        name: &str,
+        attempt: CircuitAttempt<'_>,
+        error: &ProviderError,
+    ) {
+        attempt.note_error(error);
+        let snapshot = provider.breaker.snapshot();
+        let cooldown = snapshot.remaining_cooldown_ms.div_ceil(1_000);
+        self.state.note_task_provider_breaker_snapshot_with_label(
+            &self.task.task_id,
+            self.label,
+            name,
+            snapshot,
+        );
+        if error.kind == ProviderErrorKind::QuotaExhausted {
+            self.quota_errors += 1;
+            self.quota_provider = Some(provider.config.name.clone());
+            return;
+        }
+        let Some(seconds) = error.background_wait_seconds() else {
+            return;
+        };
+        let retry_after_seconds = seconds.max(cooldown);
+        // Do not let the last provider in a fallback chain mask an earlier
+        // opportunity to resume. Each provider also enforces its own delay.
+        if self
+            .wait
+            .as_ref()
+            .is_some_and(|wait| wait.retry_after_seconds <= retry_after_seconds)
+        {
+            return;
+        }
+        let message_key = match error.kind {
+            ProviderErrorKind::RateLimited => "provider.rate_limited",
+            _ => "provider.temporarily_unavailable",
+        };
+        self.wait = Some(TaskProviderBlocker {
+            provider: provider.config.name.clone(),
+            status_code: error.observability_kind().to_string(),
+            retry_after_seconds,
+            external_provider_blocked: true,
+            message_key: message_key.to_string(),
+        });
+    }
+
+    pub(super) fn finish_failure(&mut self, attempts: u64) {
+        let all_quota = attempts > 0 && attempts == self.quota_errors;
+        if all_quota && self.skipped.is_empty() {
+            if let Some(provider) = self.quota_provider.take() {
+                self.state
+                    .note_task_provider_quota_exhausted(&self.task.task_id, provider);
+            }
+            return;
+        }
+        if attempts > 0 && !all_quota && self.wait.is_none() {
+            return;
+        }
+        let next_wait = self
+            .wait
+            .take()
+            .into_iter()
+            .chain(super::provider_circuit_wait_blocker(&self.skipped))
+            .min_by_key(|wait| wait.retry_after_seconds);
+        if let Some(blocker) = next_wait {
+            self.state
+                .note_task_provider_blocker(&self.task.task_id, blocker);
+        }
     }
 }
