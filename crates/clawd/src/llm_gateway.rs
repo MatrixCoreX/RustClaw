@@ -654,9 +654,6 @@ pub(crate) async fn run_with_provider_resource(
                 if err.kind == ProviderErrorKind::ContextLengthExceeded {
                     context_length_error_count = context_length_error_count.saturating_add(1);
                 }
-                provider
-                    .latency
-                    .note_sample(provider_started_at.elapsed().as_millis() as u64);
                 touch_llm_task_lease(
                     state,
                     &task.task_id,

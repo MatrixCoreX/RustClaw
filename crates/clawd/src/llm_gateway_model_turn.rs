@@ -230,6 +230,12 @@ async fn run_native_model_turn_attempt(
                     .latency
                     .note_sample(provider_started_at.elapsed().as_millis() as u64);
                 breaker_attempt.note_success();
+                state.note_task_provider_breaker_snapshot_with_label(
+                    &task.task_id,
+                    prompt_label,
+                    &provider_name,
+                    provider.breaker.snapshot(),
+                );
                 state.note_task_provider_attempts_with_label(
                     &task.task_id,
                     prompt_label,
@@ -303,15 +309,18 @@ async fn run_native_model_turn_attempt(
                 if err.kind == ProviderErrorKind::ContextLengthExceeded {
                     context_length_error_count = context_length_error_count.saturating_add(1);
                 }
-                provider
-                    .latency
-                    .note_sample(provider_started_at.elapsed().as_millis() as u64);
                 let error_kind = err.observability_kind();
                 if err.should_trip_breaker() {
                     breaker_attempt.note_failure();
                 } else if err.should_reset_breaker() {
                     breaker_attempt.note_success();
                 }
+                state.note_task_provider_breaker_snapshot_with_label(
+                    &task.task_id,
+                    prompt_label,
+                    &provider_name,
+                    provider.breaker.snapshot(),
+                );
                 if let Some(retry_after_seconds) = err.background_wait_seconds() {
                     recoverable_blocker = Some(TaskProviderBlocker {
                         provider: provider.config.name.clone(),

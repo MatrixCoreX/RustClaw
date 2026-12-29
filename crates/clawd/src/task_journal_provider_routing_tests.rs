@@ -161,6 +161,9 @@ fn journal_projects_provider_route_candidates_and_machine_exclusions() {
                 latency_sample_count: 2,
                 routing_latency_ms: 120,
                 price_score_microusd_per_million: Some(500_000),
+                projected_cost_usd_nanos: Some(250_000),
+                projected_output_tokens: Some(4096),
+                available_permits: Some(1),
                 static_priority: 1,
             },
             LlmProviderRouteEvaluation {
@@ -184,6 +187,9 @@ fn journal_projects_provider_route_candidates_and_machine_exclusions() {
                 latency_sample_count: 0,
                 routing_latency_ms: 500,
                 price_score_microusd_per_million: None,
+                projected_cost_usd_nanos: None,
+                projected_output_tokens: Some(4096),
+                available_permits: Some(1),
                 static_priority: 2,
             },
         ],
@@ -210,5 +216,11 @@ fn journal_projects_provider_route_candidates_and_machine_exclusions() {
             .pointer("/task_metrics/by_prompt/plan/provider_route_evaluations/1/exclusion_codes/0",)
             .and_then(serde_json::Value::as_str),
         Some("required_input_modality_unsupported")
+    );
+    assert_eq!(
+        summary
+            .pointer("/task_metrics/by_prompt/plan/provider_route_evaluations/0/projected_cost_usd_nanos")
+            .and_then(serde_json::Value::as_u64),
+        Some(250_000)
     );
 }

@@ -59,6 +59,13 @@ pub(crate) struct LlmProviderRouteEvaluation {
     pub(crate) latency_sample_count: u64,
     pub(crate) routing_latency_ms: u64,
     pub(crate) price_score_microusd_per_million: Option<u64>,
+    // Older checkpoints have no request projection or availability sample.
+    #[serde(default)]
+    pub(crate) projected_cost_usd_nanos: Option<u64>,
+    #[serde(default)]
+    pub(crate) projected_output_tokens: Option<usize>,
+    #[serde(default)]
+    pub(crate) available_permits: Option<usize>,
     pub(crate) static_priority: i32,
 }
 
@@ -108,14 +115,13 @@ pub(crate) fn route_providers(
                     &provider.config.provider_type,
                     &provider.config.model,
                 );
+            let output_tokens = hints
+                .max_tokens
+                .and_then(|value| usize::try_from(value).ok())
+                .unwrap_or(model_descriptor.output_reserve_tokens);
             let required_context_window_tokens = prompt_estimate
                 .safety_tokens
-                .saturating_add(
-                    hints
-                        .max_tokens
-                        .and_then(|value| usize::try_from(value).ok())
-                        .unwrap_or(model_descriptor.output_reserve_tokens),
-                )
+                .saturating_add(output_tokens)
                 .max(hints.minimum_context_window_tokens.unwrap_or(0));
             let breaker = provider.breaker.snapshot();
             let (latency_sample_count, observed_latency_ms) = provider.latency.snapshot();
@@ -162,6 +168,13 @@ pub(crate) fn route_providers(
                 latency_sample_count,
                 routing_latency_ms,
                 price_score_microusd_per_million: price_score,
+                projected_cost_usd_nanos: super::pricing::projected_request_cost(
+                    provider.pricing.as_ref(),
+                    prompt_estimate.provider_tokens,
+                    output_tokens,
+                ),
+                projected_output_tokens: Some(output_tokens),
+                available_permits: Some(provider.semaphore.available_permits()),
                 static_priority: provider.config.priority,
             };
             (provider, evaluation)
@@ -191,21 +204,32 @@ pub(crate) fn route_providers(
 fn route_rank_key(
     evaluation: &LlmProviderRouteEvaluation,
     preference: LlmRoutingPreference,
-) -> (u8, u8, u64, u64, i32, String) {
+) -> (u8, u8, u128, u128, i32, &str) {
     let eligibility = u8::from(!evaluation.eligible);
     let breaker = match evaluation.breaker_state.as_str() {
         "closed" => 0,
         "half_open" => 1,
         _ => 2,
     };
-    let price = evaluation
-        .price_score_microusd_per_million
-        .unwrap_or(u64::MAX / 4);
-    let latency = evaluation.routing_latency_ms;
+    // A saturated pool is estimated to need one extra service interval.
+    // This sample only orders candidates. The provider still acquires its
+    // permit, and a busy or explicitly selected model remains eligible.
+    let intervals = if evaluation.available_permits == Some(0) {
+        2
+    } else {
+        1
+    };
+    let latency = u128::from(evaluation.routing_latency_ms.max(1)) * intervals;
+    let price = evaluation.projected_cost_usd_nanos.map(u128::from);
     let (primary, secondary) = match preference {
-        LlmRoutingPreference::LowCost => (price, latency),
-        LlmRoutingPreference::LowLatency => (latency, price),
-        LlmRoutingPreference::Balanced => (price.saturating_add(latency), latency),
+        LlmRoutingPreference::LowCost => (price.unwrap_or(u128::MAX), latency),
+        LlmRoutingPreference::LowLatency => (latency, price.unwrap_or(u128::MAX)),
+        // Compare relative cost and service time without adding prices to
+        // milliseconds. Unpriced candidates still compete on availability.
+        LlmRoutingPreference::Balanced => (
+            price.map_or(u128::MAX, |cost| cost.saturating_mul(latency)),
+            latency,
+        ),
     };
     (
         eligibility,
@@ -213,7 +237,7 @@ fn route_rank_key(
         primary,
         secondary,
         evaluation.static_priority,
-        evaluation.provider.clone(),
+        &evaluation.provider,
     )
 }
 
@@ -232,6 +256,9 @@ fn price_score(pricing: Option<&claw_core::config::LlmModelPricingConfig>) -> Op
     let pricing = pricing?;
     let input = pricing.input_usd_per_million?;
     let output = pricing.output_usd_per_million?;
+    if !pricing.currency.trim().eq_ignore_ascii_case("USD") || input < 0.0 || output < 0.0 {
+        return None;
+    }
     let combined = input + output;
     if !combined.is_finite() || combined < 0.0 {
         return None;

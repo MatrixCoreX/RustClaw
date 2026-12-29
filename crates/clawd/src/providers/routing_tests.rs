@@ -310,3 +310,131 @@ fn measure_provider_routing_scans() {
         );
     }
 }
+
+fn with_rates(name: &str, latency: u64, input: f64, output: f64) -> Arc<LlmProviderRuntime> {
+    let mut runtime = provider(
+        name,
+        1,
+        Some(1_000_000),
+        &["text"],
+        true,
+        latency,
+        Some(1.0),
+    );
+    let pricing = Arc::get_mut(&mut runtime)
+        .unwrap()
+        .pricing
+        .as_mut()
+        .unwrap();
+    pricing.input_usd_per_million = Some(input);
+    pricing.output_usd_per_million = Some(output);
+    runtime
+}
+
+#[test]
+fn routing_prices_input_and_reserved_output_separately() {
+    let pool = vec![
+        with_rates("input-discount", 100, 0.1, 4.0),
+        with_rates("output-discount", 100, 1.5, 0.5),
+    ];
+    for preference in [
+        LlmRoutingPreference::LowCost,
+        LlmRoutingPreference::Balanced,
+    ] {
+        let hints = ChatRequestHints {
+            max_tokens: Some(100),
+            routing_preference: preference,
+            ..Default::default()
+        };
+        let short = route_providers(pool.clone(), "abcd", &hints);
+        let long = route_providers(pool.clone(), &"abcd".repeat(2000), &hints);
+        assert_eq!(short.providers[0].config.name, "output-discount");
+        assert_eq!(long.providers[0].config.name, "input-discount");
+        assert_eq!(long.evaluations[0].projected_cost_usd_nanos, Some(600_000));
+        assert_eq!(long.evaluations[0].projected_output_tokens, Some(100));
+    }
+}
+
+#[test]
+fn price_tier_boundary_matches_the_cost_ledger_and_does_not_mark_missing_rates_free() {
+    let mut tiered = with_rates("tiered", 50, 0.5, 0.5);
+    let p = Arc::get_mut(&mut tiered).unwrap().pricing.as_mut().unwrap();
+    p.long_context_threshold_tokens = Some(100);
+    p.long_context_input_usd_per_million = Some(3.0);
+    let mut unknown = with_rates("unknown", 1, 0.0, 0.0);
+    Arc::get_mut(&mut unknown)
+        .unwrap()
+        .pricing
+        .as_mut()
+        .unwrap()
+        .currency = "other".into();
+    let pool = vec![tiered, unknown, with_rates("flat", 50, 1.0, 1.0)];
+    let hints = ChatRequestHints {
+        max_tokens: Some(20),
+        ..Default::default()
+    };
+    for (tokens, expected_name, expected_cost) in [(100, "tiered", 60_000), (101, "flat", 313_000)]
+    {
+        let plan = route_providers(pool.clone(), &"abcd".repeat(tokens), &hints);
+        assert_eq!(plan.providers[0].config.name, expected_name);
+        let candidate = plan
+            .evaluations
+            .iter()
+            .find(|entry| entry.provider == "tiered")
+            .unwrap();
+        assert_eq!(candidate.projected_cost_usd_nanos, Some(expected_cost));
+        assert_eq!(plan.evaluations.last().unwrap().provider, "unknown");
+        assert_eq!(
+            plan.evaluations.last().unwrap().projected_cost_usd_nanos,
+            None
+        );
+    }
+}
+
+#[test]
+fn capacity_changes_reorder_only_configured_eligible_candidates() {
+    let first = with_rates("first", 100, 1.0, 1.0);
+    let second = with_rates("second", 150, 1.0, 1.0);
+    let pool = vec![first.clone(), second];
+    let hints = ChatRequestHints::default();
+    assert_eq!(
+        route_providers(pool.clone(), "x", &hints).providers[0]
+            .config
+            .name,
+        "first"
+    );
+    let held = first.semaphore.try_acquire().unwrap();
+    let active = route_providers(pool.clone(), "x", &hints);
+    assert_eq!(active.providers[0].config.name, "second");
+    assert_eq!(active.evaluations[1].available_permits, Some(0));
+    let pinned = route_providers(vec![first.clone()], "x", &hints);
+    assert_eq!(pinned.providers.len(), 1);
+    assert!(Arc::ptr_eq(&pinned.providers[0], &first));
+    drop(held);
+    assert_eq!(
+        route_providers(pool, "x", &hints).providers[0].config.name,
+        "first"
+    );
+}
+
+#[test]
+fn old_route_snapshots_without_projections_still_decode() {
+    let plan = route_providers(
+        vec![with_rates("a", 50, 1.0, 1.0)],
+        "x",
+        &ChatRequestHints::default(),
+    );
+    let mut old = serde_json::to_value(&plan.evaluations[0]).unwrap();
+    let object = old.as_object_mut().unwrap();
+    for key in [
+        "projected_cost_usd_nanos",
+        "projected_output_tokens",
+        "available_permits",
+    ] {
+        object.remove(key);
+    }
+    let decoded: LlmProviderRouteEvaluation = serde_json::from_value(old).unwrap();
+    assert_eq!(decoded.projected_cost_usd_nanos, None);
+    assert_eq!(decoded.available_permits, None);
+    assert_eq!(decoded.rank, Some(1));
+}

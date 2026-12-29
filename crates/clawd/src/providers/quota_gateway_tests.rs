@@ -169,6 +169,8 @@ async fn quota_in_one_provider_does_not_terminate_a_successful_configured_fallba
         let metrics = &buckets[crate::llm_gateway::classify_prompt_source("test:quota_terminal")];
         assert_eq!(metrics.provider_selection_count, 2);
         assert_eq!(metrics.provider_fallback_count, 1);
+        assert_eq!(state.core.llm_providers[0].latency.snapshot(), (0, None));
+        assert_eq!(state.core.llm_providers[1].latency.snapshot().0, 1);
         assert!(state.task_provider_quota_exhausted(&task.task_id).is_none());
     }
 }

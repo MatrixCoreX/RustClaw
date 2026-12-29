@@ -189,6 +189,25 @@ pub(crate) fn summarize_task_cost(
     summary
 }
 
+/// Routing uses the configured output allowance, with no assumed cache
+/// hits. This projection never enters the usage ledger or budget settlement.
+pub(super) fn projected_request_cost(
+    pricing: Option<&LlmModelPricingConfig>,
+    input_tokens: usize,
+    output_tokens: usize,
+) -> Option<u64> {
+    let pricing = pricing?;
+    if !pricing.currency.trim().eq_ignore_ascii_case("USD") {
+        return None;
+    }
+    let usage = LlmUsageSnapshot {
+        input_tokens: Some(input_tokens.try_into().ok()?),
+        output_tokens: Some(output_tokens.try_into().ok()?),
+        ..Default::default()
+    };
+    estimate_cost_usd_nanos(&usage, pricing).ok()
+}
+
 fn estimate_cost_usd_nanos(
     usage: &LlmUsageSnapshot,
     pricing: &LlmModelPricingConfig,
