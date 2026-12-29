@@ -87,6 +87,7 @@ REQUIRED_TOKENS_BY_PATH: dict[str, tuple[str, ...]] = {
         "readiness",
     ),
     "crates/clawcli/src/commands_models_tests.rs": (
+        "models_readiness_and_override_reject_unknown_or_unavailable_credentials",
         "models_readiness_text_and_json_use_selected_catalog_entry",
         "models_readiness_marks_missing_selected_entry_not_ready",
         "model_readiness_summary",
@@ -115,12 +116,20 @@ REQUIRED_TOKENS_BY_PATH: dict[str, tuple[str, ...]] = {
         "ready=true",
         "ready=false",
     ),
+    "crates/claw-core/src/model_catalog.rs": (
+        "pub fn credential_state_is_ready(state: &str) -> bool",
+        '"configured_inline" | "configured_env" | "not_required_local" | "device_enrollment"',
+    ),
+    "crates/clawd/src/http/ui_routes/task_debug_trace_tests.rs": (
+        "task_debug_model_catalog_trace_projects_secret_free_capabilities",
+        "task_debug_model_catalog_trace_marks_missing_selected_model_not_ready",
+        'assert_eq!(trace["readiness"]["ready"], false)',
+        'assert_eq!(trace["readiness"]["ready"], true)',
+    ),
     "crates/clawd/src/http/ui_routes/task_debug_trace.rs": (
         "build_model_catalog_trace_for_debug",
         "build_model_readiness_trace_for_debug",
         '"readiness": build_model_readiness_trace_for_debug(&catalog)',
-        "task_debug_model_catalog_trace_projects_secret_free_capabilities",
-        "task_debug_model_catalog_trace_marks_missing_selected_model_not_ready",
         "selected_entry_status",
         "matched_entry_count",
         "credential_state",
@@ -253,8 +262,16 @@ def scan_texts(texts: dict[str, str | None]) -> list[str]:
     for token in READINESS_FIELDS:
         if token not in models_text:
             findings.append(f"models_readiness_contract_token_missing:{token}")
-    if "matches!(credential_state.as_str(), \"missing\" | \"null\" | \"\")" not in models_text:
-        findings.append("models_readiness_ready_gate_missing_credential_state")
+    for owner, source, arg in (
+        ("models", models_text, "&credential_state"),
+        ("task_debug", texts.get("crates/clawd/src/http/ui_routes/task_debug_trace.rs") or "", "credential_state"),
+    ):
+        ready_gate = (
+            "let ready = selected_entry.is_some() && text_generation "
+            f"&& claw_core::model_catalog::credential_state_is_ready({arg});"
+        )
+        if ready_gate not in " ".join(source.split()):
+            findings.append(f"{owner}_readiness_ready_gate_missing_credential_state")
     if models_text.count("bool_value(entry") < 12:
         findings.append("models_readiness_capability_projection_too_weak")
 
@@ -298,7 +315,6 @@ def scan_texts(texts: dict[str, str | None]) -> list[str]:
     task_debug = texts.get("crates/clawd/src/http/ui_routes/task_debug_trace.rs") or ""
     for token in (
         '"readiness": build_model_readiness_trace_for_debug(&catalog)',
-        "task_debug_model_catalog_trace_marks_missing_selected_model_not_ready",
         "selected_entry_status",
         "matched_entry_count",
         "credential_state",
@@ -329,8 +345,13 @@ def minimal_good_texts() -> dict[str, str | None]:
         [
             *READINESS_FIELDS,
             *["bool_value(entry" for _ in range(12)],
-            'matches!(credential_state.as_str(), "missing" | "null" | "")',
+            "let ready = selected_entry.is_some() && text_generation "
+            "&& claw_core::model_catalog::credential_state_is_ready(&credential_state);",
         ]
+    )
+    texts["crates/clawd/src/http/ui_routes/task_debug_trace.rs"] += (
+        "\nlet ready = selected_entry.is_some() && text_generation "
+        "&& claw_core::model_catalog::credential_state_is_ready(credential_state);"
     )
     return texts
 
@@ -347,12 +368,20 @@ def run_self_test() -> None:
     findings = scan_texts(missing_summary)
     assert any("model_readiness_summary" in item for item in findings), findings
 
-    missing_ready_gate = dict(good)
-    missing_ready_gate["crates/clawcli/src/commands/models.rs"] = (
-        missing_ready_gate["crates/clawcli/src/commands/models.rs"] or ""
-    ).replace('matches!(credential_state.as_str(), "missing" | "null" | "")', "")
-    findings = scan_texts(missing_ready_gate)
-    assert any("ready_gate" in item for item in findings), findings
+    for path in (
+        "crates/clawcli/src/commands/models.rs",
+        "crates/clawd/src/http/ui_routes/task_debug_trace.rs",
+    ):
+        for check in ("selected_entry.is_some()", "&& text_generation", "credential_state_is_ready"):
+            missing_ready_gate = dict(good)
+            missing_ready_gate[path] = (good[path] or "").replace(check, "")
+            findings = scan_texts(missing_ready_gate)
+            assert any("ready_gate" in item for item in findings), findings
+
+    missing_tests = dict(good)
+    missing_tests.pop("crates/clawd/src/http/ui_routes/task_debug_trace_tests.rs")
+    findings = scan_texts(missing_tests)
+    assert any("task_debug_trace_tests.rs" in item for item in findings), findings
 
     missing_llm_trace = dict(good)
     missing_llm_trace["crates/clawcli/src/commands/llm_trace.rs"] = (
