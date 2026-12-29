@@ -268,3 +268,44 @@ fn native_route_accounts_for_tool_schemas_and_only_retries_reducible_input() {
     assert!(!run(vec![narrow], &request, &hints).can_retry_shorter_input(&hints));
     assert!(!run(vec![], &request, &hints).can_retry_shorter_input(&hints));
 }
+
+#[cfg(feature = "read-batch-measurements")]
+#[test]
+fn measure_provider_routing_scans() {
+    let prompt = "fixture lookup 文本 42 🦀 ".repeat(8192);
+    for count in [1, 8] {
+        let pool: Vec<_> = (0..count)
+            .map(|n| {
+                provider(
+                    &format!("fixture-{n}"),
+                    n,
+                    Some(1_000_000),
+                    &["text"],
+                    true,
+                    50,
+                    Some(1.0),
+                )
+            })
+            .collect();
+        let mut durations = Vec::new();
+        let mut scans = 0;
+        for _ in 0..9 {
+            crate::token_estimator::INPUT_SCANS.with(|value| value.set(0));
+            let start = std::time::Instant::now();
+            let route = route_providers(pool.clone(), &prompt, &ChatRequestHints::default());
+            durations.push(start.elapsed().as_micros());
+            scans = crate::token_estimator::INPUT_SCANS.with(|value| value.get());
+            assert_eq!(route.providers.len(), pool.len());
+            assert!(route.evaluations.iter().all(|entry| {
+                entry.prompt_byte_count == prompt.len() && entry.estimated_prompt_tokens > 0
+            }));
+        }
+        durations.sort_unstable();
+        println!(
+            "ROUTE_SAMPLE {}",
+            serde_json::json!({
+                "providers": count, "input_bytes": prompt.len(), "scans": scans, "median_us": durations[4],
+            })
+        );
+    }
+}

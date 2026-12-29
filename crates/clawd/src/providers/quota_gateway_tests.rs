@@ -268,3 +268,31 @@ async fn oversize_native_input_never_contacts_or_charges_the_configured_provider
     assert_eq!(server.calls.load(Ordering::SeqCst), 0);
     assert!(state.task_provider_quota_exhausted(&job.task_id).is_none());
 }
+
+#[cfg(feature = "read-batch-measurements")]
+#[tokio::test]
+async fn measure_circuit_wait_accounting() {
+    for native in [false, true] {
+        let server = server(StatusCode::BAD_REQUEST, HeaderMap::new(), "{}".into()).await;
+        let mut state =
+            crate::AppState::test_default_with_fixture_provider().with_seeded_db_schema();
+        let unavailable = runtime("fixture-unavailable", "openai_compat", &server.url);
+        for _ in 0..3 {
+            unavailable.breaker.before_attempt().note_failure();
+        }
+        state.core.llm_providers = vec![unavailable];
+        let task = task(&state, "cooldown-only", "fixture");
+        assert!(call(&state, &task, native).await.is_err());
+        let blocked = state.task_provider_blocker(&task.task_id).unwrap();
+        assert_eq!(blocked.status_code, "provider_circuit_open");
+        assert!(blocked.retry_after_seconds > 0);
+        assert_eq!(server.calls.load(Ordering::SeqCst), 0);
+        println!(
+            "WAIT_SAMPLE {}",
+            json!({
+                "native": native, "calls": state.task_llm_call_count(&task.task_id),
+                "http": server.calls.load(Ordering::SeqCst), "status": blocked.status_code,
+            })
+        );
+    }
+}

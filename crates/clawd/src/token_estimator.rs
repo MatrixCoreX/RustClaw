@@ -76,7 +76,14 @@ pub(crate) fn estimator_confidence(
     }
 }
 
+#[cfg(all(test, feature = "read-batch-measurements"))]
+thread_local! {
+    pub(crate) static INPUT_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn estimate_tokens(estimator: TokenEstimatorKind, text: &str) -> TokenEstimate {
+    #[cfg(all(test, feature = "read-batch-measurements"))]
+    INPUT_SCANS.with(|count| count.set(count.get() + 1));
     let mut ascii_bytes = 0usize;
     let mut cjk_chars = 0usize;
     let mut other_unicode_chars = 0usize;
