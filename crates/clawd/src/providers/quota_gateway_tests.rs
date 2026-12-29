@@ -161,6 +161,14 @@ async fn quota_in_one_provider_does_not_terminate_a_successful_configured_fallba
         assert!(call(&state, &task, native).await.is_ok());
         assert_eq!(quota.calls.load(Ordering::SeqCst), 1);
         assert_eq!(success.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(state.task_llm_call_count(&task.task_id), 1);
+        let records = state.task_llm_cost_records(&task.task_id);
+        assert_eq!(records.len(), 2);
+        assert!(records.iter().all(|entry| entry.logical_call_index == 1));
+        let buckets = state.task_llm_by_prompt(&task.task_id);
+        let metrics = &buckets[crate::llm_gateway::classify_prompt_source("test:quota_terminal")];
+        assert_eq!(metrics.provider_selection_count, 2);
+        assert_eq!(metrics.provider_fallback_count, 1);
         assert!(state.task_provider_quota_exhausted(&task.task_id).is_none());
     }
 }
@@ -269,7 +277,6 @@ async fn oversize_native_input_never_contacts_or_charges_the_configured_provider
     assert!(state.task_provider_quota_exhausted(&job.task_id).is_none());
 }
 
-#[cfg(feature = "read-batch-measurements")]
 #[tokio::test]
 async fn measure_circuit_wait_accounting() {
     for native in [false, true] {
@@ -286,6 +293,14 @@ async fn measure_circuit_wait_accounting() {
         let blocked = state.task_provider_blocker(&task.task_id).unwrap();
         assert_eq!(blocked.status_code, "provider_circuit_open");
         assert!(blocked.retry_after_seconds > 0);
+        assert_eq!(state.task_llm_call_count(&task.task_id), 0);
+        assert!(state.task_llm_call_sequence(&task.task_id).is_empty());
+        assert!(state.task_llm_cost_records(&task.task_id).is_empty());
+        let buckets = state.task_llm_by_prompt(&task.task_id);
+        let metrics = &buckets[crate::llm_gateway::classify_prompt_source("test:quota_terminal")];
+        assert_eq!(metrics.count, 0);
+        assert_eq!(metrics.provider_circuit_skip_count, 1);
+        assert_eq!(metrics.provider_selection_count, 0);
         assert_eq!(server.calls.load(Ordering::SeqCst), 0);
         println!(
             "WAIT_SAMPLE {}",
@@ -295,4 +310,32 @@ async fn measure_circuit_wait_accounting() {
             })
         );
     }
+}
+
+#[tokio::test]
+async fn incompatible_plain_request_does_not_consume_a_logical_call() {
+    let server = server(StatusCode::BAD_REQUEST, HeaderMap::new(), "{}".into()).await;
+    let mut state = crate::AppState::test_default_with_fixture_provider().with_seeded_db_schema();
+    let mut unavailable = runtime("fixture", "openai_compat", &server.url);
+    Arc::get_mut(&mut unavailable)
+        .unwrap()
+        .config
+        .context_window_tokens = Some(512);
+    state.core.llm_providers = vec![unavailable];
+    let job = task(&state, "route-text-size", "fixture");
+    let result = crate::llm_gateway::run_with_fallback_with_prompt_source(
+        &state,
+        &job,
+        &"x".repeat(16_384),
+        "test:plain_oversized",
+    )
+    .await;
+    assert_eq!(result.unwrap_err(), "no_eligible_llm_provider");
+    assert_eq!(state.task_llm_call_count(&job.task_id), 0);
+    assert!(state.task_llm_call_sequence(&job.task_id).is_empty());
+    assert_eq!(server.calls.load(Ordering::SeqCst), 0);
+    let buckets = state.task_llm_by_prompt(&job.task_id);
+    let metrics = &buckets[crate::llm_gateway::classify_prompt_source("test:plain_oversized")];
+    assert_eq!(metrics.provider_route_evaluations.len(), 1);
+    assert!(!metrics.provider_route_evaluations[0].eligible);
 }

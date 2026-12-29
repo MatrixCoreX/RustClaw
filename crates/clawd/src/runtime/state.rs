@@ -1095,7 +1095,7 @@ impl AppState {
         task_id: &str,
         label: &str,
         prompt_bytes: usize,
-    ) {
+    ) -> u64 {
         let call_index = {
             let mut guard = self.metrics.llm_calls_per_task.lock().unwrap();
             let counter = guard.entry(task_id.to_string()).or_insert(0);
@@ -1120,6 +1120,7 @@ impl AppState {
             .entry(label.to_string())
             .or_default();
         bucket.count = bucket.count.saturating_add(1);
+        call_index
     }
 
     /// Phase 3.3 Stage 3.2 — 查询某任务当前 ask_state。

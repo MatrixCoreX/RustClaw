@@ -35,3 +35,39 @@ fn unicode_estimator_does_not_split_or_underflow_multibyte_text() {
     assert!(estimate.provider_tokens > 0);
     assert!(estimate.safety_tokens >= estimate.provider_tokens);
 }
+
+#[test]
+fn shared_counts_preserve_each_estimators_unicode_and_safety_bounds() {
+    for text in ["", "abcd", "x😀", "abcdefg中文한국어日本語かな𠀀😀"] {
+        let stats = PromptTokenStats::scan(text);
+        for (name, family, expected) in [
+            ("minimax", "openai_compat", TokenEstimatorKind::MiniMaxM2),
+            (
+                "fixture",
+                "openai_compat",
+                TokenEstimatorKind::OpenAiCompatible,
+            ),
+            (
+                "fixture",
+                "anthropic",
+                TokenEstimatorKind::AnthropicCompatible,
+            ),
+            ("fixture", "other", TokenEstimatorKind::GenericUnicode),
+        ] {
+            let actual = stats.estimate_provider_tokens(name, family, "fixture");
+            assert_eq!(actual.estimator, expected);
+            let ascii = text.chars().filter(char::is_ascii).count();
+            let cjk = text.chars().filter(|&ch| is_cjk_like(ch)).count();
+            let other = text.chars().count() - ascii - cjk;
+            let input = if expected == TokenEstimatorKind::MiniMaxM2 {
+                (cjk * 5).div_ceil(8)
+            } else {
+                cjk
+            };
+            assert_eq!(actual.byte_count, text.len());
+            assert_eq!(actual.char_count, text.chars().count());
+            assert_eq!(actual.provider_tokens, ascii.div_ceil(4) + other + input);
+            assert_eq!(actual.safety_tokens, ascii.div_ceil(3) + other + cjk);
+        }
+    }
+}

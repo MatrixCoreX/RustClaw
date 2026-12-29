@@ -295,6 +295,7 @@ fn measure_provider_routing_scans() {
             let route = route_providers(pool.clone(), &prompt, &ChatRequestHints::default());
             durations.push(start.elapsed().as_micros());
             scans = crate::token_estimator::INPUT_SCANS.with(|value| value.get());
+            assert_eq!(scans, 1);
             assert_eq!(route.providers.len(), pool.len());
             assert!(route.evaluations.iter().all(|entry| {
                 entry.prompt_byte_count == prompt.len() && entry.estimated_prompt_tokens > 0

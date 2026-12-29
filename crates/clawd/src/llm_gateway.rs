@@ -12,6 +12,9 @@ use crate::{AppState, ClaimedTask, LlmProviderRuntime};
 pub(crate) use claw_core::provider_failure_policy::PROVIDER_QUOTA_TERMINATED;
 use claw_core::skill_registry::{SkillResourceClass, SkillResourceRequest};
 
+#[path = "llm_gateway_call.rs"]
+mod call;
+
 #[path = "llm_gateway_interrupt.rs"]
 mod interrupt;
 
@@ -204,12 +207,6 @@ fn start_llm_task_lease_heartbeat(
         }
     });
     stop_tx
-}
-
-fn stop_llm_task_lease_heartbeat(stop_tx: &mut Option<oneshot::Sender<()>>) {
-    if let Some(stop_tx) = stop_tx.take() {
-        let _ = stop_tx.send(());
-    }
 }
 
 /// Phase 1.5: 把 `prompt_source`（可能很长且带文件路径/版本/vendor 修饰）
@@ -414,13 +411,6 @@ pub(crate) async fn run_with_provider_resource(
         return Err(TASK_LLM_COST_POLICY_BLOCKED_ERR.to_string());
     }
 
-    // Record one logical model call for the task budget manager and diagnostics.
-    // Provider retries and circuit breaking remain link-safety controls; this
-    // gateway no longer owns a second task-level terminal budget.
-    // 原先 `note_task_llm_call` 挂在
-    // `append_model_io_log` 里，只有 `debug_log_prompt=true` 时才计数；
-    // 现在移到 gateway 入口，保证预算统计始终可靠。
-    // Phase 1.5: 同时按 prompt label 分桶累计，task journal 里 by_prompt 维度可观测。
     let prompt_label = classify_prompt_source(prompt_source);
     hints.host_admission = Some(crate::task_budget_contract::model_admission::prepare(
         state,
@@ -429,9 +419,6 @@ pub(crate) async fn run_with_provider_resource(
         prompt_label,
         &mut hints,
     )?);
-    state.note_task_llm_call_with_label_and_prompt_size(&task.task_id, prompt_label, prompt.len());
-    let logical_call_index = state.task_llm_call_count(&task.task_id);
-    state.note_task_prompt_size_with_label(&task.task_id, prompt_label, prompt.len());
     let routing_plan = crate::providers::route_providers(providers, prompt, &hints);
     state.note_task_provider_routing_plan_with_label(
         &task.task_id,
@@ -442,29 +429,14 @@ pub(crate) async fn run_with_provider_resource(
     if providers.is_empty() {
         return Err(NO_ELIGIBLE_LLM_PROVIDER_ERR.to_string());
     }
-    touch_llm_task_lease(
-        state,
-        &task.task_id,
-        task.claim_attempt,
-        prompt_label,
-        "call_start",
-    );
-    let mut heartbeat_stop = Some(start_llm_task_lease_heartbeat(
-        state.clone(),
-        task.task_id.clone(),
-        task.claim_attempt,
-        prompt_label,
-    ));
+    let mut call = call::ModelCall::new(state, task, prompt_label, prompt_source, prompt.len());
     let call_started_at = std::time::Instant::now();
 
     let mut last_error = "unknown llm error".to_string();
-    let mut any_provider_attempted = false;
     let mut attempted_provider_count = 0_u64;
     let mut context_length_error_count = 0_u64;
     let mut quota_error_count = 0_u64;
     let mut quota_provider = None;
-    let mut selected_provider_count = 0_u64;
-    let mut skipped_providers: Vec<(String, u64)> = Vec::new();
     let mut recoverable_provider_blocker: Option<TaskProviderBlocker> = None;
     let conversation_interrupt = state.worker.model_turn_interrupt_token(&task.task_id);
 
@@ -474,101 +446,11 @@ pub(crate) async fn run_with_provider_resource(
         let model_kind = crate::llm_model_kind(provider);
         let provider_name = format!("{}:{}", provider.config.name, provider.config.model);
 
-        // Phase 2.1: 进入 provider 之前先问 circuit breaker。
-        // Open + cooldown 未到期 → 直接跳到下一家，不浪费这次 fallback 的
-        // retry / timeout 配额。也避免在 model_io.log 里反复刷同一个坏 provider。
-        let breaker_attempt = provider.breaker.before_attempt();
-        let breaker_decision = breaker_attempt.decision;
-        match breaker_decision {
-            crate::providers::AttemptDecision::Allow => {
-                selected_provider_count = selected_provider_count.saturating_add(1);
-                state.note_task_provider_route_with_label(
-                    &task.task_id,
-                    prompt_label,
-                    &provider_name,
-                    true,
-                    selected_provider_count > 1,
-                    false,
-                    false,
-                    provider.breaker.snapshot(),
-                );
-            }
-            crate::providers::AttemptDecision::AllowTrial => {
-                selected_provider_count = selected_provider_count.saturating_add(1);
-                state.note_task_provider_route_with_label(
-                    &task.task_id,
-                    prompt_label,
-                    &provider_name,
-                    true,
-                    selected_provider_count > 1,
-                    false,
-                    true,
-                    provider.breaker.snapshot(),
-                );
-                info!(
-                    "{} [LLM_CALL] stage=circuit_half_open task_id={} provider={} prompt_source={} note=trial_after_cooldown",
-                    crate::highlight_tag("llm"),
-                    task.task_id,
-                    provider_name,
-                    prompt_source
-                );
-            }
-            crate::providers::AttemptDecision::SkipCooldown { remaining_ms }
-            | crate::providers::AttemptDecision::SkipTrialInFlight {
-                retry_after_ms: remaining_ms,
-            } => {
-                state.note_task_provider_route_with_label(
-                    &task.task_id,
-                    prompt_label,
-                    &provider_name,
-                    false,
-                    false,
-                    true,
-                    false,
-                    provider.breaker.snapshot(),
-                );
-                warn!(
-                    "{} [LLM_CALL] stage=circuit_skip task_id={} provider={} prompt_source={} retry_after_ms={}",
-                    crate::highlight_tag("llm"),
-                    task.task_id,
-                    provider_name,
-                    prompt_source,
-                    remaining_ms
-                );
-                skipped_providers.push((provider_name, remaining_ms));
-                continue;
-            }
-        }
-        if !llm_cost_policy_allows(
-            state,
-            task,
-            Some(provider.config.name.as_str()),
-            prompt_source,
-        ) {
-            state.note_task_llm_elapsed_with_label(
-                &task.task_id,
-                prompt_label,
-                call_started_at.elapsed().as_millis() as u64,
-            );
-            stop_llm_task_lease_heartbeat(&mut heartbeat_stop);
-            touch_llm_task_lease(
-                state,
-                &task.task_id,
-                task.claim_attempt,
-                prompt_label,
-                "cost_policy_wait",
-            );
-            return Err(TASK_LLM_COST_POLICY_BLOCKED_ERR.to_string());
-        }
-        any_provider_attempted = true;
+        let Some((breaker_attempt, logical_call_index)) = call.begin(provider, &provider_name)?
+        else {
+            continue;
+        };
         attempted_provider_count = attempted_provider_count.saturating_add(1);
-        touch_llm_task_lease(
-            state,
-            &task.task_id,
-            task.claim_attempt,
-            prompt_label,
-            "provider_attempt_start",
-        );
 
         info!(
             "{} [LLM_CALL] stage=request task_id={} user_id={} chat_id={} vendor={} model={} model_kind={} provider={} prompt_source={}",
@@ -593,7 +475,6 @@ pub(crate) async fn run_with_provider_resource(
         let provider_result = tokio::select! {
             biased;
             interrupted = interrupt::wait(state.worker.task_cancellation_token(&task.task_id), &conversation_interrupt) => {
-                stop_llm_task_lease_heartbeat(&mut heartbeat_stop);
                 crate::assistant_presentation::abort_active_answer(
                     state,
                     task,
@@ -752,7 +633,6 @@ pub(crate) async fn run_with_provider_resource(
                 );
                 crate::runtime::provider_diagnostics::clear();
                 state.clear_task_provider_blocker(&task.task_id);
-                stop_llm_task_lease_heartbeat(&mut heartbeat_stop);
                 touch_llm_task_lease(
                     state,
                     &task.task_id,
@@ -764,7 +644,6 @@ pub(crate) async fn run_with_provider_resource(
             }
             Err(err) => {
                 if err.host_admission_blocked {
-                    stop_llm_task_lease_heartbeat(&mut heartbeat_stop);
                     return Err(err.message);
                 }
                 crate::runtime::provider_diagnostics::record(err.kind, err.retryable);
@@ -897,19 +776,21 @@ pub(crate) async fn run_with_provider_resource(
         prompt_label,
         call_started_at.elapsed().as_millis() as u64,
     );
-    stop_llm_task_lease_heartbeat(&mut heartbeat_stop);
-    touch_llm_task_lease(
-        state,
-        &task.task_id,
-        task.claim_attempt,
-        prompt_label,
-        "call_failed",
-    );
-    if !any_provider_attempted && !skipped_providers.is_empty() {
+    if attempted_provider_count > 0 {
+        touch_llm_task_lease(
+            state,
+            &task.task_id,
+            task.claim_attempt,
+            prompt_label,
+            "call_failed",
+        );
+    }
+    let skipped_providers = &call.skipped;
+    if attempted_provider_count == 0 && !skipped_providers.is_empty() {
         // 全员被 breaker 拦下，所有 provider 当前都在 cooldown。
         // 这种情况要给一个**明确的可识别错误**，让上游日志/指标里能看见
         // "短时间集中失败"信号，而不是含糊的 "unknown llm error"。
-        if let Some(blocker) = provider_circuit_wait_blocker(&skipped_providers) {
+        if let Some(blocker) = provider_circuit_wait_blocker(skipped_providers) {
             state.note_task_provider_blocker(&task.task_id, blocker);
         }
         let detail = skipped_providers
@@ -939,7 +820,7 @@ pub(crate) async fn run_with_provider_resource(
             state.note_task_provider_quota_exhausted(&task.task_id, quota_provider.unwrap());
             return Err(PROVIDER_QUOTA_TERMINATED.to_string());
         }
-        recoverable_provider_blocker = provider_circuit_wait_blocker(&skipped_providers);
+        recoverable_provider_blocker = provider_circuit_wait_blocker(skipped_providers);
     }
     if let Some(blocker) = recoverable_provider_blocker {
         state.note_task_provider_blocker(&task.task_id, blocker);

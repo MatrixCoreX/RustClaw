@@ -34,11 +34,11 @@ pub(crate) fn estimate_provider_tokens(
     model: &str,
     text: &str,
 ) -> TokenEstimate {
-    estimate_tokens(estimator_kind(provider_name, provider_type, model), text)
+    PromptTokenStats::scan(text).estimate_provider_tokens(provider_name, provider_type, model)
 }
 
 pub(crate) fn estimate_generic_tokens(text: &str) -> TokenEstimate {
-    estimate_tokens(TokenEstimatorKind::GenericUnicode, text)
+    PromptTokenStats::scan(text).estimate(TokenEstimatorKind::GenericUnicode)
 }
 
 fn estimator_kind(provider_name: &str, provider_type: &str, model: &str) -> TokenEstimatorKind {
@@ -81,49 +81,82 @@ thread_local! {
     pub(crate) static INPUT_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn estimate_tokens(estimator: TokenEstimatorKind, text: &str) -> TokenEstimate {
-    #[cfg(all(test, feature = "read-batch-measurements"))]
-    INPUT_SCANS.with(|count| count.set(count.get() + 1));
-    let mut ascii_bytes = 0usize;
-    let mut cjk_chars = 0usize;
-    let mut other_unicode_chars = 0usize;
-    for ch in text.chars() {
-        if ch.is_ascii() {
-            ascii_bytes = ascii_bytes.saturating_add(1);
-        } else if is_cjk_like(ch) {
-            cjk_chars = cjk_chars.saturating_add(1);
-        } else {
-            other_unicode_chars = other_unicode_chars.saturating_add(1);
+/// Request-local counts only. Providers share one traversal without keeping
+/// a copy of the prompt or sharing content across tasks.
+pub(crate) struct PromptTokenStats {
+    ascii_bytes: usize,
+    cjk_chars: usize,
+    other_unicode_chars: usize,
+    byte_count: usize,
+}
+
+impl PromptTokenStats {
+    pub(crate) fn scan(text: &str) -> Self {
+        #[cfg(all(test, feature = "read-batch-measurements"))]
+        INPUT_SCANS.with(|count| count.set(count.get() + 1));
+        let mut ascii_bytes = 0usize;
+        let mut cjk_chars = 0usize;
+        let mut other_unicode_chars = 0usize;
+        for ch in text.chars() {
+            if ch.is_ascii() {
+                ascii_bytes = ascii_bytes.saturating_add(1);
+            } else if is_cjk_like(ch) {
+                cjk_chars = cjk_chars.saturating_add(1);
+            } else {
+                other_unicode_chars = other_unicode_chars.saturating_add(1);
+            }
+        }
+
+        Self {
+            ascii_bytes,
+            cjk_chars,
+            other_unicode_chars,
+            byte_count: text.len(),
         }
     }
+    pub(crate) fn estimate_provider_tokens(
+        &self,
+        provider_name: &str,
+        provider_type: &str,
+        model: &str,
+    ) -> TokenEstimate {
+        self.estimate(estimator_kind(provider_name, provider_type, model))
+    }
+    fn estimate(&self, estimator: TokenEstimatorKind) -> TokenEstimate {
+        let Self {
+            ascii_bytes,
+            cjk_chars,
+            other_unicode_chars,
+            byte_count,
+        } = *self;
+        let ascii_tokens = ceil_div(ascii_bytes, 4);
+        let cjk_tokens = match estimator {
+            // MiniMax's public pricing guide estimates about 1,000 tokens per
+            // 1,600 Chinese characters. The runtime still uses the more
+            // conservative safety estimate for admission.
+            TokenEstimatorKind::MiniMaxM2 => ceil_div(cjk_chars.saturating_mul(5), 8),
+            TokenEstimatorKind::OpenAiCompatible
+            | TokenEstimatorKind::AnthropicCompatible
+            | TokenEstimatorKind::GenericUnicode => cjk_chars,
+        };
+        let provider_tokens = ascii_tokens
+            .saturating_add(cjk_tokens)
+            .saturating_add(other_unicode_chars)
+            .max(usize::from(byte_count != 0));
+        let byte_character_safety = ceil_div(ascii_bytes, 3)
+            .saturating_add(cjk_chars)
+            .saturating_add(other_unicode_chars);
+        let safety_tokens = provider_tokens
+            .max(byte_character_safety)
+            .max(usize::from(byte_count != 0));
 
-    let ascii_tokens = ceil_div(ascii_bytes, 4);
-    let cjk_tokens = match estimator {
-        // MiniMax's public pricing guide estimates about 1,000 tokens per
-        // 1,600 Chinese characters. The runtime still uses the more
-        // conservative safety estimate for admission.
-        TokenEstimatorKind::MiniMaxM2 => ceil_div(cjk_chars.saturating_mul(5), 8),
-        TokenEstimatorKind::OpenAiCompatible
-        | TokenEstimatorKind::AnthropicCompatible
-        | TokenEstimatorKind::GenericUnicode => cjk_chars,
-    };
-    let provider_tokens = ascii_tokens
-        .saturating_add(cjk_tokens)
-        .saturating_add(other_unicode_chars)
-        .max(usize::from(!text.is_empty()));
-    let byte_character_safety = ceil_div(ascii_bytes, 3)
-        .saturating_add(cjk_chars)
-        .saturating_add(other_unicode_chars);
-    let safety_tokens = provider_tokens
-        .max(byte_character_safety)
-        .max(usize::from(!text.is_empty()));
-
-    TokenEstimate {
-        estimator,
-        provider_tokens,
-        safety_tokens,
-        byte_count: text.len(),
-        char_count: text.chars().count(),
+        TokenEstimate {
+            estimator,
+            provider_tokens,
+            safety_tokens,
+            byte_count,
+            char_count: ascii_bytes + cjk_chars + other_unicode_chars,
+        }
     }
 }
 

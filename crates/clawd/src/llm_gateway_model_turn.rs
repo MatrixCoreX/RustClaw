@@ -6,8 +6,7 @@ use serde_json::json;
 use tracing::{info, warn};
 
 use super::{
-    llm_cost_policy_allows, record_llm_cost, start_llm_task_lease_heartbeat,
-    stop_llm_task_lease_heartbeat, touch_llm_task_lease, NO_ELIGIBLE_LLM_PROVIDER_ERR,
+    llm_cost_policy_allows, record_llm_cost, touch_llm_task_lease, NO_ELIGIBLE_LLM_PROVIDER_ERR,
     TASK_LLM_COST_POLICY_BLOCKED_ERR,
 };
 use crate::providers::client::ProviderErrorKind;
@@ -106,22 +105,8 @@ async fn run_native_model_turn_attempt(
     if routing_plan.providers.is_empty() {
         return Err(NO_ELIGIBLE_LLM_PROVIDER_ERR.to_string());
     }
-    state.note_task_llm_call_with_label_and_prompt_size(&task.task_id, prompt_label, prompt.len());
-    let logical_call_index = state.task_llm_call_count(&task.task_id);
-
-    touch_llm_task_lease(
-        state,
-        &task.task_id,
-        task.claim_attempt,
-        prompt_label,
-        "native_turn_start",
-    );
-    let mut heartbeat_stop = Some(start_llm_task_lease_heartbeat(
-        state.clone(),
-        task.task_id.clone(),
-        task.claim_attempt,
-        prompt_label,
-    ));
+    let mut call =
+        super::call::ModelCall::new(state, task, prompt_label, prompt_source, prompt.len());
     let call_started_at = std::time::Instant::now();
     let mut last_error = NO_ELIGIBLE_LLM_PROVIDER_ERR.to_string();
     let mut recoverable_blocker = None;
@@ -129,33 +114,15 @@ async fn run_native_model_turn_attempt(
     let mut context_length_error_count = 0_u64;
     let mut quota_error_count = 0_u64;
     let mut quota_provider = None;
-    let mut skipped_providers = Vec::new();
     let model_event_index = Arc::new(AtomicU64::new(0));
     let conversation_interrupt = state.worker.model_turn_interrupt_token(&task.task_id);
 
     for provider in routing_plan.providers {
         let provider_name = format!("{}:{}", provider.config.name, provider.config.model);
-        let breaker_attempt = provider.breaker.before_attempt();
-        match breaker_attempt.decision {
-            crate::providers::AttemptDecision::SkipCooldown { remaining_ms }
-            | crate::providers::AttemptDecision::SkipTrialInFlight {
-                retry_after_ms: remaining_ms,
-            } => {
-                skipped_providers.push((provider_name, remaining_ms));
-                continue;
-            }
-            crate::providers::AttemptDecision::Allow
-            | crate::providers::AttemptDecision::AllowTrial => {}
-        }
-        if !llm_cost_policy_allows(
-            state,
-            task,
-            Some(provider.config.name.as_str()),
-            prompt_source,
-        ) {
-            stop_llm_task_lease_heartbeat(&mut heartbeat_stop);
-            return Err(TASK_LLM_COST_POLICY_BLOCKED_ERR.to_string());
-        }
+        let Some((breaker_attempt, logical_call_index)) = call.begin(&provider, &provider_name)?
+        else {
+            continue;
+        };
         let provider_started_at = std::time::Instant::now();
         attempted_provider_count = attempted_provider_count.saturating_add(1);
         info!(
@@ -210,7 +177,6 @@ async fn run_native_model_turn_attempt(
         let provider_result = tokio::select! {
             biased;
             interrupted = super::interrupt::wait(state.worker.task_cancellation_token(&task.task_id), &conversation_interrupt) => {
-                stop_llm_task_lease_heartbeat(&mut heartbeat_stop);
                 crate::assistant_presentation::abort_active_answer(
                     state,
                     task,
@@ -317,7 +283,6 @@ async fn run_native_model_turn_attempt(
                     call_started_at.elapsed().as_millis() as u64,
                 );
                 state.clear_task_provider_blocker(&task.task_id);
-                stop_llm_task_lease_heartbeat(&mut heartbeat_stop);
                 touch_llm_task_lease(
                     state,
                     &task.task_id,
@@ -329,7 +294,6 @@ async fn run_native_model_turn_attempt(
             }
             Err(err) => {
                 if err.host_admission_blocked {
-                    stop_llm_task_lease_heartbeat(&mut heartbeat_stop);
                     return Err(err.message);
                 }
                 if err.kind == ProviderErrorKind::QuotaExhausted {
@@ -403,14 +367,14 @@ async fn run_native_model_turn_attempt(
     }
 
     if attempted_provider_count == 0 {
-        recoverable_blocker = super::provider_circuit_wait_blocker(&skipped_providers);
+        recoverable_blocker = super::provider_circuit_wait_blocker(&call.skipped);
     }
     if attempted_provider_count > 0 && quota_error_count == attempted_provider_count {
-        if skipped_providers.is_empty() {
+        if call.skipped.is_empty() {
             state.note_task_provider_quota_exhausted(&task.task_id, quota_provider.unwrap());
             recoverable_blocker = None;
         } else {
-            recoverable_blocker = super::provider_circuit_wait_blocker(&skipped_providers);
+            recoverable_blocker = super::provider_circuit_wait_blocker(&call.skipped);
         }
     }
     if let Some(blocker) = recoverable_blocker {
@@ -421,7 +385,6 @@ async fn run_native_model_turn_attempt(
         prompt_label,
         call_started_at.elapsed().as_millis() as u64,
     );
-    stop_llm_task_lease_heartbeat(&mut heartbeat_stop);
     if state.task_provider_quota_exhausted(&task.task_id).is_some() {
         return Err(super::PROVIDER_QUOTA_TERMINATED.to_string());
     }

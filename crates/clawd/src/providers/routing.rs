@@ -96,16 +96,18 @@ pub(crate) fn route_providers(
     hints: &ChatRequestHints,
 ) -> LlmProviderRoutingPlan {
     let required_modalities = normalized_modalities(&hints.required_input_modalities);
+    let mut prompt_stats = None;
     let mut candidates = providers
         .into_iter()
         .map(|provider| {
             let model_descriptor = provider.model_descriptor();
-            let prompt_estimate = crate::token_estimator::estimate_provider_tokens(
-                &provider.config.name,
-                &provider.config.provider_type,
-                &provider.config.model,
-                prompt,
-            );
+            let prompt_estimate = prompt_stats
+                .get_or_insert_with(|| crate::token_estimator::PromptTokenStats::scan(prompt))
+                .estimate_provider_tokens(
+                    &provider.config.name,
+                    &provider.config.provider_type,
+                    &provider.config.model,
+                );
             let required_context_window_tokens = prompt_estimate
                 .safety_tokens
                 .saturating_add(
