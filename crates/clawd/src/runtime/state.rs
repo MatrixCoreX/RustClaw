@@ -553,6 +553,7 @@ pub(crate) struct TaskMetricsRegistry {
     /// Task-scoped provider overrides reuse one validated runtime so HTTP,
     /// concurrency, latency, and circuit-breaker state remain coherent for the
     /// complete task. Entries are removed with the other per-task LLM state.
+    pub(crate) selected_runtime_pool: Arc<crate::task_model_selection::SelectedRuntimePool>,
     pub(crate) selected_llm_providers_per_task:
         Arc<Mutex<HashMap<String, crate::task_model_selection::TaskModelProviderSelection>>>,
     /// Live task-event wakeups. Event payloads and replay state live in SQLite; this registry only

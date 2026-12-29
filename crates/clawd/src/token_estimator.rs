@@ -97,13 +97,23 @@ impl PromptTokenStats {
         let mut ascii_bytes = 0usize;
         let mut cjk_chars = 0usize;
         let mut other_unicode_chars = 0usize;
+        // An ASCII request needs no Unicode classification. Counters
+        // below cannot overflow because each scalar occupies at least one byte.
+        if text.is_ascii() {
+            return Self {
+                ascii_bytes: text.len(),
+                cjk_chars: 0,
+                other_unicode_chars: 0,
+                byte_count: text.len(),
+            };
+        }
         for ch in text.chars() {
             if ch.is_ascii() {
-                ascii_bytes = ascii_bytes.saturating_add(1);
+                ascii_bytes += 1;
             } else if is_cjk_like(ch) {
-                cjk_chars = cjk_chars.saturating_add(1);
+                cjk_chars += 1;
             } else {
-                other_unicode_chars = other_unicode_chars.saturating_add(1);
+                other_unicode_chars += 1;
             }
         }
 

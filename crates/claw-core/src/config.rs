@@ -951,7 +951,7 @@ fn default_llm_cost_checkpoint_retry_after_seconds() -> u64 {
     3_600
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct LlmModelPricingConfig {
     pub provider: String,
     pub model: String,
@@ -1032,7 +1032,7 @@ fn default_llm_supports_tools() -> bool {
     false
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct LlmProviderConfig {
     pub name: String,
     #[serde(rename = "type")]
@@ -1084,7 +1084,7 @@ pub enum LlmCredentialSource {
 /// 完全一致——目的是把以前散落在 provider 实现里的"硬编码默认值"（OpenAI compat
 /// 的 `stream=false`、Anthropic 的 `max_tokens=4096` 等）显式化为可观测、可改的
 /// 配置入口，但不强制每个 provider 都填。
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 pub struct LlmProviderParams {
     /// Runtime-owned credential binding; file/request data cannot select it.
     /// Connection probes use their already-resolved key without changing vendor identity.

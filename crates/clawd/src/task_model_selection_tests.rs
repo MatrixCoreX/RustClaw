@@ -112,3 +112,42 @@ fn validated_selection_reuses_one_task_scoped_provider_runtime() {
     state.clear_task_llm_call_count(task_id);
     assert!(cached_task_selection(&state, task_id, "fixture", "fixture").is_none());
 }
+
+#[test]
+fn selected_runtime_reuses_only_equal_host_config_and_preserves_inflight_grants() {
+    let state = AppState::test_default_with_fixture_provider();
+    let config = state.core.llm_providers[0].config.clone();
+    let pool = &state.metrics.selected_runtime_pool;
+    let first = pool.resolve(config.clone(), None).unwrap();
+    let next = pool.resolve(config.clone(), None).unwrap();
+    assert!(Arc::ptr_eq(&first, &next));
+    let held = first.semaphore.try_acquire().unwrap();
+    assert_eq!(
+        next.semaphore.available_permits(),
+        first.config.max_concurrency.max(1) - 1
+    );
+    let mut changed = config.clone();
+    changed.api_key.push('x');
+    let rotated = pool.resolve(changed.clone(), None).unwrap();
+    assert!(!Arc::ptr_eq(&rotated, &first));
+    changed.base_url.push_str("/new");
+    let other = pool.resolve(changed, None).unwrap();
+    assert!(!Arc::ptr_eq(&other, &rotated));
+    assert!(!Arc::ptr_eq(
+        &SelectedRuntimePool::default()
+            .resolve(config.clone(), None)
+            .unwrap(),
+        &first
+    ));
+    for index in 0..10 {
+        let mut another = config.clone();
+        another.model = format!("test-{index}");
+        pool.resolve(another, None).unwrap();
+    }
+    assert_eq!(pool.0.lock().unwrap().len(), 8);
+    drop(held);
+    assert_eq!(
+        first.semaphore.available_permits(),
+        first.config.max_concurrency.max(1)
+    );
+}

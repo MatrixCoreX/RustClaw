@@ -271,6 +271,7 @@ pub(crate) fn build_providers(config: &AppConfig) -> Vec<Arc<LlmProviderRuntime>
         provider_override.as_deref(),
         model_override.as_deref(),
         true,
+        None,
     )
 }
 
@@ -279,7 +280,38 @@ pub(crate) fn build_providers_for_selection(
     provider_override: Option<&str>,
     model_override: Option<&str>,
 ) -> Vec<Arc<LlmProviderRuntime>> {
-    build_providers_with_overrides(config, provider_override, model_override, false)
+    build_providers_with_overrides(config, provider_override, model_override, false, None)
+}
+
+pub(crate) fn build_selected_providers(
+    state: &AppState,
+    config: &AppConfig,
+    provider: &str,
+    model: &str,
+) -> Vec<Arc<LlmProviderRuntime>> {
+    build_providers_with_overrides(
+        config,
+        Some(provider),
+        Some(model),
+        false,
+        Some(&state.metrics.selected_runtime_pool),
+    )
+}
+
+pub(crate) fn build_provider_runtime(
+    config: claw_core::config::LlmProviderConfig,
+    pricing: Option<claw_core::config::LlmModelPricingConfig>,
+) -> Option<Arc<LlmProviderRuntime>> {
+    let client = build_llm_http_client(config.timeout_seconds).ok()?;
+    let semaphore = Arc::new(Semaphore::new(config.max_concurrency.max(1)));
+    Some(Arc::new(LlmProviderRuntime {
+        config,
+        pricing,
+        latency: Arc::new(crate::providers::LlmProviderLatencyTracker::default()),
+        client,
+        semaphore,
+        breaker: Arc::new(crate::providers::CircuitBreaker::new()),
+    }))
 }
 
 fn build_providers_with_overrides(
@@ -287,6 +319,7 @@ fn build_providers_with_overrides(
     provider_override: Option<&str>,
     model_override: Option<&str>,
     log_env_overrides: bool,
+    pool: Option<&crate::task_model_selection::SelectedRuntimePool>,
 ) -> Vec<Arc<LlmProviderRuntime>> {
     if log_env_overrides {
         if let Some(model) = model_override {
@@ -309,16 +342,10 @@ fn build_providers_with_overrides(
             &runtime_cfg.provider_type,
             &runtime_cfg.model,
         );
-        let client = build_llm_http_client(runtime_cfg.timeout_seconds).ok()?;
-        let semaphore = Arc::new(Semaphore::new(runtime_cfg.max_concurrency.max(1)));
-        Some(Arc::new(LlmProviderRuntime {
-            config: runtime_cfg,
-            pricing,
-            latency: Arc::new(crate::providers::LlmProviderLatencyTracker::default()),
-            client,
-            semaphore,
-            breaker: Arc::new(crate::providers::CircuitBreaker::new()),
-        }))
+        match pool {
+            Some(pool) => pool.resolve(runtime_cfg, pricing),
+            None => build_provider_runtime(runtime_cfg, pricing),
+        }
     })
     .collect();
     if providers.is_empty() {

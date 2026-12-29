@@ -16,6 +16,51 @@ pub(crate) struct TaskModelProviderSelection {
     providers: Vec<Arc<LlmProviderRuntime>>,
 }
 
+/// Bounded to one application state. Only a fresh, host-resolved config
+/// can match. The cache never decides what a task is allowed to select.
+#[derive(Default)]
+pub(crate) struct SelectedRuntimePool(
+    std::sync::Mutex<std::collections::VecDeque<Arc<LlmProviderRuntime>>>,
+);
+
+impl SelectedRuntimePool {
+    pub(crate) fn resolve(
+        &self,
+        config: claw_core::config::LlmProviderConfig,
+        pricing: Option<claw_core::config::LlmModelPricingConfig>,
+    ) -> Option<Arc<LlmProviderRuntime>> {
+        const CAPACITY: usize = 8;
+        let matches =
+            |entry: &Arc<LlmProviderRuntime>| entry.config == config && entry.pricing == pricing;
+        {
+            let mut entries = self.0.lock().ok()?;
+            if let Some(index) = entries.iter().position(matches) {
+                let found = entries.remove(index)?;
+                entries.push_front(found.clone());
+                return Some(found);
+            }
+        }
+        // Building the transport may load system certificates. Do not hold
+        // a registry lock while it runs. Recheck for a concurrent winner.
+        let created = crate::llm_gateway::build_provider_runtime(config, pricing)?;
+        let mut entries = self.0.lock().ok()?;
+        if let Some(entry) = entries
+            .iter()
+            .find(|entry| entry.config == created.config && entry.pricing == created.pricing)
+        {
+            return Some(entry.clone());
+        }
+        entries.retain(|entry| {
+            entry.config.name != created.config.name || entry.config.model != created.config.model
+        });
+        if entries.len() >= CAPACITY {
+            entries.pop_back();
+        }
+        entries.push_front(created.clone());
+        Some(created)
+    }
+}
+
 pub(crate) fn validate_and_stamp_task_model_selection(
     state: &AppState,
     payload: &mut Value,
@@ -42,8 +87,7 @@ pub(crate) fn validate_and_stamp_task_model_selection(
     let config =
         AppConfig::load(&crate::runtime::active_runtime_config_path(state).to_string_lossy())
             .map_err(|_| "task_model_runtime_config_unavailable")?;
-    let providers =
-        crate::llm_gateway::build_providers_for_selection(&config, Some(provider), Some(model));
+    let providers = crate::llm_gateway::build_selected_providers(state, &config, provider, model);
     if providers.is_empty()
         || providers
             .iter()
@@ -83,8 +127,7 @@ pub(crate) fn providers_for_task_model_selection(
             Ok(config) => config,
             Err(_) => return Some(Vec::new()),
         };
-    let providers =
-        crate::llm_gateway::build_providers_for_selection(&config, Some(provider), Some(model));
+    let providers = crate::llm_gateway::build_selected_providers(state, &config, provider, model);
     let providers = providers
         .into_iter()
         .filter(|runtime| runtime.config.model == model)
