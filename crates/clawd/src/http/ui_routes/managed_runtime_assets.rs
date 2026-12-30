@@ -40,7 +40,7 @@ fn managed_runtime_asset_catalog() -> &'static [ManagedRuntimeAssetDefinition] {
             source: "iic/SenseVoiceSmall",
             selector: "master",
             remote_ref: "refs/heads/master",
-            expected_commit: "e85fea2f6ff87aef2092e6339f33d82cfec9c646",
+            expected_commit: "14c370a63178e54819c921818fa6aaeb34b1af63",
             required_files: &["model.pt", "config.yaml", "MODEL_LICENSE.md"],
             unsupported_targets: &[("macos", "x86_64")],
         },
