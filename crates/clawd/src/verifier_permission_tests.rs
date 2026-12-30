@@ -586,7 +586,11 @@ fn never_approval_does_not_confirm_sandbox_allowed_workspace_write() {
 
 #[test]
 fn command_permission_preview_keeps_nested_external_paths_in_the_simulation() {
-    let state = state_with_tool_policy(ToolSandboxMode::ReadOnly, ToolApprovalPolicy::Always);
+    let mut state = state_with_tool_policy(ToolSandboxMode::ReadOnly, ToolApprovalPolicy::Always);
+    // The default fixture uses the entire OS temp directory as the workspace.
+    // Use a child so the simulated /tmp target is external on every CI host.
+    let workspace = tempfile::tempdir().expect("isolated test workspace");
+    state.skill_rt.workspace_root = workspace.path().to_owned();
     let command = "sudo rm -rf /tmp/agent-runtime-never-run";
     let outer = json!({"action":"preview_command_permission", "command":command});
     let external = |args: &serde_json::Value| {
