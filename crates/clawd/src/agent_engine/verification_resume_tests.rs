@@ -279,7 +279,16 @@ async fn provider_recovery_resumes_persisted_verification_without_replaying_tool
     let persisted = waiting.task_journal.unwrap().task_checkpoint.unwrap();
     // Serialize/deserialize the durable checkpoint, not the live in-memory binding.
     let cp = serde_json::from_slice(&serde_json::to_vec(&persisted).unwrap()).unwrap();
+    // A provider becoming ready does not cancel its previous Retry-After.
+    // Keep the same runtime and cross the cooldown before resuming verification.
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let breaker = &state.core.llm_providers[0].breaker;
+    let throttled = breaker.snapshot();
+    assert_eq!(throttled.state, "open");
+    assert_eq!(throttled.current_cooldown_ms, 60_000);
+    assert!(throttled.remaining_cooldown_ms > 0);
     available.store(true, Ordering::SeqCst);
+    breaker.expire_cooldown_for_test();
     let reply = run_agent_with_tools_seeded(&state, &task, "fixture", "fixture", None, &cp, &[])
         .await
         .unwrap();
@@ -302,6 +311,7 @@ async fn provider_recovery_resumes_persisted_verification_without_replaying_tool
         Some(&1)
     );
     assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(breaker.snapshot().state, "closed");
     state
         .core
         .db

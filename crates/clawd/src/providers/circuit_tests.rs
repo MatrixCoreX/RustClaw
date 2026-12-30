@@ -107,10 +107,17 @@ fn half_open_admits_only_one_trial() {
     ));
 }
 
+impl CircuitBreaker {
+    /// Simulate elapsed time on this fixture only, including a provider's Retry-After.
+    pub(crate) fn expire_cooldown_for_test(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        assert_eq!(inner.state, State::Open);
+        inner.opened_at = Some(Instant::now() - Duration::from_millis(inner.cooldown_ms()));
+    }
+}
+
 fn expire_cooldown(cb: &CircuitBreaker) {
-    let mut inner = cb.inner.lock().unwrap();
-    assert_eq!(inner.state, State::Open);
-    inner.opened_at = Some(Instant::now() - Duration::from_millis(inner.current_cooldown_ms));
+    cb.expire_cooldown_for_test();
 }
 
 #[test]
@@ -327,7 +334,7 @@ fn retry_after_respects_concurrent_replies_and_releases_a_single_trial() {
         breaker.before_attempt().decision,
         AttemptDecision::SkipCooldown { .. }
     ));
-    breaker.inner.lock().unwrap().opened_at = Some(Instant::now() - Duration::from_secs(121));
+    breaker.expire_cooldown_for_test();
     let trial = breaker.before_attempt();
     assert_eq!(trial.decision, AttemptDecision::AllowTrial);
     assert!(matches!(
