@@ -1,7 +1,44 @@
 """Strict, ordered workspace-file lifecycle evidence for NL acceptance only."""
 import json
 import re
-from pathlib import PurePosixPath
+import tomllib
+from pathlib import Path, PurePosixPath
+
+
+def workspace_fact_assertion(fact, text, root=None):
+    """Compare public fixture facts only. A case cannot select a path or config key."""
+    root = Path(__file__).resolve().parents[2] if root is None else root.resolve()
+    detail = {"kind": "workspace_fact", "fact": fact, "ok": False}
+    try:
+        if fact == "cwd":
+            expected = str(root)
+        elif fact == "readme_title":
+            path = root / "README.md"
+            if path.resolve() != path or not path.is_file():
+                return detail
+            with path.open(encoding="utf-8") as stream:
+                line = stream.readline(1025)
+            if len(line) > 1024 or not line.startswith("# "):
+                return detail
+            expected = line[2:].strip()
+        elif fact == "selected_vendor":
+            path = root / "configs" / "config.toml"
+            if path.resolve() != path or not path.is_file():
+                return detail
+            with path.open("rb") as stream:
+                expected = tomllib.load(stream)["llm"]["selected_vendor"]
+            if not isinstance(expected, str) or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,80}", expected):
+                return detail
+        else:
+            return detail
+    except (KeyError, OSError, RuntimeError, TypeError, ValueError):
+        return detail
+    # The reply may be plain text, a Markdown excerpt or structured JSON.
+    if expected:
+        boundary = r"[\w./-]" if fact == "cwd" else r"[\w-]"
+        pattern = rf"(?<!{boundary}){re.escape(expected)}(?!{boundary})"
+        detail["ok"] = re.search(pattern, text) is not None
+    return detail
 
 
 def digest(value):

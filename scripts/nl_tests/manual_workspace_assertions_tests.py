@@ -2,7 +2,11 @@
 import copy
 import hashlib
 import json
+import tempfile
 import unittest
+from pathlib import Path
+
+from manual_workspace_assertions import workspace_fact_assertion
 
 from manual_case_assertions import evaluate_expectations
 
@@ -219,6 +223,44 @@ class WorkspaceLifecycleTests(unittest.TestCase):
         for spec in ({}, {**SPEC, "sha256": "bad"}, {**SPEC, "size_bytes": True},
                      {**SPEC, "path": "../outside"}, {**SPEC, "schema_version": 2}):
             self.assertEqual(check(evidence(), spec), "fail")
+
+
+class WorkspaceFactTests(unittest.TestCase):
+    def test_fixture_values_are_exact_and_portable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "README.md").write_text("# Example Title\nsecond line\n", encoding="utf-8")
+            (root / "configs").mkdir()
+            (root / "configs/config.toml").write_text(
+                '[llm]\nselected_vendor = "sample"\nother = "private"\n', encoding="utf-8"
+            )
+            for fact, good, bad in [
+                ("cwd", f"stdout: {root}", f"stdout: {root}/extra"),
+                ("readme_title", "first_line: # Example Title", "second line"),
+                ("selected_vendor", '{"value":"sample"}', "sample-other"),
+            ]:
+                self.assertTrue(workspace_fact_assertion(fact, good, root)["ok"])
+                self.assertFalse(workspace_fact_assertion(fact, bad, root)["ok"])
+            for key in ["llm.other", "../README.md", ""]:
+                detail = workspace_fact_assertion(key, "private", root)
+                self.assertFalse(detail["ok"])
+                self.assertNotIn("private", json.dumps(detail))
+
+    def test_missing_or_redirected_values_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertFalse(workspace_fact_assertion("selected_vendor", "", root)["ok"])
+            (root / "untrusted").write_text("# Unknown\n", encoding="utf-8")
+            (root / "README.md").symlink_to("untrusted")
+            self.assertFalse(workspace_fact_assertion("readme_title", "Unknown", root)["ok"])
+
+    def test_workspace_fact_never_substitutes_for_tool_evidence(self):
+        root = str(Path(__file__).resolve().parents[2])
+        for tags, status in [("", "pass"), ("requires_tool_call=true", "fail")]:
+            actual, _ = evaluate_expectations(
+                "workspace_fact:cwd", tags, {}, "succeeded", root, {}, {}
+            )
+            self.assertEqual(actual, status)
 
 
 if __name__ == "__main__":

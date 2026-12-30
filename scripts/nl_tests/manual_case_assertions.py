@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from manual_workspace_assertions import workspace_file_cycle_assertion
+from manual_workspace_assertions import workspace_fact_assertion, workspace_file_cycle_assertion
 from manual_execution_assertions import step_contract_assertion
 from manual_trace_evidence import restore_execution_streams
 from expectation_directives import split_expectation_directives
@@ -934,6 +934,10 @@ def evaluate_expectations(
             ok = detail["ok"]
         elif raw.startswith("step_contract_json:"):
             detail = step_contract_assertion(raw[len("step_contract_json:"):], actual_call_steps(result))
+            details.append(detail)
+            ok = detail["ok"]
+        elif raw.startswith("workspace_fact:"):
+            detail = workspace_fact_assertion(raw.removeprefix("workspace_fact:"), text)
             details.append(detail)
             ok = detail["ok"]
         elif raw.startswith("workspace_file_cycle:"):
