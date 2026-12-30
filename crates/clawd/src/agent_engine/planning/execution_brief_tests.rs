@@ -103,3 +103,34 @@ fn workload_follows_structured_work_and_recovers_after_a_correction() {
     resumed.stamp(&mut request);
     assert_eq!(request.metadata["planner_effort_v1"], "medium");
 }
+
+#[test]
+fn alternating_failures_request_a_change_until_a_matching_success() {
+    let mut state = LoopState::new();
+    for (id, action, status, count) in [
+        ("1", "a", "error", 1),
+        ("2", "b", "error", 1),
+        ("3", "a", "error", 2),
+        ("4", "a", "ok", 0),
+        ("5", "a", "error", 1),
+    ] {
+        state.attempt_ledger_entries.push(
+            super::super::super::attempt_ledger::AttemptLedgerEntry {
+                attempt_id: id.into(),
+                action_ref: action.into(),
+                args_fingerprint: "args".into(),
+                status: status.into(),
+                retry_allowed: true,
+                ..Default::default()
+            },
+        );
+        let summary = execution_progress(&state);
+        if count == 0 {
+            assert!(summary.get("recovery").is_none());
+        } else {
+            assert_eq!(summary["recovery"]["same_failure_count"], count);
+            assert_eq!(summary["recovery"]["avoid_unchanged_repeat"], count > 1);
+            assert_eq!(summary["recovery"]["allowed_by_receipt"], true);
+        }
+    }
+}

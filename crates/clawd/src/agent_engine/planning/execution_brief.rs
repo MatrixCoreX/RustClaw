@@ -4,11 +4,15 @@ use super::{AppState, ClaimedTask, LoopState};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
+#[path = "recovery_memory.rs"]
+mod recovery_memory;
+
 #[derive(Default)]
 pub(super) struct ContextReads {
     pub(super) replies: String,
     plan: Option<Value>,
     previous_delivery: Option<Value>,
+    recovery_history: Option<Value>,
 }
 
 // Overlap optional reads with prompt rendering. Neither a saturated pool
@@ -22,11 +26,27 @@ pub(super) fn start_reads(
     let recent = recall
         && runtime.round_no <= 2
         && crate::repo::child_tasks::child_result_contract_for_task(task).is_none();
+    let scope = runtime
+        .attempt_ledger_entries
+        .last()
+        .filter(|a| recall && a.status == "error")
+        .and_then(|a| crate::task_journal::evaluation::skill_scope(&a.tool_or_skill));
     let (state, task) = (state.clone(), task.clone());
     tokio::task::spawn_blocking(move || {
         let mut reads = ContextReads::default();
         if let Some(db) = state.core.db.try_get() {
             reads.plan = plan_state(&db, &task.task_id).ok();
+            if let Some(scope) = scope {
+                reads.recovery_history = recovery_memory::recall(
+                    &db,
+                    &task,
+                    &scope,
+                    state.policy.memory.long_term_enabled,
+                    crate::now_ts_u64(),
+                )
+                .ok()
+                .flatten();
+            }
             if recent {
                 if let Some(key) = task.user_key.as_deref() {
                     reads.previous_delivery =
@@ -127,6 +147,9 @@ pub(super) fn append(
     if let Some(plan) = reads.plan {
         brief["plan"] = plan;
     }
+    if let Some(history) = reads.recovery_history {
+        brief["recovery_history"] = history;
+    }
     if let Some(files) = reads.previous_delivery {
         brief["previous_delivery"] = files;
     }
@@ -157,16 +180,21 @@ fn execution_progress(runtime: &LoopState) -> Value {
                 .attempt_ledger_entries
                 .iter()
                 .rev()
+                // An unrelated operation may be interleaved in a stalled
+                // sequence. A success or a changed receipt ends that sequence.
+                .filter(|a| {
+                    a.action_ref == last.action_ref && a.args_fingerprint == last.args_fingerprint
+                })
                 .take_while(|a| {
                     a.status == last.status
-                        && a.action_ref == last.action_ref
-                        && a.args_fingerprint == last.args_fingerprint
+                        && a.verifier_reason_code == last.verifier_reason_code
                         && a.missing_evidence == last.missing_evidence
                         && a.recovery_action == last.recovery_action
                         && a.error_code == last.error_code
                 })
                 .count();
             progress["recovery"] = json!({"last_attempt":last.attempt_id,"same_failure_count":repeats,
+                "avoid_unchanged_repeat":repeats>1 || !last.retry_allowed,
                 "allowed_by_receipt":last.retry_allowed,"missing":last.missing_evidence.iter().take(5).collect::<Vec<_>>(),
                 "recovery_action":last.recovery_action,"change_approach":repeats>1 || !last.retry_allowed});
         }

@@ -846,9 +846,9 @@ pub(crate) fn build_recent_assistant_replies_context(
     let max_replies = max_replies.max(1);
     let preview_chars = preview_chars.max(48);
     let user_key = effective_user_key(user_key, user_id, chat_id);
-    let db = match state.core.db.get() {
-        Ok(db) => db,
-        Err(_) => return "<none>".to_string(),
+    let db = match state.core.db.try_get() {
+        Some(db) => db,
+        None => return "<none>".to_string(),
     };
 
     let rows = query_recent_memories_for_chat(&db, user_id, chat_id, &user_key, max_replies * 6)
