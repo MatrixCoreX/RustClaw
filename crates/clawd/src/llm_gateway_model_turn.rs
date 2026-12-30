@@ -48,6 +48,7 @@ fn provider_hints<'a>(
     hints: &'a crate::ChatRequestHints,
     request: &ModelTurnRequest,
     supported: bool,
+    prompt_label: &str,
 ) -> std::borrow::Cow<'a, crate::ChatRequestHints> {
     let mut view = std::borrow::Cow::Borrowed(hints);
     if supported && hints.reasoning_effort.is_none() && hints.minimum_output_tokens.is_none() {
@@ -57,7 +58,14 @@ fn provider_hints<'a>(
             .and_then(serde_json::Value::as_str)
             .filter(|s| matches!(*s, "low" | "medium" | "high"))
         {
-            view.to_mut().reasoning_effort = Some(effort.to_owned());
+            // Retry builders preserve the original tool and metadata contract.
+            // Raise effort only at the gateway for an actual repair attempt.
+            let selected = if prompt_label == "plan_repair" {
+                "high"
+            } else {
+                effort
+            };
+            view.to_mut().reasoning_effort = Some(selected.to_owned());
         }
     }
     view
@@ -181,8 +189,12 @@ async fn run_native_model_turn_attempt(
             .host_admission
             .as_ref()
             .map_or(0, |guard| guard.attempts_started());
-        let attempt_hints =
-            provider_hints(&hints, request, provider.model_capabilities().reasoning);
+        let attempt_hints = provider_hints(
+            &hints,
+            request,
+            provider.model_capabilities().reasoning,
+            prompt_label,
+        );
         let provider_turn = crate::providers::call_model_turn_with_retry(
             provider.clone(),
             request,

@@ -111,22 +111,33 @@ fn automatic_effort_is_provider_local_and_preserves_explicit_controls() {
         .insert("planner_effort_v1".into(), json!("high"));
     let mut hints = crate::ChatRequestHints::default();
     assert_eq!(
-        provider_hints(&hints, &request, true)
+        provider_hints(&hints, &request, true, "plan")
             .reasoning_effort
             .as_deref(),
         Some("high")
     );
-    assert!(provider_hints(&hints, &request, false)
+    assert!(provider_hints(&hints, &request, false, "plan")
         .reasoning_effort
         .is_none());
+    request
+        .metadata
+        .insert("planner_effort_v1".into(), json!("low"));
+    let before = request.metadata.clone();
+    assert_eq!(
+        provider_hints(&hints, &request, true, "plan_repair")
+            .reasoning_effort
+            .as_deref(),
+        Some("high")
+    );
+    assert_eq!(before, request.metadata);
     hints.minimum_output_tokens = Some(8192);
-    assert!(provider_hints(&hints, &request, true)
+    assert!(provider_hints(&hints, &request, true, "plan")
         .reasoning_effort
         .is_none());
     hints.minimum_output_tokens = None;
     hints.reasoning_effort = Some("low".into());
     assert_eq!(
-        provider_hints(&hints, &request, true)
+        provider_hints(&hints, &request, true, "plan_repair")
             .reasoning_effort
             .as_deref(),
         Some("low")
@@ -135,7 +146,7 @@ fn automatic_effort_is_provider_local_and_preserves_explicit_controls() {
     request
         .metadata
         .insert("planner_effort_v1".into(), json!("invalid"));
-    assert!(provider_hints(&hints, &request, true)
+    assert!(provider_hints(&hints, &request, true, "plan")
         .reasoning_effort
         .is_none());
 }

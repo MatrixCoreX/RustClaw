@@ -1521,7 +1521,6 @@ fn native_contract_retry_request(
     repair_signal: &str,
 ) -> ModelTurnRequest {
     let mut request = request.clone();
-    execution_brief::Workload::Correction.stamp(&mut request);
     let repair_observation = serde_json::from_str::<Value>(repair_signal).ok();
     let error_code = repair_observation
         .as_ref()
