@@ -45,6 +45,9 @@ pub(crate) struct SkillViews {
 pub(crate) struct LlmPromptBucket {
     pub(crate) count: u64,
     pub(crate) elapsed_ms: u64,
+    /// (logical call index, milliseconds since provider start) for native streams.
+    pub(crate) first_native_delta: Option<(u64, u64)>,
+    pub(crate) first_public_delta: Option<(u64, u64)>,
     pub(crate) provider_attempt_count: u64,
     pub(crate) provider_retry_count: u64,
     pub(crate) provider_selection_count: u64,
@@ -1213,6 +1216,33 @@ impl AppState {
             .entry(label.to_string())
             .or_default();
         bucket.elapsed_ms = bucket.elapsed_ms.saturating_add(elapsed_ms);
+    }
+
+    pub(crate) fn note_stream_latency(
+        &self,
+        task_id: &str,
+        index: u64,
+        elapsed_ms: u64,
+        public: bool,
+    ) {
+        let label = self
+            .metrics
+            .llm_call_sequence_per_task
+            .lock()
+            .unwrap()
+            .get(task_id)
+            .and_then(|calls| calls.iter().rev().find(|c| c.call_index == index))
+            .map(|c| c.prompt_label.clone());
+        let Some(label) = label else { return };
+        let mut metrics = self.metrics.llm_by_prompt_per_task.lock().unwrap();
+        if let Some(bucket) = metrics.get_mut(task_id).and_then(|m| m.get_mut(&label)) {
+            let slot = if public {
+                &mut bucket.first_public_delta
+            } else {
+                &mut bucket.first_native_delta
+            };
+            slot.get_or_insert((index, elapsed_ms));
+        }
     }
 
     pub(crate) fn note_task_prompt_size_with_label(

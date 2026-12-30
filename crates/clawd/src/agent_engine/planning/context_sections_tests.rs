@@ -143,3 +143,28 @@ fn new_round_defers_only_post_observation_details_and_retains_evidence_rules() {
         assert!(active.contains("task_plan_reconciliation_required"));
     }
 }
+
+#[test]
+fn measure_identical_goal_projection() {
+    let request = "sample input 交付内容と条件。".repeat(256);
+    let reference = project_goal(TEMPLATE, &request, &request);
+    let render = |goal: &str| {
+        crate::render_prompt_template(
+            TEMPLATE,
+            &[("__USER_REQUEST__", &request), ("__GOAL__", goal)],
+        )
+    };
+    let before = render(&request);
+    let after = render(reference);
+    assert_eq!(after.matches(&request).count(), 1);
+    assert_eq!(before.matches(&request).count(), 2);
+    let changed = format!("{request}!");
+    assert_eq!(project_goal(TEMPLATE, &request, &changed), changed);
+    assert_eq!(project_goal("__GOAL__", &request, &request), request);
+    let tokens = |text: &str| crate::token_estimator::estimate_generic_tokens(text).provider_tokens;
+    assert!(tokens(&after) < tokens(&before));
+    println!(
+        "TOKEN_SAMPLE {}",
+        serde_json::json!({"before":tokens(&before),"after":tokens(&after),"saved_bytes":before.len()-after.len()})
+    );
+}

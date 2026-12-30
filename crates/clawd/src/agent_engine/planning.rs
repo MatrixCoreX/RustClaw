@@ -397,11 +397,13 @@ pub(super) async fn plan_round_actions(
     let native_last_output = planner_last_observation(loop_state);
     let native_attempt_ledger =
         native_ledger_projection::project(&attempt_ledger, &native_last_output);
+    let active_turn = sections.project(&native_turn_context.template);
+    let projected_goal = context_sections::project_goal(&active_turn, &user_request_for_prompt, goal);
     let mut native_user_prompt = crate::render_prompt_template(
-        &sections.project(&native_turn_context.template),
+        &active_turn,
         &[
             ("__USER_REQUEST__", &user_request_for_prompt),
-            ("__GOAL__", goal),
+            ("__GOAL__", projected_goal),
             ("__TURN_ANALYSIS__", &turn_analysis),
             ("__REQUEST_LANGUAGE_HINT__", &request_language_hint),
             ("__ROUND__", &loop_state.round_no.to_string()),

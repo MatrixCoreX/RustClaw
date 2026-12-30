@@ -183,3 +183,28 @@ fn observer_never_publishes_private_text_or_non_respond_tool_arguments() {
     assert!(!serialized.contains("filesystem.read_text_range"));
     assert!(!serialized.contains(r#""path":"secret""#));
 }
+
+#[test]
+fn measure_stream_fragment_checks() {
+    let text = r#"abc\"def\\"#.repeat(8192);
+    let raw = format!(r#"{{"shape":"free_text","content":"{text}"}}"#);
+    let mut parser = IncrementalRespondParser::default();
+    let mut checks = 0;
+    let mut observed = None;
+    for byte in raw.as_bytes() {
+        parser.push(std::str::from_utf8(std::slice::from_ref(byte)).unwrap());
+        if parser.pending_check {
+            checks += 1;
+        }
+        if let Some(value) = parser.take_candidate() {
+            assert!(observed.replace(value).is_none());
+        }
+    }
+    let expected: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(observed.as_deref(), expected["content"].as_str());
+    assert_eq!(checks, 4);
+    println!(
+        "STREAM_SAMPLE {}",
+        json!({"fragments":raw.len(),"checks":checks})
+    );
+}

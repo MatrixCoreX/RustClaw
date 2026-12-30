@@ -39,10 +39,10 @@ pub(crate) fn publish_provisional_answer(
     answer_text: &str,
     provider_started_at_ms: u64,
     provider_first_byte_at_ms: u64,
-) {
+) -> Option<u64> {
     let content = crate::visible_text::sanitize_user_visible_text(answer_text);
     if content.trim().is_empty() {
-        return;
+        return None;
     }
     let published_at_ms = epoch_ms();
     let common = presentation_common(
@@ -85,8 +85,9 @@ pub(crate) fn publish_provisional_answer(
     );
     let mut sequence = 1u64;
     let mut offset = 0usize;
+    let mut first_delta = None;
     for delta in utf8_chunks(&content, TERMINAL_DELTA_MAX_BYTES) {
-        publish_claimed_payload(
+        let sent = publish_claimed_payload(
             state,
             task,
             "assistant_output_delta",
@@ -99,9 +100,13 @@ pub(crate) fn publish_provisional_answer(
                 }),
             ),
         );
+        if sent && sequence == 1 {
+            first_delta = Some(epoch_ms().saturating_sub(provider_started_at_ms));
+        }
         sequence += 1;
         offset += delta.len();
     }
+    first_delta
 }
 
 pub(crate) fn abort_active_answer(
@@ -351,16 +356,18 @@ fn publish_claimed_payload(
     task: &ClaimedTask,
     event_kind: &'static str,
     payload: Value,
-) {
-    if let Err(error) =
-        crate::task_event_transport::publish_claimed_event(state, task, event_kind, payload)
-    {
-        tracing::warn!(
-            event = "assistant_presentation_publish_failed",
-            task_id = %task.task_id,
-            event_kind,
-            error = %crate::truncate_for_log(&error.to_string())
-        );
+) -> bool {
+    match crate::task_event_transport::publish_claimed_event(state, task, event_kind, payload) {
+        Ok(event) => event.is_some(),
+        Err(error) => {
+            tracing::warn!(
+                event = "assistant_presentation_publish_failed",
+                task_id = %task.task_id,
+                event_kind,
+                error = %crate::truncate_for_log(&error.to_string())
+            );
+            false
+        }
     }
 }
 

@@ -14,6 +14,9 @@ const MAX_RESPOND_ARGUMENT_BYTES: usize = 512 * 1024;
 struct IncrementalRespondParser {
     raw: String,
     failed: bool,
+    in_string: bool,
+    escaped: bool,
+    pending_check: bool,
 }
 
 impl IncrementalRespondParser {
@@ -26,7 +29,25 @@ impl IncrementalRespondParser {
             self.raw.clear();
             return;
         }
+        // The two required JSON strings cannot become complete until an
+        // unescaped closing quote arrives. Carry escaping across fragments.
+        for byte in delta.bytes() {
+            if self.escaped {
+                self.escaped = false;
+            } else if self.in_string && byte == b'\\' {
+                self.escaped = true;
+            } else if byte == b'"' {
+                self.pending_check |= self.in_string;
+                self.in_string = !self.in_string;
+            }
+        }
         self.raw.push_str(delta);
+    }
+
+    fn take_candidate(&mut self) -> Option<String> {
+        std::mem::take(&mut self.pending_check)
+            .then(|| self.terminal_answer())
+            .flatten()
     }
 
     fn terminal_answer(&self) -> Option<String> {
@@ -300,8 +321,10 @@ impl NativePresentationObserver {
                 inner.published_stream = false;
                 inner.calls.clear();
             }
-            ModelTurnEvent::TextDelta { .. } => {
-                self.note_provider_byte();
+            ModelTurnEvent::TextDelta { text } => {
+                if !text.is_empty() {
+                    self.note_provider_byte();
+                }
             }
             ModelTurnEvent::ToolCallDelta {
                 index,
@@ -312,7 +335,9 @@ impl NativePresentationObserver {
                 self.note_provider_byte();
                 let candidate = {
                     let mut inner = self.inner.lock().unwrap();
-                    let already_published = inner.published_stream;
+                    if inner.published_stream {
+                        return;
+                    }
                     let call = inner.calls.entry(*index).or_default();
                     if let Some(name) = name
                         .as_deref()
@@ -322,11 +347,11 @@ impl NativePresentationObserver {
                         call.name = Some(name.to_string());
                     }
                     call.parser.push(arguments_delta);
-                    if already_published || call.name.as_deref() != Some("respond") {
+                    if call.name.as_deref() != Some("respond") {
                         None
                     } else {
                         call.parser
-                            .terminal_answer()
+                            .take_candidate()
                             .map(|content| (*index, content))
                     }
                 };
@@ -355,7 +380,18 @@ impl NativePresentationObserver {
 
     fn note_provider_byte(&self) {
         let mut inner = self.inner.lock().unwrap();
-        inner.provider_first_byte_at_ms.get_or_insert_with(epoch_ms);
+        if inner.provider_first_byte_at_ms.is_none() && inner.provider_started_at_ms != 0 {
+            let now = epoch_ms();
+            inner.provider_first_byte_at_ms = Some(now);
+            let elapsed = now.saturating_sub(inner.provider_started_at_ms);
+            drop(inner);
+            self.state.note_stream_latency(
+                &self.task.task_id,
+                self.logical_call_index,
+                elapsed,
+                false,
+            );
+        }
     }
 
     fn publish_answer(&self, tool_index: usize, content: &str) {
@@ -382,7 +418,7 @@ impl NativePresentationObserver {
             provider_attempt,
             tool_index,
         );
-        super::assistant_presentation::publish_provisional_answer(
+        let published = super::assistant_presentation::publish_provisional_answer(
             &self.state,
             &self.task,
             &stream_id,
@@ -394,6 +430,16 @@ impl NativePresentationObserver {
             provider_started_at_ms,
             provider_first_byte_at_ms,
         );
+        if provider_started_at_ms != 0 {
+            if let Some(elapsed) = published {
+                self.state.note_stream_latency(
+                    &self.task.task_id,
+                    self.logical_call_index,
+                    elapsed,
+                    true,
+                );
+            }
+        }
     }
 }
 

@@ -3,6 +3,21 @@
 use super::LoopState;
 use crate::turn_boundary_envelope::{TurnBoundaryEnvelope, TurnInputMaterialization};
 
+// Preserve the full request. Only an exact duplicate in the trusted
+// two-section layout may be replaced, before any template substitution.
+pub(super) fn project_goal<'a>(template: &str, request: &str, goal: &'a str) -> &'a str {
+    const REFERENCE: &str = "Same as CURRENT_USER_REQUEST.";
+    if goal.len() > REFERENCE.len() * 4
+        && goal == request
+        && template.contains("### CURRENT_USER_REQUEST\n__USER_REQUEST__")
+        && template.contains("### CURRENT_GOAL\n__GOAL__")
+    {
+        REFERENCE
+    } else {
+        goal
+    }
+}
+
 pub(super) struct Sections {
     observations: bool,
     child_contract: bool,
