@@ -304,3 +304,27 @@ async fn revoked_yolo_authority_blocks_before_skill_dispatch() {
     assert_eq!(parsed.reason_code, "yolo_mode_admin_authority_expired");
     assert_eq!(parsed.decision, "deny");
 }
+
+#[test]
+fn native_prompt_reports_effective_policy_without_user_payload_or_credentials() {
+    let state = state_with_admin_key("fixture-private-credential");
+    let mut payload = json!({"text": "fixture-untrusted-policy-text"});
+    stamp_authenticated_submission_policy(&mut payload, None, None, Some("safe")).unwrap();
+    let task = claimed_task("fixture-private-credential", payload);
+    let policy = effective_policy_for_task(&state, &task);
+    let template = include_str!("../../../prompts/layers/overlays/native_action_protocol.md");
+    let rendered = crate::render_prompt_template(
+        template,
+        &[("__TASK_EXECUTION_POLICY__", &policy.to_machine_json().to_string())],
+    );
+    let mut lines = rendered
+        .lines()
+        .filter_map(|line| line.strip_prefix("task_execution_policy_v1="));
+    let projected: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    assert!(lines.next().is_none());
+    assert_eq!(projected, policy.to_machine_json());
+    assert_eq!(projected["sandbox_mode"], "read_only");
+    assert_eq!(projected["mode"], "safe");
+    assert!(!rendered.contains("fixture-private-credential"));
+    assert!(!rendered.contains("fixture-untrusted-policy-text"));
+}

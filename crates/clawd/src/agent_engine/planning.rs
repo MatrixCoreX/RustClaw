@@ -362,15 +362,14 @@ pub(super) async fn plan_round_actions(
         loop_state, boundary_envelope_for_prompt, contract.is_some(), verified.is_some(),
     );
     let active_protocol = sections.project(&native_protocol.template);
+    let task_policy = crate::task_execution_policy::effective_policy_for_task(state, task);
     let native_system_prompt = crate::render_prompt_template(
         &active_protocol,
         &[
             ("__TOOL_SPEC__", &tool_spec_template),
             ("__SKILL_PLAYBOOKS__", skill_playbooks),
-            (
-                "__CONFIG_RESPONSE_LANGUAGE__",
-                &state.policy.command_intent.default_locale,
-            ),
+            ("__CONFIG_RESPONSE_LANGUAGE__", &state.policy.command_intent.default_locale),
+            ("__TASK_EXECUTION_POLICY__", &task_policy.to_machine_json().to_string()),
             ("__AGENT_RUNTIME_IDENTITY__", &agent_runtime_identity),
             ("__RUNTIME_OS__", &runtime_os),
             ("__RUNTIME_SHELL__", &runtime_shell),
