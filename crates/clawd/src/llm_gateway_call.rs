@@ -9,7 +9,7 @@ use crate::runtime::TaskProviderBlocker;
 use crate::{AppState, ClaimedTask, LlmProviderRuntime};
 
 use super::{
-    llm_cost_policy_allows, start_llm_task_lease_heartbeat, touch_llm_task_lease,
+    llm_cost_policy_allows, start_llm_task_lease_heartbeat, touch_lease_blocking,
     TASK_LLM_COST_POLICY_BLOCKED_ERR,
 };
 
@@ -49,7 +49,7 @@ impl<'a> ModelCall<'a> {
         }
     }
 
-    pub(super) fn begin<'p>(
+    pub(super) async fn begin<'p>(
         &mut self,
         provider: &'p LlmProviderRuntime,
         name: &str,
@@ -84,19 +84,24 @@ impl<'a> ModelCall<'a> {
                 return Ok(None);
             }
         };
-        if !llm_cost_policy_allows(
-            self.state,
-            self.task,
-            Some(&provider.config.name),
-            self.source,
-        ) {
-            touch_llm_task_lease(
-                self.state,
-                task_id,
-                self.task.claim_attempt,
-                self.label,
-                "cost_policy_wait",
-            );
+        let state = self.state.clone();
+        let task = self.task.clone();
+        let provider_name = provider.config.name.clone();
+        let source = self.source.to_string();
+        let label = self.label;
+        let allowed = tokio::task::spawn_blocking(move || {
+            let allowed = llm_cost_policy_allows(&state, &task, Some(&provider_name), &source);
+            let phase = if allowed {
+                "provider_attempt_start"
+            } else {
+                "cost_policy_wait"
+            };
+            touch_lease_blocking(&state, &task.task_id, task.claim_attempt, label, phase);
+            allowed
+        })
+        .await
+        .map_err(|_| "task_budget_ledger_unavailable".to_owned())?;
+        if !allowed {
             return Err(TASK_LLM_COST_POLICY_BLOCKED_ERR.to_string());
         }
         self.state.note_task_provider_route_with_label(
@@ -117,13 +122,6 @@ impl<'a> ModelCall<'a> {
                 "provider circuit trial"
             );
         }
-        touch_llm_task_lease(
-            self.state,
-            task_id,
-            self.task.claim_attempt,
-            self.label,
-            "provider_attempt_start",
-        );
         let (index, _) = self.active.get_or_insert_with(|| {
             let index = self.state.note_task_llm_call_with_label_and_prompt_size(
                 task_id,

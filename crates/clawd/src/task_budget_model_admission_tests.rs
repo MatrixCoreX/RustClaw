@@ -219,3 +219,97 @@ fn strict_recovery_floor_is_rechecked_after_concurrent_budget_reservation() {
     assert!(guard.start(&mut hints, "fixture", "model").is_err());
     assert_eq!(guard.attempts_started(), 0);
 }
+
+fn single_connection_state() -> AppState {
+    let mut state = AppState::test_default_with_fixture_provider();
+    state.core.db = r2d2::Pool::builder()
+        .max_size(1)
+        .build(r2d2_sqlite::SqliteConnectionManager::memory())
+        .unwrap();
+    state.with_seeded_db_schema()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn measure_model_admission_responsiveness() {
+    use std::time::Duration;
+    let state = single_connection_state();
+    let job = task(90000);
+    let held = state.core.db.get().unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        drop(held);
+    });
+    let started = Instant::now();
+    let (result, delay) = tokio::join!(
+        crate::llm_gateway::prepare_model_call(
+            &state,
+            &job,
+            500,
+            "plan",
+            "test:budget",
+            ChatRequestHints::default()
+        ),
+        async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            started.elapsed()
+        }
+    );
+    release.join().unwrap();
+    assert!(result.unwrap().host_admission.is_some());
+    println!(
+        "ADMISSION_SAMPLE {}",
+        json!({"timer_ms":delay.as_millis(),"held_ms":500})
+    );
+    assert!(delay < Duration::from_millis(400));
+}
+
+#[test]
+fn warm_budget_preparation_works_with_read_only_connection() {
+    let state = single_connection_state();
+    let job = task(90000);
+    let prepare_once = || {
+        prepare(
+            &state,
+            &job,
+            "prompt",
+            "plan",
+            &mut ChatRequestHints::default(),
+        )
+    };
+    prepare_once().unwrap();
+    state
+        .core
+        .db
+        .get()
+        .unwrap()
+        .pragma_update(None, "query_only", true)
+        .unwrap();
+    prepare_once().unwrap();
+}
+
+#[test]
+fn drop_releases_only_undispatched_reservations() {
+    let state = single_connection_state();
+    let job = task(90000);
+    let mut hints = ChatRequestHints::default();
+    let guard = prepare(&state, &job, "prompt", "plan", &mut hints).unwrap();
+    let mut waiting = guard.start(&mut hints, "fixture", "model").unwrap();
+    waiting.dispatched = false;
+    drop(waiting);
+    let rows = || {
+        state
+            .core
+            .db
+            .get()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM task_model_token_reservations WHERE task_id=?1",
+                [&job.task_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(rows(), 0);
+    drop(guard.start(&mut hints, "fixture", "model").unwrap());
+    assert_eq!(rows(), 1);
+}

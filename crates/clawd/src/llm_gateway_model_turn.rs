@@ -5,10 +5,7 @@ use claw_core::model_turn::{ModelTurnEvent, ModelTurnRequest, ModelTurnResponse}
 use serde_json::json;
 use tracing::{info, warn};
 
-use super::{
-    llm_cost_policy_allows, record_llm_cost, touch_llm_task_lease, NO_ELIGIBLE_LLM_PROVIDER_ERR,
-    TASK_LLM_COST_POLICY_BLOCKED_ERR,
-};
+use super::{record_llm_cost, touch_llm_task_lease, NO_ELIGIBLE_LLM_PROVIDER_ERR};
 use crate::providers::client::ProviderErrorKind;
 use crate::{AppState, ClaimedTask};
 
@@ -66,10 +63,6 @@ async fn run_native_model_turn_attempt(
     state.clear_task_provider_blocker(&task.task_id);
     state.clear_task_cost_blocker(&task.task_id);
     let _resource_lease = super::acquire_llm_resource_lease(state, task)?;
-    state.restore_task_llm_call_count_from_cost_ledger(&task.task_id);
-    if !llm_cost_policy_allows(state, task, None, prompt_source) {
-        return Err(TASK_LLM_COST_POLICY_BLOCKED_ERR.to_string());
-    }
     let prompt_label = super::classify_prompt_source(prompt_source);
     hints.requires_native_tools = true;
     hints.timeout_seconds = hints.timeout_seconds.or_else(|| {
@@ -81,13 +74,15 @@ async fn run_native_model_turn_attempt(
     crate::task_model_selection::apply_task_model_policy_hints(task, &mut hints);
     let serialized_input =
         serde_json::to_string(request).map_err(|_| "model_request_serialization_failed")?;
-    hints.host_admission = Some(crate::task_budget_contract::model_admission::prepare(
+    let hints = super::prepare_model_call(
         state,
         task,
-        &serialized_input,
+        serialized_input.len(),
         prompt_label,
-        &mut hints,
-    )?);
+        prompt_source,
+        hints,
+    )
+    .await?;
     // Match host admission: the prompt alone omits tool definitions and
     // response schemas, which can be larger than the conversation itself.
     let routing_plan = crate::providers::route_providers(task_providers, &serialized_input, &hints);
@@ -115,7 +110,8 @@ async fn run_native_model_turn_attempt(
 
     for provider in routing_plan.providers {
         let provider_name = format!("{}:{}", provider.config.name, provider.config.model);
-        let Some((breaker_attempt, logical_call_index)) = call.begin(&provider, &provider_name)?
+        let Some((breaker_attempt, logical_call_index)) =
+            call.begin(&provider, &provider_name).await?
         else {
             continue;
         };
@@ -209,7 +205,7 @@ async fn run_native_model_turn_attempt(
                             provider.pricing.as_ref(),
                         ),
                         prompt_source,
-                    );
+                    ).await;
                 }
                 state.note_task_llm_elapsed_with_label(
                     &task.task_id,
@@ -278,7 +274,8 @@ async fn run_native_model_turn_attempt(
                         provider.pricing.as_ref(),
                     ),
                     prompt_source,
-                );
+                )
+                .await;
                 state.note_task_llm_elapsed_with_label(
                     &task.task_id,
                     prompt_label,
@@ -291,7 +288,8 @@ async fn run_native_model_turn_attempt(
                     task.claim_attempt,
                     prompt_label,
                     "native_turn_success",
-                );
+                )
+                .await;
                 return Ok(Some(output.turn));
             }
             Err(err) => {
@@ -340,7 +338,8 @@ async fn run_native_model_turn_attempt(
                         provider.pricing.as_ref(),
                     ),
                     prompt_source,
-                );
+                )
+                .await;
                 last_error =
                     format!("provider={provider_name} error_kind={error_kind} failed: {err}");
                 warn!("{last_error}");

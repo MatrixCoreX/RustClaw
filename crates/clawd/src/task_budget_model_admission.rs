@@ -37,10 +37,21 @@ pub(crate) fn first_turn_reserve(known_input_bytes: u64) -> u64 {
         .saturating_add(DEFAULT_MINIMUM_OUTPUT)
 }
 
+#[cfg(test)]
 pub(crate) fn prepare(
     state: &AppState,
     task: &ClaimedTask,
     serialized_input: &str,
+    label: &str,
+    hints: &mut ChatRequestHints,
+) -> Result<Arc<ModelAdmission>, String> {
+    prepare_bytes(state, task, serialized_input.len(), label, hints)
+}
+
+pub(crate) fn prepare_bytes(
+    state: &AppState,
+    task: &ClaimedTask,
+    input_bytes: usize,
     label: &str,
     hints: &mut ChatRequestHints,
 ) -> Result<Arc<ModelAdmission>, String> {
@@ -53,7 +64,7 @@ pub(crate) fn prepare(
         .min(policy.hard_ceilings.total_tokens);
     // UTF-8 bytes bound text-token use conservatively; reserve framing/tool wrapper overhead too.
     // This is admission evidence, never fabricated provider usage.
-    let input_bound = (serialized_input.len() as u64).saturating_add(REQUEST_FRAMING);
+    let input_bound = (input_bytes as u64).saturating_add(REQUEST_FRAMING);
     let stage_cap = policy.model_output.stage_tokens(label);
     let output_cap = hints.max_tokens.unwrap_or(stage_cap).max(1);
     let admission = Arc::new(ModelAdmission {
@@ -72,12 +83,25 @@ pub(crate) fn prepare(
         .db
         .get()
         .map_err(|_| "task_budget_ledger_unavailable")?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS task_model_token_reservations (attempt_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, reserved_tokens INTEGER NOT NULL, status TEXT NOT NULL);
+    // On a warm task this path is read-only, including when another
+    // connection currently holds the database write lock.
+    let ready = db.prepare_cached("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('task_model_token_reservations','idx_task_model_token_reservations_task','task_model_budget_baselines')")
+        .and_then(|mut stmt| stmt.query_row([], |row| row.get::<_, i64>(0)))
+        .map_err(|_| "task_budget_ledger_unavailable")? == 3;
+    if !ready {
+        db.execute_batch("CREATE TABLE IF NOT EXISTS task_model_token_reservations (attempt_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, reserved_tokens INTEGER NOT NULL, status TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS idx_task_model_token_reservations_task ON task_model_token_reservations(task_id);
         CREATE TABLE IF NOT EXISTS task_model_budget_baselines (task_id TEXT PRIMARY KEY, historical_tokens INTEGER NOT NULL, token_ceiling INTEGER NOT NULL);")
         .map_err(|_| "task_budget_ledger_unavailable")?;
-    db.execute("INSERT OR IGNORE INTO task_model_budget_baselines(task_id,historical_tokens,token_ceiling) VALUES(?1,?2,?3)",params![task.task_id,historical_tokens,ceiling])
+    }
+    let pinned = db
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM task_model_budget_baselines WHERE task_id=?1)")
+        .and_then(|mut stmt| stmt.query_row([&task.task_id], |row| row.get::<_, bool>(0)))
         .map_err(|_| "task_budget_ledger_unavailable")?;
+    if !pinned {
+        db.execute("INSERT OR IGNORE INTO task_model_budget_baselines(task_id,historical_tokens,token_ceiling) VALUES(?1,?2,?3)",params![task.task_id,historical_tokens,ceiling])
+        .map_err(|_| "task_budget_ledger_unavailable")?;
+    }
     let available = admission.remaining(&db, historical_tokens)?;
     if admission
         .minimum_output
@@ -125,6 +149,27 @@ impl ModelAdmission {
                 .saturating_add(delegated),
         ))
     }
+    pub(crate) async fn start_async(
+        self: &Arc<Self>,
+        hints: &mut ChatRequestHints,
+        provider: &str,
+        model: &str,
+    ) -> Result<Attempt, String> {
+        let guard = self.clone();
+        let (provider, model) = (provider.to_owned(), model.to_owned());
+        let mut attempt_hints = hints.clone();
+        let (mut attempt, output) = tokio::task::spawn_blocking(move || {
+            let mut attempt = guard.start(&mut attempt_hints, &provider, &model)?;
+            attempt.dispatched = false;
+            Ok::<_, String>((attempt, attempt_hints.max_tokens))
+        })
+        .await
+        .map_err(|_| "task_budget_ledger_unavailable")??;
+        hints.max_tokens = output;
+        attempt.dispatched = true;
+        Ok(attempt)
+    }
+
     pub(crate) fn start(
         self: &Arc<Self>,
         hints: &mut ChatRequestHints,
@@ -162,6 +207,7 @@ impl ModelAdmission {
             model: model.into(),
             started: Instant::now(),
             finished: false,
+            dispatched: true,
         };
         attempt.emit("started", None, None, 0);
         Ok(attempt)
@@ -174,6 +220,7 @@ pub(crate) struct Attempt {
     model: String,
     started: Instant,
     finished: bool,
+    dispatched: bool,
 }
 impl Attempt {
     fn emit(&self, status: &str, error: Option<&str>, http_status: Option<u16>, backoff_ms: u64) {
@@ -188,32 +235,68 @@ impl Attempt {
             record,
         );
     }
-    pub(crate) fn finish(
-        mut self,
+    pub(crate) async fn finish_async(
+        self,
         usage: Option<&LlmUsageSnapshot>,
         error: Option<&ProviderError>,
         backoff_ms: u64,
         observed_http_status: u16,
     ) {
+        let charge = usage.and_then(usage_charge);
+        let kind = error.map(ProviderError::observability_kind);
+        let status = error
+            .and_then(|e| e.http_status)
+            .or((observed_http_status > 0).then_some(observed_http_status));
+        if tokio::task::spawn_blocking(move || self.settle(charge, kind, status, backoff_ms))
+            .await
+            .is_err()
+        {
+            tracing::warn!("model usage settlement worker stopped");
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn finish(
+        self,
+        usage: Option<&LlmUsageSnapshot>,
+        error: Option<&ProviderError>,
+        backoff_ms: u64,
+        observed_http_status: u16,
+    ) {
+        self.settle(
+            usage.and_then(usage_charge),
+            error.map(ProviderError::observability_kind),
+            error
+                .and_then(|e| e.http_status)
+                .or((observed_http_status > 0).then_some(observed_http_status)),
+            backoff_ms,
+        );
+    }
+
+    fn settle(
+        mut self,
+        charge: Option<u64>,
+        kind: Option<&str>,
+        status: Option<u16>,
+        backoff_ms: u64,
+    ) {
         // Successful and failed calls with known usage are accounted by the existing cost ledger.
         // A missing usage record keeps its reservation, including when the request is cancelled.
         if let Ok(db) = self.owner.state.core.db.get() {
-            if let Some(charge) = usage.and_then(usage_charge) {
+            if let Some(charge) = charge {
                 let _ = db.execute("UPDATE task_model_token_reservations SET status='usage_known',reserved_tokens=?2 WHERE attempt_id=?1",params![self.id,charge]);
             } else {
                 let _ = db.execute("UPDATE task_model_token_reservations SET status='usage_unknown' WHERE attempt_id=?1",[&self.id]);
             }
         }
         self.emit(
-            if error.is_some() {
+            if kind.is_some() {
                 "failed"
             } else {
                 "completed"
             },
-            error.map(ProviderError::observability_kind),
-            error
-                .and_then(|e| e.http_status)
-                .or((observed_http_status > 0).then_some(observed_http_status)),
+            kind,
+            status,
             backoff_ms,
         );
         self.finished = true;
@@ -221,11 +304,34 @@ impl Attempt {
 }
 impl Drop for Attempt {
     fn drop(&mut self) {
-        if !self.finished {
-            if let Ok(db) = self.owner.state.core.db.get() {
-                let _ = db.execute("UPDATE task_model_token_reservations SET status='interrupted_usage_unknown' WHERE attempt_id=?1",[&self.id]);
+        if self.finished {
+            return;
+        }
+        // A cancelled wait for a blocking reservation never reached a provider.
+        // Dispatched requests retain their conservative charge across crashes.
+        let cleanup = Attempt {
+            owner: self.owner.clone(),
+            id: self.id.clone(),
+            provider: self.provider.clone(),
+            model: self.model.clone(),
+            started: self.started,
+            dispatched: self.dispatched,
+            finished: true,
+        };
+        let work = move || {
+            if let Ok(db) = cleanup.owner.state.core.db.get() {
+                if cleanup.dispatched {
+                    let _ = db.execute("UPDATE task_model_token_reservations SET status='interrupted_usage_unknown' WHERE attempt_id=?1 AND status='in_flight'",[&cleanup.id]);
+                } else {
+                    let _ = db.execute("DELETE FROM task_model_token_reservations WHERE attempt_id=?1 AND status='in_flight'",[&cleanup.id]);
+                }
             }
-            self.emit("interrupted", Some("cancelled_or_dropped"), None, 0);
+            cleanup.emit("interrupted", Some("cancelled_or_dropped"), None, 0);
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn_blocking(work);
+        } else {
+            work();
         }
     }
 }

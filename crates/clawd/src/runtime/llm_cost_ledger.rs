@@ -159,6 +159,12 @@ fn connection(
 }
 
 fn ensure_schema(conn: &rusqlite::Connection) -> Result<(), String> {
+    let count = conn.prepare_cached("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('llm_cost_ledger','idx_llm_cost_ledger_task_id','idx_llm_cost_ledger_user_created','idx_llm_cost_ledger_provider_created')")
+        .and_then(|mut stmt| stmt.query_row([], |row| row.get::<_, i64>(0)))
+        .map_err(|err| format!("ensure_llm_cost_ledger_schema:{err}"))?;
+    if count == 4 {
+        return Ok(());
+    }
     conn.execute_batch(INIT_LLM_COST_LEDGER_SQL)
         .map_err(|err| format!("ensure_llm_cost_ledger_schema:{err}"))
 }

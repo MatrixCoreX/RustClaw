@@ -437,24 +437,26 @@ pub(crate) async fn call_provider_with_retry_with_hints(
         attempts += 1;
         let mut attempt_hints = hints.clone();
         attempt_hints.observed_http_status = Arc::new(std::sync::atomic::AtomicU16::new(0));
-        let attempt = hints
-            .host_admission
-            .as_ref()
-            .map(|guard| {
-                guard.start(
-                    &mut attempt_hints,
-                    &provider.config.name,
-                    &provider.config.model,
-                )
-            })
-            .transpose()
-            .map_err(|code| {
-                ProviderError::admission_blocked(
-                    code,
-                    attempts.saturating_sub(1),
-                    retryable_error_count,
-                )
-            })?;
+        let attempt = if let Some(guard) = &hints.host_admission {
+            Some(
+                guard
+                    .start_async(
+                        &mut attempt_hints,
+                        &provider.config.name,
+                        &provider.config.model,
+                    )
+                    .await
+                    .map_err(|code| {
+                        ProviderError::admission_blocked(
+                            code,
+                            attempts.saturating_sub(1),
+                            retryable_error_count,
+                        )
+                    })?,
+            )
+        } else {
+            None
+        };
         let result = call_provider(provider.clone(), prompt, &attempt_hints).await;
         if let Some(attempt) = attempt {
             let delay = result
@@ -464,22 +466,30 @@ pub(crate) async fn call_provider_with_retry_with_hints(
                 .map(|e| retry_delay_for_provider_error(e, attempts).as_millis() as u64)
                 .unwrap_or(0);
             match &result {
-                Ok(response) => attempt.finish(
-                    response.usage.as_ref(),
-                    None,
-                    0,
-                    attempt_hints
-                        .observed_http_status
-                        .load(std::sync::atomic::Ordering::Relaxed),
-                ),
-                Err(error) => attempt.finish(
-                    error.usage.as_ref(),
-                    Some(error),
-                    delay,
-                    attempt_hints
-                        .observed_http_status
-                        .load(std::sync::atomic::Ordering::Relaxed),
-                ),
+                Ok(response) => {
+                    attempt
+                        .finish_async(
+                            response.usage.as_ref(),
+                            None,
+                            0,
+                            attempt_hints
+                                .observed_http_status
+                                .load(std::sync::atomic::Ordering::Relaxed),
+                        )
+                        .await
+                }
+                Err(error) => {
+                    attempt
+                        .finish_async(
+                            error.usage.as_ref(),
+                            Some(error),
+                            delay,
+                            attempt_hints
+                                .observed_http_status
+                                .load(std::sync::atomic::Ordering::Relaxed),
+                        )
+                        .await
+                }
             }
         }
         match result {
@@ -519,24 +529,26 @@ pub(crate) async fn call_model_turn_with_retry(
         attempts += 1;
         let mut attempt_hints = hints.clone();
         attempt_hints.observed_http_status = Arc::new(std::sync::atomic::AtomicU16::new(0));
-        let attempt = hints
-            .host_admission
-            .as_ref()
-            .map(|guard| {
-                guard.start(
-                    &mut attempt_hints,
-                    &provider.config.name,
-                    &provider.config.model,
-                )
-            })
-            .transpose()
-            .map_err(|code| {
-                ProviderError::admission_blocked(
-                    code,
-                    attempts.saturating_sub(1),
-                    retryable_error_count,
-                )
-            })?;
+        let attempt = if let Some(guard) = &hints.host_admission {
+            Some(
+                guard
+                    .start_async(
+                        &mut attempt_hints,
+                        &provider.config.name,
+                        &provider.config.model,
+                    )
+                    .await
+                    .map_err(|code| {
+                        ProviderError::admission_blocked(
+                            code,
+                            attempts.saturating_sub(1),
+                            retryable_error_count,
+                        )
+                    })?,
+            )
+        } else {
+            None
+        };
         if let Some(sink) = event_sink.as_ref() {
             sink(ModelTurnEvent::Started { attempt: attempts });
         }
@@ -555,22 +567,30 @@ pub(crate) async fn call_model_turn_with_retry(
                 .map(|e| retry_delay_for_provider_error(e, attempts).as_millis() as u64)
                 .unwrap_or(0);
             match &result {
-                Ok(response) => attempt.finish(
-                    response.turn.usage.as_ref(),
-                    None,
-                    0,
-                    attempt_hints
-                        .observed_http_status
-                        .load(std::sync::atomic::Ordering::Relaxed),
-                ),
-                Err(error) => attempt.finish(
-                    error.usage.as_ref(),
-                    Some(error),
-                    delay,
-                    attempt_hints
-                        .observed_http_status
-                        .load(std::sync::atomic::Ordering::Relaxed),
-                ),
+                Ok(response) => {
+                    attempt
+                        .finish_async(
+                            response.turn.usage.as_ref(),
+                            None,
+                            0,
+                            attempt_hints
+                                .observed_http_status
+                                .load(std::sync::atomic::Ordering::Relaxed),
+                        )
+                        .await
+                }
+                Err(error) => {
+                    attempt
+                        .finish_async(
+                            error.usage.as_ref(),
+                            Some(error),
+                            delay,
+                            attempt_hints
+                                .observed_http_status
+                                .load(std::sync::atomic::Ordering::Relaxed),
+                        )
+                        .await
+                }
             }
         }
         match result {

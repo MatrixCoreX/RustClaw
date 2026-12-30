@@ -125,26 +125,84 @@ fn llm_cost_policy_allows(
     }
 }
 
-fn record_llm_cost(
+// Pass only the serialized size to blocking admission. The prompt and tool
+// schemas stay on the request path and are never copied into a worker job.
+pub(crate) async fn prepare_model_call(
+    state: &AppState,
+    task: &ClaimedTask,
+    input_bytes: usize,
+    label: &'static str,
+    source: &str,
+    mut hints: crate::ChatRequestHints,
+) -> Result<crate::ChatRequestHints, String> {
+    let (state, task, source) = (state.clone(), task.clone(), source.to_owned());
+    tokio::task::spawn_blocking(move || {
+        state.restore_task_llm_call_count_from_cost_ledger(&task.task_id);
+        if !llm_cost_policy_allows(&state, &task, None, &source) {
+            return Err(TASK_LLM_COST_POLICY_BLOCKED_ERR.to_string());
+        }
+        hints.host_admission = Some(crate::task_budget_contract::model_admission::prepare_bytes(
+            &state,
+            &task,
+            input_bytes,
+            label,
+            &mut hints,
+        )?);
+        Ok(hints)
+    })
+    .await
+    .map_err(|_| "task_budget_ledger_unavailable".to_string())?
+}
+
+async fn record_llm_cost(
     state: &AppState,
     task: &ClaimedTask,
     record: crate::providers::LlmCallCostRecord,
     prompt_source: &str,
 ) {
-    let provider = record.provider.clone();
-    if let Err(err) = state.note_task_llm_cost_record(task, record) {
-        warn!(
-            "{} [LLM_CALL] stage=cost_ledger_write_error task_id={} prompt_source={} error={}",
-            crate::highlight_tag("llm"),
-            task.task_id,
-            prompt_source,
-            crate::truncate_for_log(&err),
-        );
+    let (state, task, prompt_source) = (state.clone(), task.clone(), prompt_source.to_owned());
+    if tokio::task::spawn_blocking(move || {
+        let provider = record.provider.clone();
+        if let Err(err) = state.note_task_llm_cost_record(&task, record) {
+            warn!(
+                "{} [LLM_CALL] stage=cost_ledger_write_error task_id={} prompt_source={} error={}",
+                crate::highlight_tag("llm"),
+                task.task_id,
+                prompt_source,
+                crate::truncate_for_log(&err),
+            );
+        }
+        let _ = state.evaluate_llm_cost_budget(&task, Some(&provider));
+    })
+    .await
+    .is_err()
+    {
+        warn!("model cost worker stopped");
     }
-    let _ = state.evaluate_llm_cost_budget(task, Some(&provider));
 }
 
-fn touch_llm_task_lease(
+async fn touch_llm_task_lease(
+    state: &AppState,
+    task_id: &str,
+    claim_attempt: i64,
+    prompt_label: &str,
+    stage: &str,
+) {
+    let state = state.clone();
+    let task_id = task_id.to_owned();
+    let label = prompt_label.to_owned();
+    let stage = stage.to_owned();
+    if tokio::task::spawn_blocking(move || {
+        touch_lease_blocking(&state, &task_id, claim_attempt, &label, &stage)
+    })
+    .await
+    .is_err()
+    {
+        warn!("model lease worker stopped");
+    }
+}
+
+fn touch_lease_blocking(
     state: &AppState,
     task_id: &str,
     claim_attempt: i64,
@@ -198,7 +256,7 @@ fn start_llm_task_lease_heartbeat(
                         claim_attempt,
                         prompt_label,
                         "provider_wait",
-                    );
+                    ).await;
                 }
                 _ = &mut stop_rx => {
                     break;
@@ -416,7 +474,7 @@ pub(crate) async fn run_with_provider_resource(
     task: &ClaimedTask,
     prompt: &str,
     prompt_source: &str,
-    mut hints: crate::ChatRequestHints,
+    hints: crate::ChatRequestHints,
     providers: Vec<Arc<LlmProviderRuntime>>,
     admitted: Option<&crate::resource_scheduler::ResourceLease>,
 ) -> Result<(String, claw_core::model_turn::ModelFinishReason), String> {
@@ -433,19 +491,16 @@ pub(crate) async fn run_with_provider_resource(
         Some(_) => None,
         None => Some(acquire_llm_resource_lease(state, task)?),
     };
-    state.restore_task_llm_call_count_from_cost_ledger(&task.task_id);
-    if !llm_cost_policy_allows(state, task, None, prompt_source) {
-        return Err(TASK_LLM_COST_POLICY_BLOCKED_ERR.to_string());
-    }
-
     let prompt_label = classify_prompt_source(prompt_source);
-    hints.host_admission = Some(crate::task_budget_contract::model_admission::prepare(
+    let hints = prepare_model_call(
         state,
         task,
-        prompt,
+        prompt.len(),
         prompt_label,
-        &mut hints,
-    )?);
+        prompt_source,
+        hints,
+    )
+    .await?;
     let routing_plan = crate::providers::route_providers(providers, prompt, &hints);
     state.note_task_provider_routing_plan_with_label(
         &task.task_id,
@@ -470,7 +525,8 @@ pub(crate) async fn run_with_provider_resource(
         let model_kind = crate::llm_model_kind(provider);
         let provider_name = format!("{}:{}", provider.config.name, provider.config.model);
 
-        let Some((breaker_attempt, logical_call_index)) = call.begin(provider, &provider_name)?
+        let Some((breaker_attempt, logical_call_index)) =
+            call.begin(provider, &provider_name).await?
         else {
             continue;
         };
@@ -535,7 +591,7 @@ pub(crate) async fn run_with_provider_resource(
                             provider.pricing.as_ref(),
                         ),
                         prompt_source,
-                    );
+                    ).await;
                 }
                 state.note_task_llm_elapsed_with_label(
                     &task.task_id,
@@ -557,7 +613,8 @@ pub(crate) async fn run_with_provider_resource(
                     task.claim_attempt,
                     prompt_label,
                     "provider_success",
-                );
+                )
+                .await;
                 state.note_task_provider_attempts_with_label(
                     &task.task_id,
                     prompt_label,
@@ -624,7 +681,8 @@ pub(crate) async fn run_with_provider_resource(
                         provider.pricing.as_ref(),
                     ),
                     prompt_source,
-                );
+                )
+                .await;
                 let _ = crate::insert_audit_log(
                     state,
                     Some(task.user_id),
@@ -663,7 +721,8 @@ pub(crate) async fn run_with_provider_resource(
                     task.claim_attempt,
                     prompt_label,
                     "call_success",
-                );
+                )
+                .await;
                 return Ok((cleaned_text, output.finish_reason));
             }
             Err(err) => {
@@ -680,7 +739,8 @@ pub(crate) async fn run_with_provider_resource(
                     task.claim_attempt,
                     prompt_label,
                     "provider_error",
-                );
+                )
+                .await;
                 let error_kind = err.observability_kind();
                 call.record_failure(provider, &provider_name, breaker_attempt, &err);
                 state.note_task_provider_attempts_with_label(
@@ -736,7 +796,8 @@ pub(crate) async fn run_with_provider_resource(
                         provider.pricing.as_ref(),
                     ),
                     prompt_source,
-                );
+                )
+                .await;
                 let _ = crate::insert_audit_log(
                     state,
                     Some(task.user_id),
@@ -773,7 +834,8 @@ pub(crate) async fn run_with_provider_resource(
             task.claim_attempt,
             prompt_label,
             "call_failed",
-        );
+        )
+        .await;
     }
     call.finish_failure(attempted_provider_count);
     let skipped_providers = &call.skipped;
