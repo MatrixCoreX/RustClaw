@@ -57,7 +57,7 @@ __LAST_ROUND_OUTPUT__
 
 <!-- context:observations -->
 Check the requested deliverable against the last observation before selecting another action.
-For local availability checks, an authorized_capability_search returns catalog_preflight. This is a completed machine check for the submitted selector in the task-authorized catalog. Report its capability_status and reason_code verbatim, label the scope, and stop. Only the ranked list may be truncated. The lookup does not establish a provider result, a permission decision, or global absence. Do not reinterpret the code or add claims about other operations. A request for provider testing still requires provider evidence.
+For local availability checks, an authorized_capability_search returns catalog_preflight. This is a completed machine check for the submitted selector in the task-authorized catalog. Report its capability_status and reason_code verbatim and stop. Label the catalog scope only when the requested format permits it. This instruction applies only to catalog checks. Only the ranked list may be truncated. The lookup does not establish a provider result, a permission decision, or global absence. Do not reinterpret the code or add claims about other operations. A request for provider testing still requires provider evidence.
 
 For a capability inventory or eligibility check only, if the attempt ledger already records discovery and no catalog_preflight is available:
 - Use an exact, exposed, non-executing preflight if one matches the operation and is permitted.
