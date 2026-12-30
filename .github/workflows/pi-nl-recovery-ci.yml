@@ -57,6 +57,9 @@ jobs:
             python3 -m unittest discover -s scripts/nl_tests -p "$suite"
           done
           python3 scripts/nl_tests/manual_case_assertions_tests.py
+          python3 scripts/nl_tests/manual_workspace_assertions_tests.py
+          bash scripts/nl_tests/case_submission_policy_tests.sh
+          python3 scripts/nl_tests/build_client_like_case_aggregate.py --check
           python3 scripts/nl_tests/print_llm_raw_trace.py --self-test
           python3 scripts/nl_tests/check_llm_raw_trace_runner_contract.py --self-test
           python3 scripts/nl_tests/check_llm_raw_trace_runner_contract.py
@@ -92,6 +95,7 @@ jobs:
           bash component_start/common_tests.sh
       - name: Test real verification handoff, persistence and revoked authority
         run: |
+          cargo test --locked -p task-control-skill provider_failure_preview_
           cargo test --locked -p clawd --bin clawd -- --list > "$RUNNER_TEMP/tests.txt"
           for name in provider_checkpoint_handoff_retains_unavailable_verification_instead_of_erasing_it provider_recovery_resumes_persisted_verification_without_replaying_tools checkpoint_round_history_and_contract_evidence_survive_repeated_resumes old_checkpoint_without_round_history_does_not_fabricate_trace round_trace_distinguishes_proposed_contract_from_committed_contract task_allows_privileged_tools_for_admin_only authenticated_admin_yolo_keeps_host_permission_switches; do
             grep "$name: test" "$RUNNER_TEMP/tests.txt"

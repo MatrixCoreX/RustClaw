@@ -653,7 +653,7 @@ run_one_case() {
       echo "[OBSERVE]     existing_task_readonly"
     else
       set +e
-      raw="$(submit_task "$prompt" 2>"$err_file")"
+      raw="$(submit_task "$prompt" "$tags" 2>"$err_file")"
       rc=$?
       set -e
       if [[ "$rc" -ne 0 ]]; then
@@ -742,7 +742,7 @@ run_one_case() {
       fi
       confirm_err_file="$(mktemp)"
       set +e
-      confirm_raw="$(submit_task "$confirm_reply" 2>"$confirm_err_file")"
+      confirm_raw="$(submit_task "$confirm_reply" "$tags" 2>"$confirm_err_file")"
       rc=$?
       set -e
       if [[ "$rc" -ne 0 ]]; then

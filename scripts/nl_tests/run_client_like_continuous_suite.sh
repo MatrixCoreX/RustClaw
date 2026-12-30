@@ -1316,7 +1316,7 @@ submit_turn() {
   fi
 
   for ((submit_attempt = 1; submit_attempt <= max_submit_attempts; submit_attempt++)); do
-    submit_raw="$(submit_client_like_task "$prompt" "" "" "$EXTERNAL_USER_ID_VALUE" "$turn_external_chat_id" "$CHANNEL_VALUE")"
+    submit_raw="$(submit_client_like_task "$prompt" "" "" "$EXTERNAL_USER_ID_VALUE" "$turn_external_chat_id" "$CHANNEL_VALUE" "$case_tags")"
     submit_status=0
     submit_extract="$(extract_submit_task_id "$submit_raw" 2>&1)" || submit_status=$?
     if [[ "$submit_status" -eq 0 ]]; then

@@ -25,6 +25,17 @@ curl_auth_args() {
   fi
 }
 
+# Only structured case metadata can request a restrictive submission. Never
+# interpret the prompt, interpolate a mode from a tag, or relax host policy.
+curl_case_submission_args() {
+  local tags="${1:-}"
+  local dry_run_tag='(^|[,;])[[:space:]]*[Dd][Rr][Yy]_[Rr][Uu][Nn][[:space:]]*($|[,;])'
+  if [[ "$tags" =~ $dry_run_tag ]]; then
+    printf '%s\n' "-H" "X-Agent-Execution-Mode: safe"
+  fi
+  curl_auth_args
+}
+
 health_check() {
   local -a auth_args=()
   array_from_command_lines auth_args curl_auth_args
@@ -63,7 +74,7 @@ submit_task() {
   local body
   local -a auth_args=()
   body="$(build_submit_body "$prompt")"
-  array_from_command_lines auth_args curl_auth_args
+  array_from_command_lines auth_args curl_case_submission_args "${2:-}"
   curl -sS -X POST "${BASE_URL}/v1/tasks" \
     -H "Content-Type: application/json" \
     "${auth_args[@]}" \
@@ -168,7 +179,7 @@ submit_client_like_task() {
   local body
   local -a auth_args=()
   body="$(build_client_like_submit_body "$prompt" "$legacy_loop_switch" "$source" "$external_user_id" "$external_chat_id" "$channel")"
-  array_from_command_lines auth_args curl_auth_args
+  array_from_command_lines auth_args curl_case_submission_args "${7:-}"
   curl -sS -X POST "${BASE_URL}/v1/tasks" \
     -H "Content-Type: application/json" \
     "${auth_args[@]}" \

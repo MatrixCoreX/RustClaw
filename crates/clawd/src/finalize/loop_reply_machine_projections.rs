@@ -87,18 +87,7 @@ pub(super) fn direct_compare_paths_required_metadata_from_observed_output(
         })?;
     Some((
         answer,
-        crate::task_journal::TaskJournalFinalizerSummary {
-            stage: Some(crate::task_journal::TaskJournalFinalizerStage::ObservedGeneric),
-            disposition: Some(crate::finalize::FinalizerDisposition::QualifiedCompletion),
-            parsed: true,
-            contract_ok: true,
-            completion_ok: Some(true),
-            grounded_ok: Some(true),
-            format_ok: Some(true),
-            needs_clarify: Some(false),
-            used_evidence_ids_count: loop_state.executed_step_results.len(),
-            ..Default::default()
-        },
+        super::deterministic_observed_execution_status_summary(loop_state),
     ))
 }
 

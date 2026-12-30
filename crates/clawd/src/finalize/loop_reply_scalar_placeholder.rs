@@ -48,18 +48,9 @@ pub(super) fn replace_scalar_placeholder_delivery_with_direct_scalar_answer(
         answer.clone(),
     );
     loop_state.last_user_visible_respond = Some(answer);
-    *finalizer_summary = Some(crate::task_journal::TaskJournalFinalizerSummary {
-        stage: Some(crate::task_journal::TaskJournalFinalizerStage::ObservedGeneric),
-        disposition: Some(crate::finalize::FinalizerDisposition::QualifiedCompletion),
-        parsed: true,
-        contract_ok: true,
-        completion_ok: Some(true),
-        grounded_ok: Some(true),
-        format_ok: Some(true),
-        needs_clarify: Some(false),
-        used_evidence_ids_count: loop_state.executed_step_results.len(),
-        ..Default::default()
-    });
+    *finalizer_summary = Some(super::deterministic_observed_execution_status_summary(
+        loop_state,
+    ));
     log_deterministic_delivery_record(
         &task.task_id,
         "scalar_placeholder_terminal_direct_answer",

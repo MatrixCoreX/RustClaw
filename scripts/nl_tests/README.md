@@ -160,6 +160,12 @@ Manual-case tags may require an observed call with `capability:<token>` or
 assert a source boundary with `forbid_capability:<token>`. The latter passes
 only when no actual call step resolves to that capability.
 
+The manual and continuous runners send `X-Agent-Execution-Mode: safe` for
+`ask` cases tagged `dry_run`, including retries and follow-ups. Use a server
+that supports restrictive task submission. This requests a read-only sandbox
+and stricter approval, and does not establish that the right preview ran.
+Continue to verify the actual capability, dry-run observation and effects.
+
 Portable assertions for local release cases use `workspace_fact:cwd`,
 `workspace_fact:readme_title` and `workspace_fact:selected_vendor`. Run them from
 the same workspace as the tested daemon. These compare visible values with the

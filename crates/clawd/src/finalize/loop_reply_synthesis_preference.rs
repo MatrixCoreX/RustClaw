@@ -139,18 +139,9 @@ pub(super) fn prefer_latest_synthesis_for_compound_observation_delivery(
         synthesis.clone(),
     );
     loop_state.last_user_visible_respond = Some(synthesis);
-    *finalizer_summary = Some(crate::task_journal::TaskJournalFinalizerSummary {
-        stage: Some(crate::task_journal::TaskJournalFinalizerStage::ObservedGeneric),
-        disposition: Some(crate::finalize::FinalizerDisposition::QualifiedCompletion),
-        parsed: true,
-        contract_ok: true,
-        completion_ok: Some(true),
-        grounded_ok: Some(true),
-        format_ok: Some(true),
-        needs_clarify: Some(false),
-        used_evidence_ids_count: loop_state.executed_step_results.len(),
-        ..Default::default()
-    });
+    *finalizer_summary = Some(super::deterministic_observed_execution_status_summary(
+        loop_state,
+    ));
     super::delivery_record::log_deterministic_delivery_record(
         &task.task_id,
         "compound_observation_latest_synthesis",
@@ -192,18 +183,9 @@ pub(super) fn prefer_content_evidence_synthesis_for_final_delivery(
     append_delivery_message(task.task_id.as_str(), delivery_messages, synthesis.clone());
     loop_state.delivery_messages = delivery_messages.clone();
     loop_state.last_user_visible_respond = Some(synthesis);
-    *finalizer_summary = Some(crate::task_journal::TaskJournalFinalizerSummary {
-        stage: Some(crate::task_journal::TaskJournalFinalizerStage::ObservedGeneric),
-        disposition: Some(crate::finalize::FinalizerDisposition::QualifiedCompletion),
-        parsed: true,
-        contract_ok: true,
-        completion_ok: Some(true),
-        grounded_ok: Some(true),
-        format_ok: Some(true),
-        needs_clarify: Some(false),
-        used_evidence_ids_count: loop_state.executed_step_results.len(),
-        ..Default::default()
-    });
+    *finalizer_summary = Some(super::deterministic_observed_execution_status_summary(
+        loop_state,
+    ));
     super::delivery_record::log_deterministic_delivery_record(
         &task.task_id,
         "content_evidence_final_keep_publishable_synthesis",

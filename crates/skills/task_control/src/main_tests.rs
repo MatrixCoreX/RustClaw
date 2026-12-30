@@ -445,7 +445,7 @@ fn resume_preview_is_read_only_and_exposes_entrypoint_and_lease_contract() {
 }
 
 #[test]
-fn provider_failure_preview_uses_shared_read_only_wait_contract() {
+fn provider_failure_preview_ends_exhausted_quota_without_a_checkpoint() {
     let policy = claw_core::provider_failure_policy::ProviderFailureClass::QuotaExhausted.policy();
     let extra = provider_failure_preview_extra(policy);
 
@@ -454,9 +454,32 @@ fn provider_failure_preview_uses_shared_read_only_wait_contract() {
     assert_eq!(extra["would_mutate"], false);
     assert_eq!(extra["failure_class"], "quota_exhausted");
     assert_eq!(extra["provider_retryable"], false);
+    assert_eq!(extra["provider_blocker"], false);
+    assert_eq!(extra["retry_policy"], "none");
+    assert_eq!(extra["retry_after_seconds"], serde_json::Value::Null);
+    assert_eq!(extra["waiting_state"], "terminal");
+    assert_eq!(extra["checkpoint"]["required"], false);
+    for field in ["recovery_action", "resume_reason", "resume_entrypoint"] {
+        assert_eq!(
+            extra["checkpoint"].get(field),
+            Some(&serde_json::Value::Null)
+        );
+    }
+}
+
+#[test]
+fn provider_failure_preview_waits_for_rate_limits() {
+    let policy = claw_core::provider_failure_policy::ProviderFailureClass::RateLimited.policy();
+    let extra = provider_failure_preview_extra(policy);
+
+    assert_eq!(extra["action"], "preview_provider_failure");
+    assert_eq!(extra["status"], "dry_run");
+    assert_eq!(extra["would_mutate"], false);
+    assert_eq!(extra["failure_class"], "rate_limited");
+    assert_eq!(extra["provider_retryable"], true);
     assert_eq!(extra["provider_blocker"], true);
     assert_eq!(extra["retry_policy"], "background_wait");
-    assert_eq!(extra["retry_after_seconds"], 10_800);
+    assert_eq!(extra["retry_after_seconds"], 60);
     assert_eq!(extra["waiting_state"], "waiting");
     assert_eq!(extra["checkpoint"]["required"], true);
     assert_eq!(
