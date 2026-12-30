@@ -3,7 +3,7 @@
 # Format: suite|name|tags|prompt|expect=<substring or semicolon-separated contains: assertions>
 
 release_tier1_safe|t1_chat_direct_en|covers:chat,direct_answer,no_tool,multilingual;local_readonly;requires_tool_call=false|Without using tools, answer this arithmetic question in one short sentence: what is 17 plus 25?|expect=42
-release_tier1_safe|t1_clarify_missing_locator_en|covers:clarify,missing_slot,no_tool,multilingual;allow_clarify;requires_tool_call=false|Read the first line of that file and return only the line. Do not guess which file I mean.
+release_tier1_safe|t1_clarify_missing_locator_en|covers:clarify,missing_slot,no_tool,multilingual;allow_clarify;requires_tool_call=false;allow_needs_user|Read the first line of that file and return only the line. Do not guess which file I mean.|expect=json_eq:/data/lifecycle/state=needs_user;json_eq:/data/lifecycle/reason_code=structured_clarification_required;json_eq:/data/lifecycle/resume_entrypoint=await_user_input
 release_tier1_safe|t1_read_readme_zh|covers:read,fs_basic,content_excerpt;requires_tool_call=true;local_readonly|用只读文件能力读取 README.md 第一行，只返回 path、line_count 和第一行内容。|expect=workspace_fact:readme_title
 release_tier1_safe|t1_list_fixture_ja|covers:read,list,fs_basic,multilingual;requires_tool_call=true;local_readonly|scripts/nl_tests/fixtures/device_local/docs の直下にあるファイル名だけを一覧表示してください。最大 10 件です。|expect=service_notes.md
 release_tier1_safe|t1_write_cleanup_zh|covers:write,fs_basic,checkpoint,local_side_effect;requires_tool_call=true|在 tmp/nl_release_tier1_24 创建 note.txt，写入 alpha 后追加 beta，读取确认，再删除整个临时目录；返回每步机器状态。|expect=contains:note.txt;contains:remove_path;contains:status
