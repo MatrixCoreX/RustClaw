@@ -606,3 +606,40 @@ async fn ui_base64_attachment_is_materialized_without_persisting_inline_data() {
     std::fs::remove_dir_all(absolute_path.parent().expect("attachment parent"))
         .expect("remove attachment parent");
 }
+
+#[tokio::test]
+async fn read_only_receipt_cannot_be_replayed_across_execution_modes() {
+    let (state, normal, key) = authenticated_state();
+    let mut safe = normal.clone();
+    safe.insert(
+        crate::task_execution_policy::EXECUTION_MODE_HEADER,
+        HeaderValue::from_static("safe"),
+    );
+    for (id, original, changed) in [
+        ("safe-first", &safe, &normal),
+        ("normal-first", &normal, &safe),
+    ] {
+        let submit = |headers: &HeaderMap| {
+            accept_client_task(
+                State(state.clone()),
+                headers.clone(),
+                Json(request(&key, id, "Check the report.")),
+            )
+        };
+        let (status, Json(first)) = submit(original).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        let task = first
+            .data
+            .expect("first receipt")
+            .input
+            .target_task_id
+            .unwrap();
+        let (status, _) = submit(changed).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let (status, Json(second)) = submit(original).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        let receipt = second.data.unwrap().input;
+        assert!(receipt.replayed);
+        assert_eq!(receipt.target_task_id, Some(task));
+    }
+}

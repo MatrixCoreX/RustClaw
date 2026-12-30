@@ -213,9 +213,9 @@ fn verify_read_only_target(
     db: &Connection,
     owner: &str,
     submission: &claw_core::conversation_input::ConversationInputSubmission,
-    mode: Option<&str>,
+    read_only: bool,
 ) -> Result<(), ConversationInputStoreError> {
-    if !crate::task_execution_policy::requests_read_only(mode) {
+    if !read_only {
         return Ok(());
     }
     // Deferred inputs currently keep no execution-policy template.
@@ -253,7 +253,10 @@ fn accept_conversation_input_in_db_with_resources(
     bind_focused_task: bool,
     now_ts: u64,
 ) -> Result<AcceptConversationInputOutcome, ConversationInputStoreError> {
-    let request_digest = request_digest(&input.submission)?;
+    let read_only = crate::task_execution_policy::requests_read_only(
+        template.and_then(|value| value.execution_mode.as_deref()),
+    );
+    let request_digest = request_digest(&input.submission, read_only)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(database_error)?;
@@ -351,12 +354,7 @@ fn accept_conversation_input_in_db_with_resources(
         instruction_revision,
         expected_unfocused_task_is_owned,
     )?;
-    verify_read_only_target(
-        &tx,
-        &scope.owner_principal_id,
-        &input.submission,
-        template.and_then(|value| value.execution_mode.as_deref()),
-    )?;
+    verify_read_only_target(&tx, &scope.owner_principal_id, &input.submission, read_only)?;
     let target_task_id = if bind_focused_task {
         focus_task_id.clone()
     } else {
@@ -877,9 +875,17 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<ConversationInputR
 
 fn request_digest(
     submission: &ConversationInputSubmission,
+    read_only: bool,
 ) -> Result<String, ConversationInputStoreError> {
-    let encoded = serde_json::to_vec(submission).map_err(json_error)?;
-    Ok(format!("sha256:{:x}", Sha256::digest(encoded)))
+    // The mode comes from a header. Keep existing default-mode digests stable,
+    // but never replay a receipt across the read-only boundary after the
+    // task template has been consumed.
+    let mut digest = Sha256::new();
+    if read_only {
+        digest.update(b"conversation-input:read-only:v1\0");
+    }
+    digest.update(serde_json::to_vec(submission).map_err(json_error)?);
+    Ok(format!("sha256:{:x}", digest.finalize()))
 }
 
 fn request_content_bytes(
