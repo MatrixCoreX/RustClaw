@@ -30,6 +30,8 @@ jobs:
         run: |
           python3 -m pip install -r scripts/nl_tests/requirements.txt
           python3 scripts/nl_tests/release_case_contract_tests.py
+          python3 scripts/nl_tests/check_optional_skill_cases.py
+          python3 -B optional_skills/feishu_office/tests/test_feishu_office.py
           python3 scripts/nl_tests/manual_case_assertions_tests.py
           python3 scripts/nl_tests/manual_workspace_assertions_tests.py
           python3 scripts/nl_tests/manual_loader_contract_tests.py

@@ -4,7 +4,7 @@
 # Run:
 #   bash scripts/nl_tests/run_client_like_continuous_suite.sh --case-file scripts/nl_tests/cases/nl_cases_client_like_all_aggregate.txt --prompt-reply-only --quality-guard
 # include_risky=False
-# stats=files_seen=267 files_skipped_risky=3 files_skipped_temp=0 rows_deduped=2455 rows_emitted=2484 rows_expect_dropped=1603 rows_output=2484 rows_padded=0 rows_seen=4681 rows_skipped_excluded_skill=0 rows_skipped_risky=57
+# stats=files_seen=268 files_skipped_risky=3 files_skipped_temp=0 rows_deduped=2455 rows_emitted=2486 rows_expect_dropped=1603 rows_output=2486 rows_padded=0 rows_seen=4683 rows_skipped_excluded_skill=0 rows_skipped_risky=57
 # target_rows=0 means no row-count padding.
 # Default external publishing-channel exclusions are configured in the aggregate builder.
 # Format: suite|name|tags|prompt|expect=optional substring
@@ -2503,6 +2503,9 @@ chat_act|nl_text_match_regression_cases_mixed_request_en_semantic|client_like,ag
 optional_skill_lifecycle|chinese_almanac_chinese_almanac_invalid_date_en|optional_skill:chinese_almanac,case_role:failure,provider_mode:validation,external_calls:0,execution_mode:real,independent,capability:almanac.query,requires_tool_call:true,allow_terminal_failure,client_like,aggregate|Invoke the installed almanac.query capability once with date=2024-02-30. Do not repair the date or retry. Return only status, error_code, message_key, retryable, and error_text from observed structured evidence.
 # source: scripts/nl_tests/cases/optional_skills/crypto.txt
 optional_skill_lifecycle|crypto_crypto_invalid_symbol_en|optional_skill:crypto,case_role:failure,provider_mode:validation,external_calls:0,execution_mode:real,independent,capability:crypto.quote,requires_tool_call:true,allow_terminal_failure,client_like,aggregate|Invoke the installed crypto.quote capability once with the exact invalid symbol `BTC<>USDT` to exercise real runner validation. Do not repair the symbol or retry. Return only status, error_code, message_key, and retryable from observed structured evidence.
+# source: scripts/nl_tests/cases/optional_skills/feishu_office.txt
+optional_skill_lifecycle|feishu_office_feishu_office_capabilities_zh|optional_skill:feishu_office,case_role:happy,provider_mode:offline,external_calls:0,execution_mode:real,independent,capability:feishu.capabilities,requires_tool_call:true,client_like,aggregate|调用已安装的 feishu.capabilities 列出可用操作，返回 action、identity 和 write 字段。只查询本地能力清单，不读取凭据或访问任何在线文档。
+optional_skill_lifecycle|feishu_office_feishu_office_invalid_connection_en|optional_skill:feishu_office,case_role:failure,provider_mode:validation,external_calls:0,execution_mode:real,independent,capability:feishu.read_document,requires_tool_call:false,allow_terminal_failure,client_like,aggregate|Check the feishu.read_document input with connection="invalid connection!" and resource.document_id="docx_fixture". Return the validation failure. Do not substitute a configured connection, retry or make any network request.
 # source: scripts/nl_tests/cases/optional_skills/git_forge.txt
 optional_skill_lifecycle|git_forge_git_forge_list_verified_prs_en|optional_skill:git_forge,case_role:happy,provider_mode:live,external_calls:1,execution_mode:real,independent,capability:forge.list_prs,requires_tool_call:true,client_like,aggregate|Use the installed forge.list_prs capability with the pre-seeded `nl-git-public` connection and fixture `push_receipt_ref`. List open pull requests for the repository proven by that receipt and return only PR number, state, head SHA, base, URL, and pagination evidence. Do not create, update, close, or merge a PR.
 # source: scripts/nl_tests/cases/optional_skills/invest_copy.txt
