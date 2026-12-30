@@ -115,6 +115,7 @@ jobs:
             grep -F "${suite}::" "$RUNNER_TEMP/tests.txt"
             cargo test --locked -p clawd --bin clawd "$suite" -- --test-threads=3
           done
+          cargo test --locked -p clawd --bin clawd light_catalog_views_keep_identity -- --nocapture
           cargo test --locked -p clawd --bin clawd builtin_write_file -- --nocapture
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         if: runner.os == 'Linux'

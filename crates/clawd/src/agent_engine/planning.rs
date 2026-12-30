@@ -860,14 +860,17 @@ pub(super) async fn plan_round_actions(
             ),
         )
     } else {
-        let history_compact = build_loop_history_compact(loop_state);
-        let last_output = {
-            let observation = planner_last_observation(loop_state);
-            if observation.is_empty() {
-                "(none)".to_string()
-            } else {
-                observation
-            }
+        // Scoped native turns omit history. The text provider still needs
+        // its original complete projection when switching protocols.
+        let history_compact = if loop_state.source_scope.is_some() {
+            build_loop_history_compact(loop_state)
+        } else {
+            native_history
+        };
+        let last_output = if native_last_output.is_empty() {
+            "(none)".to_string()
+        } else {
+            native_last_output
         };
         let (prompt_name, prompt_logical_path) = incremental_prompt_spec();
         let resolved = crate::bootstrap::load_required_prompt_template_for_state_with_meta(

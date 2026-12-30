@@ -227,7 +227,7 @@ pub(super) fn build_skill_quick_index_text_scoped(
     task: &ClaimedTask,
     skill_scope: Option<&BTreeSet<String>>,
 ) -> String {
-    let catalog_entries = super::capability_catalog::catalog_entries_for_task(state, task);
+    let catalog_entries = super::capability_catalog::navigation_entries(state, task);
     render_quick_index(state, task, skill_scope, &catalog_entries)
 }
 
@@ -440,10 +440,11 @@ fn build_with_catalog_limit(
             playbook_chars: 0,
         };
     }
-    let catalog_entries = super::capability_catalog::catalog_entries_for_task(state, task);
+    let catalog_entries = super::capability_catalog::navigation_entries(state, task);
     let canonical_quick_index = render_quick_index(state, task, None, &catalog_entries);
     let fitted =
-        fit_catalog_to_provider_window(&canonical_quick_index, &catalog_entries, limit, window);
+        fit_catalog_to_provider_window(canonical_quick_index, &catalog_entries, limit, window);
+    drop(catalog_entries);
     let quick_index = fitted.text;
     let quick_index_chars = quick_index.chars().count();
     let action_scope = candidate_skill_scope_from_loop_state(state, task, loop_state);
@@ -498,7 +499,7 @@ fn build_with_catalog_limit(
 }
 
 fn fit_catalog_to_provider_window(
-    canonical: &str,
+    canonical: String,
     entries: &[super::capability_catalog::CapabilityCatalogEntry],
     catalog_budget: usize,
     window: Option<usize>,
@@ -506,10 +507,10 @@ fn fit_catalog_to_provider_window(
     let context_window = window
         .map(|n| n.to_string())
         .unwrap_or_else(|| "unknown".to_owned());
-    let estimate = crate::token_estimator::estimate_generic_tokens(canonical).provider_tokens;
+    let estimate = crate::token_estimator::estimate_generic_tokens(&canonical).provider_tokens;
     if estimate <= catalog_budget {
         return ProviderFittedCatalog {
-            text: canonical.to_string(),
+            text: canonical,
             mode: "compact_index",
         };
     }
@@ -519,7 +520,7 @@ fn fit_catalog_to_provider_window(
     };
     let skills = entries
         .iter()
-        .map(|entry| entry.skill_id.clone())
+        .map(|entry| entry.skill_id.as_str())
         .collect::<BTreeSet<_>>();
     let mut text = format!(
         "capability_catalog_view_v1 complete=false canonical_complete=true canonical_ref=catalog:{canonical_sha256} canonical_capability_count={} skill_count={} provider_context_window_tokens={context_window} provider_catalog_budget_tokens={catalog_budget} recovery=load_capability_groups(op=search|expand)\n- catalog_skills={}",

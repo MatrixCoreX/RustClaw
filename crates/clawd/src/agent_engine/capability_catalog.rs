@@ -1,5 +1,5 @@
 use serde::Serialize;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
@@ -20,6 +20,24 @@ pub(super) struct CapabilityCatalogEntry {
     pub(super) playbook_artifact: Option<Value>,
 }
 
+// Each view resolves task permissions afresh. Only expanded contracts need
+// the playbook snapshot, and only search needs field names after hashing.
+#[derive(Clone, Copy)]
+enum CatalogView<'a> {
+    Navigation,
+    Search,
+    Full,
+    Expand(&'a BTreeSet<String>),
+}
+
+pub(super) fn navigation_entries(
+    state: &AppState,
+    task: &ClaimedTask,
+) -> Vec<CapabilityCatalogEntry> {
+    collect_catalog(state, task, None, CatalogView::Navigation)
+}
+
+#[cfg(test)]
 pub(super) fn catalog_entries_for_task(
     state: &AppState,
     task: &ClaimedTask,
@@ -31,6 +49,15 @@ pub(super) fn catalog_for_selection(
     state: &AppState,
     task: &ClaimedTask,
     selection: Option<&str>,
+) -> Vec<CapabilityCatalogEntry> {
+    collect_catalog(state, task, selection, CatalogView::Full)
+}
+
+fn collect_catalog(
+    state: &AppState,
+    task: &ClaimedTask,
+    selection: Option<&str>,
+    view: CatalogView<'_>,
 ) -> Vec<CapabilityCatalogEntry> {
     let access = crate::skills::TaskToolAccess::resolve(state, Some(task));
     let mut entries = Vec::new();
@@ -44,7 +71,7 @@ pub(super) fn catalog_for_selection(
         let Some(manifest) = state.skill_manifest(&skill) else {
             continue;
         };
-        let playbook_artifact = playbook_artifact(state, &skill);
+        let mut artifact = None;
         for capability in &manifest.planner_capabilities {
             let capability_id = capability.name.trim();
             if capability_id.is_empty()
@@ -55,12 +82,18 @@ pub(super) fn catalog_for_selection(
             {
                 continue;
             }
+            let capability_ref = capability_ref(&skill, capability_id);
+            if let CatalogView::Expand(refs) = view {
+                if !refs.contains(&capability_ref) {
+                    continue;
+                }
+            }
             let argument_schema = claw_core::skill_registry::planner_capability_argument_schema(
                 manifest.input_schema.as_ref(),
                 capability,
             )
             .unwrap_or_else(|error| json!({"schema_error": error}));
-            let contract = json!({
+            let mut contract = json!({
                 "schema_version": 1,
                 "skill_id": skill,
                 "capability_id": capability_id,
@@ -91,12 +124,27 @@ pub(super) fn catalog_for_selection(
                     "reconciliation_capability": capability.reconciliation_capability,
                 },
             });
-            let canonical = canonical_json(&contract);
+            let contract_sha256 = sha256_hex(canonical_json(&contract).as_bytes());
+            let playbook_artifact = match view {
+                CatalogView::Navigation => {
+                    contract = Value::Null;
+                    None
+                }
+                CatalogView::Search => {
+                    if let Some(fields) = contract.as_object_mut() {
+                        fields.retain(|key, _| matches!(key.as_str(), "required" | "optional"));
+                    }
+                    None
+                }
+                CatalogView::Full | CatalogView::Expand(_) => artifact
+                    .get_or_insert_with(|| playbook_artifact(state, &skill))
+                    .clone(),
+            };
             entries.push(CapabilityCatalogEntry {
-                capability_ref: capability_ref(&skill, capability_id),
+                capability_ref,
                 skill_id: skill.clone(),
                 capability_id: capability_id.to_string(),
-                contract_sha256: sha256_hex(canonical.as_bytes()),
+                contract_sha256,
                 purpose: capability
                     .description
                     .as_deref()
@@ -107,7 +155,7 @@ pub(super) fn catalog_for_selection(
                 semantic_tags: capability.semantic_tags.clone(),
                 action: capability.action.clone(),
                 contract,
-                playbook_artifact: playbook_artifact.clone(),
+                playbook_artifact,
             });
         }
     }
@@ -154,7 +202,7 @@ pub(super) fn search_page(
     limit: usize,
 ) -> Value {
     let terms = query_terms(query);
-    let entries = catalog_entries_for_task(state, task);
+    let entries = collect_catalog(state, task, None, CatalogView::Search);
     let preflight = catalog_preflight(&entries, query);
     let mut ranked = entries
         .iter()
@@ -216,15 +264,11 @@ pub(super) fn expand_catalog(
     task: &ClaimedTask,
     references: &[String],
 ) -> Result<(Value, Vec<String>), String> {
-    let entries = catalog_entries_for_task(state, task);
     let requested = references.iter().cloned().collect::<BTreeSet<_>>();
     if requested.is_empty() {
         return Err("capability_catalog_expand_refs_missing".to_string());
     }
-    let selected = entries
-        .into_iter()
-        .filter(|entry| requested.contains(&entry.capability_ref))
-        .collect::<Vec<_>>();
+    let selected = collect_catalog(state, task, None, CatalogView::Expand(&requested));
     let found = selected
         .iter()
         .map(|entry| entry.capability_ref.clone())
@@ -469,29 +513,9 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 fn canonical_json(value: &Value) -> String {
-    match value {
-        Value::Object(object) => {
-            let sorted = object
-                .iter()
-                .map(|(key, value)| (key.clone(), canonicalize(value)))
-                .collect::<Map<_, _>>();
-            serde_json::to_string(&Value::Object(sorted)).unwrap_or_default()
-        }
-        _ => serde_json::to_string(&canonicalize(value)).unwrap_or_default(),
-    }
-}
-
-fn canonicalize(value: &Value) -> Value {
-    match value {
-        Value::Object(object) => Value::Object(
-            object
-                .iter()
-                .map(|(key, value)| (key.clone(), canonicalize(value)))
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.iter().map(canonicalize).collect()),
-        _ => value.clone(),
-    }
+    // Value objects already use serde_json::Map at every depth. Copying
+    // each key and subtree back into the same map type cannot change order.
+    serde_json::to_string(value).unwrap_or_default()
 }
 
 #[cfg(test)]

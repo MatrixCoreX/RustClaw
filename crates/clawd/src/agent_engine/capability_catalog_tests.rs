@@ -298,3 +298,68 @@ fn ranked_page_matches_full_search_and_prioritizes_exact_references() {
         );
     }
 }
+
+#[test]
+fn light_catalog_views_keep_identity_navigation_and_search_without_retaining_full_schemas() {
+    let state = AppState::test_default_with_fixture_provider()
+        .with_prompt_layers_installed()
+        .with_real_skill_registry();
+    let task = fixture_task();
+    let full = catalog_entries_for_task(&state, &task);
+    let navigation = navigation_entries(&state, &task);
+    let search = collect_catalog(&state, &task, None, CatalogView::Search);
+    assert!(!full.is_empty());
+    assert_eq!(navigation.len(), full.len());
+    assert_eq!(search.len(), full.len());
+    for ((original, index), hit) in full.iter().zip(&navigation).zip(&search) {
+        for light in [index, hit] {
+            assert_eq!(original.capability_ref, light.capability_ref);
+            assert_eq!(original.contract_sha256, light.contract_sha256);
+            assert!(light.playbook_artifact.is_none());
+        }
+        assert!(index.contract.is_null());
+        assert_eq!(
+            navigation_catalog_line(original, None),
+            navigation_catalog_line(index, None)
+        );
+        assert_eq!(hit.contract.as_object().unwrap().len(), 2);
+        assert_eq!(field_tokens(original), field_tokens(hit));
+        for key in ["required", "optional"] {
+            assert_eq!(hit.contract[key], original.contract[key]);
+        }
+    }
+    let sizes =
+        [&full, &navigation, &search].map(|entries| serde_json::to_vec(entries).unwrap().len());
+    eprintln!(
+        "catalog serialized bytes full={} navigation={} search={}",
+        sizes[0], sizes[1], sizes[2]
+    );
+    assert!(sizes[1] < sizes[0] && sizes[2] < sizes[0]);
+}
+
+#[test]
+fn selective_expansion_preserves_duplicates_policy_and_documentation_snapshot() {
+    let state = AppState::test_default_with_fixture_provider()
+        .with_prompt_layers_installed()
+        .with_real_skill_registry();
+    let task = fixture_task();
+    let full = catalog_entries_for_task(&state, &task);
+    let entry = full
+        .iter()
+        .find(|e| e.playbook_artifact.is_some())
+        .expect("documented capability");
+    let requested = vec![entry.capability_ref.clone(); 2];
+    let (result, _) = expand_catalog(&state, &task, &requested).unwrap();
+    assert_eq!(result["contracts"].as_array().unwrap().len(), 1);
+    let expanded = &result["contracts"][0];
+    assert_eq!(expanded["contract"], entry.contract);
+    assert_eq!(
+        &expanded["playbook_artifact"],
+        entry.playbook_artifact.as_ref().unwrap()
+    );
+    let mut mixed = requested;
+    mixed.push("capability:not_visible/root".to_string());
+    assert!(expand_catalog(&state, &task, &mixed)
+        .unwrap_err()
+        .contains("capability_contract_not_authorized"));
+}
