@@ -1086,6 +1086,10 @@ pub enum LlmCredentialSource {
 /// 配置入口，但不强制每个 provider 都填。
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 pub struct LlmProviderParams {
+    /// Explicit adapter opt-in. A compatible transport alone does not
+    /// guarantee that the selected model accepts an effort control.
+    #[serde(default)]
+    pub supports_reasoning_effort: bool,
     /// Runtime-owned credential binding; file/request data cannot select it.
     /// Connection probes use their already-resolved key without changing vendor identity.
     #[serde(skip)]

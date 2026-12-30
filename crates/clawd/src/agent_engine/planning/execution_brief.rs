@@ -4,34 +4,135 @@ use super::{AppState, ClaimedTask, LoopState};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
-pub(super) fn append(
-    prompt: &mut String,
+#[derive(Default)]
+pub(super) struct ContextReads {
+    pub(super) replies: String,
+    plan: Option<Value>,
+    previous_delivery: Option<Value>,
+}
+
+// Overlap optional reads with prompt rendering. Neither a saturated pool
+// nor a long reader lock may block the async scheduler.
+pub(super) fn start_reads(
     state: &AppState,
     task: &ClaimedTask,
     runtime: &LoopState,
-) {
-    let mut brief = execution_progress(runtime);
-    // A busy optional read must never delay execution or authorize a replay.
-    if let Some(db) = state.core.db.try_get() {
-        if let Ok(plan) = plan_state(&db, &task.task_id) {
-            brief["plan"] = plan;
-        }
-        if runtime.round_no <= 2
-            && runtime.source_scope.is_none()
-            && !crate::memory::settings::isolated(task)
-            && crate::repo::child_tasks::child_result_contract_for_task(task).is_none()
-        {
-            if let Some(files) = task.user_key.as_deref().and_then(|key| {
-                recent_delivery(&db, &task.task_id, key, crate::now_ts_u64())
-                    .ok()
-                    .flatten()
-            }) {
-                brief["previous_delivery"] = files;
+) -> tokio::task::JoinHandle<ContextReads> {
+    let recall = runtime.source_scope.is_none() && !crate::memory::settings::isolated(task);
+    let recent = recall
+        && runtime.round_no <= 2
+        && crate::repo::child_tasks::child_result_contract_for_task(task).is_none();
+    let (state, task) = (state.clone(), task.clone());
+    tokio::task::spawn_blocking(move || {
+        let mut reads = ContextReads::default();
+        if let Some(db) = state.core.db.try_get() {
+            reads.plan = plan_state(&db, &task.task_id).ok();
+            if recent {
+                if let Some(key) = task.user_key.as_deref() {
+                    reads.previous_delivery =
+                        recent_delivery(&db, &task.task_id, key, crate::now_ts_u64())
+                            .ok()
+                            .flatten();
+                }
             }
         }
+        if recall {
+            reads.replies = crate::memory::build_recent_assistant_replies_context(
+                &state,
+                task.user_key.as_deref(),
+                task.user_id,
+                task.chat_id,
+                3,
+                220,
+            );
+        }
+        reads
+    })
+}
+
+pub(super) async fn collect_reads(
+    mut handle: tokio::task::JoinHandle<ContextReads>,
+) -> ContextReads {
+    match tokio::time::timeout(std::time::Duration::from_millis(75), &mut handle).await {
+        Ok(Ok(reads)) => reads,
+        _ => {
+            handle.abort();
+            ContextReads::default()
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub(super) enum Workload {
+    Routine,
+    Analysis,
+    Coordination,
+    Correction,
+}
+
+impl Workload {
+    fn assess(runtime: &LoopState, plan: Option<&Value>, materialized: bool) -> Self {
+        if runtime.consecutive_no_progress > 0
+            || runtime.has_recoverable_failure_context
+            || runtime
+                .attempt_ledger_entries
+                .last()
+                .is_some_and(|a| a.status == "error")
+        {
+            return Self::Correction;
+        }
+        let open = plan.and_then(|p| p["open_count"].as_u64()).unwrap_or(0);
+        if open > 1
+            || runtime.conversation_input_revision > 1
+            || runtime
+                .capability_results
+                .iter()
+                .any(|r| r.continuation.is_some())
+        {
+            Self::Coordination
+        } else if materialized || open == 1 || runtime.round_no > 1 || runtime.tool_calls_total > 0
+        {
+            Self::Analysis
+        } else {
+            Self::Routine
+        }
+    }
+
+    fn guidance(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Routine => ("routine","low","Use the shortest sufficient analysis. Expand when dependencies emerge."),
+            Self::Analysis => ("analysis","medium","Check the available evidence against each requirement."),
+            Self::Coordination => ("coordination","high","Check dependencies, pending effects and verification order."),
+            Self::Correction => ("correction","high","Reassess failed assumptions and preserve verified effects. Check retry permission before changing approach."),
+        }
+    }
+
+    pub(super) fn stamp(self, request: &mut claw_core::model_turn::ModelTurnRequest) {
+        request
+            .metadata
+            .insert("planner_effort_v1".into(), json!(self.guidance().1));
+    }
+}
+
+pub(super) fn append(
+    prompt: &mut String,
+    runtime: &LoopState,
+    reads: ContextReads,
+    materialized: bool,
+) -> Workload {
+    let mut brief = execution_progress(runtime);
+    let workload = Workload::assess(runtime, reads.plan.as_ref(), materialized);
+    let (kind, _, advice) = workload.guidance();
+    brief["workload"] = json!({"class":kind,"guidance":advice});
+    if let Some(plan) = reads.plan {
+        brief["plan"] = plan;
+    }
+    if let Some(files) = reads.previous_delivery {
+        brief["previous_delivery"] = files;
     }
     prompt.push_str("\n\nexecution_progress_v1=");
     prompt.push_str(&brief.to_string());
+    workload
 }
 
 fn execution_progress(runtime: &LoopState) -> Value {

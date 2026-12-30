@@ -327,19 +327,7 @@ pub(super) async fn plan_round_actions(
     let runtime_shell = runtime_shell_label();
     let workspace_root = state.skill_rt.files_root().display().to_string();
     let agent_runtime_identity = state.agent_runtime_identity_label().to_string();
-    let recent_assistant_replies =
-        if crate::memory::settings::isolated(task) || loop_state.source_scope.is_some() {
-            String::new()
-        } else {
-            crate::memory::build_recent_assistant_replies_context(
-                state,
-                task.user_key.as_deref(),
-                task.user_id,
-                task.chat_id,
-                3,
-                220,
-            )
-        };
+    let context_reads = execution_brief::start_reads(state, task, loop_state);
     let planner_tool_library = PlannerToolLibrary::new(state, task);
     let skill_context = planner_tool_library.skill_context(loop_state);
     let skill_playbooks = &skill_context.text;
@@ -398,7 +386,9 @@ pub(super) async fn plan_round_actions(
     let native_attempt_ledger =
         native_ledger_projection::project(&attempt_ledger, &native_last_output);
     let active_turn = sections.project(&native_turn_context.template);
-    let projected_goal = context_sections::project_goal(&active_turn, &user_request_for_prompt, goal);
+    let projected_goal =
+        context_sections::project_goal(&active_turn, &user_request_for_prompt, goal);
+    let context_reads = execution_brief::collect_reads(context_reads).await;
     let mut native_user_prompt = crate::render_prompt_template(
         &active_turn,
         &[
@@ -410,10 +400,16 @@ pub(super) async fn plan_round_actions(
             ("__HISTORY_COMPACT__", &native_history),
             ("__ATTEMPT_LEDGER__", &native_attempt_ledger),
             ("__LAST_ROUND_OUTPUT__", &native_last_output),
-            ("__RECENT_ASSISTANT_REPLIES__", &recent_assistant_replies),
+            ("__RECENT_ASSISTANT_REPLIES__", &context_reads.replies),
         ],
     );
-    execution_brief::append(&mut native_user_prompt, state, task, loop_state);
+    let workload = execution_brief::append(
+        &mut native_user_prompt,
+        loop_state,
+        context_reads,
+        turn_analysis_for_prompt.is_some_and(|t| t.attachment_processing_required)
+            || boundary_envelope_for_prompt.is_some_and(|e| !e.attachment_refs.is_empty()),
+    );
     context_sections::append_scope_repair(&mut native_user_prompt, loop_state);
     // A material result must return control to the planner. Give it the
     // host's current validation verdict, including on the first resumed turn.
@@ -587,6 +583,7 @@ pub(super) async fn plan_round_actions(
         &native_capability_groups,
         &loadable_capability_group_names,
     );
+    workload.stamp(&mut native_request);
     if loop_state.conversation_input_revision > 0 {
         let insert_at = native_request
             .tools
@@ -1523,6 +1520,7 @@ fn native_contract_retry_request(
     repair_signal: &str,
 ) -> ModelTurnRequest {
     let mut request = request.clone();
+    execution_brief::Workload::Correction.stamp(&mut request);
     let repair_observation = serde_json::from_str::<Value>(repair_signal).ok();
     let error_code = repair_observation
         .as_ref()

@@ -42,6 +42,27 @@ impl ModelTurnEventArchiveProjection {
     }
 }
 
+// Scope automatic effort to a single compatible provider. An explicit
+// task policy and enlarged output recovery budgets retain precedence.
+fn provider_hints<'a>(
+    hints: &'a crate::ChatRequestHints,
+    request: &ModelTurnRequest,
+    supported: bool,
+) -> std::borrow::Cow<'a, crate::ChatRequestHints> {
+    let mut view = std::borrow::Cow::Borrowed(hints);
+    if supported && hints.reasoning_effort.is_none() && hints.minimum_output_tokens.is_none() {
+        if let Some(effort) = request
+            .metadata
+            .get("planner_effort_v1")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| matches!(*s, "low" | "medium" | "high"))
+        {
+            view.to_mut().reasoning_effort = Some(effort.to_owned());
+        }
+    }
+    view
+}
+
 async fn run_native_model_turn_attempt(
     state: &AppState,
     task: &ClaimedTask,
@@ -160,10 +181,12 @@ async fn run_native_model_turn_attempt(
             .host_admission
             .as_ref()
             .map_or(0, |guard| guard.attempts_started());
+        let attempt_hints =
+            provider_hints(&hints, request, provider.model_capabilities().reasoning);
         let provider_turn = crate::providers::call_model_turn_with_retry(
             provider.clone(),
             request,
-            &hints,
+            &attempt_hints,
             Some(event_sink),
         );
         let provider_result = tokio::select! {

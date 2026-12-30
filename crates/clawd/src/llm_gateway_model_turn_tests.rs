@@ -102,3 +102,40 @@ fn teaching_log_keeps_native_text_and_tool_calls_together() {
     );
     assert_eq!(logged["finish_reason"], "tool_calls");
 }
+
+#[test]
+fn automatic_effort_is_provider_local_and_preserves_explicit_controls() {
+    let mut request = ModelTurnRequest::text("fixture");
+    request
+        .metadata
+        .insert("planner_effort_v1".into(), json!("high"));
+    let mut hints = crate::ChatRequestHints::default();
+    assert_eq!(
+        provider_hints(&hints, &request, true)
+            .reasoning_effort
+            .as_deref(),
+        Some("high")
+    );
+    assert!(provider_hints(&hints, &request, false)
+        .reasoning_effort
+        .is_none());
+    hints.minimum_output_tokens = Some(8192);
+    assert!(provider_hints(&hints, &request, true)
+        .reasoning_effort
+        .is_none());
+    hints.minimum_output_tokens = None;
+    hints.reasoning_effort = Some("low".into());
+    assert_eq!(
+        provider_hints(&hints, &request, true)
+            .reasoning_effort
+            .as_deref(),
+        Some("low")
+    );
+    hints.reasoning_effort = None;
+    request
+        .metadata
+        .insert("planner_effort_v1".into(), json!("invalid"));
+    assert!(provider_hints(&hints, &request, true)
+        .reasoning_effort
+        .is_none());
+}

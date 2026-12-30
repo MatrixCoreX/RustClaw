@@ -33,7 +33,8 @@ impl LlmProviderRuntime {
             parallel_tools: native_tools,
             structured_output: protocol == "google_gemini",
             streaming: protocol == "openai_compat",
-            reasoning: false,
+            reasoning: self.config.params.supports_reasoning_effort
+                && matches!(protocol, "openai_compat" | "anthropic_claude"),
             vision: self
                 .config
                 .input_modalities

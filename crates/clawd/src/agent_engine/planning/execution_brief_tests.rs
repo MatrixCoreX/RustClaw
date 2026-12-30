@@ -80,3 +80,26 @@ fn different_arguments_and_changed_missing_evidence_are_distinct_recovery_attemp
         assert_eq!(report["recovery"]["change_approach"], false);
     }
 }
+
+#[test]
+fn workload_follows_structured_work_and_recovers_after_a_correction() {
+    let mut runtime = LoopState::new();
+    let mut request = claw_core::model_turn::ModelTurnRequest::text("fixture");
+    let plan = json!({"open_count":2});
+    assert_eq!(Workload::assess(&runtime, None, false), Workload::Routine);
+    assert_eq!(Workload::assess(&runtime, None, true), Workload::Analysis);
+    assert_eq!(
+        Workload::assess(&runtime, Some(&plan), false),
+        Workload::Coordination
+    );
+    runtime.consecutive_no_progress = 1;
+    let repair = Workload::assess(&runtime, Some(&plan), false);
+    assert_eq!(repair, Workload::Correction);
+    repair.stamp(&mut request);
+    assert_eq!(request.metadata["planner_effort_v1"], "high");
+    runtime.consecutive_no_progress = 0;
+    runtime.round_no = 3;
+    let resumed = Workload::assess(&runtime, None, false);
+    resumed.stamp(&mut request);
+    assert_eq!(request.metadata["planner_effort_v1"], "medium");
+}
