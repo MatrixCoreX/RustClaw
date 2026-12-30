@@ -10,6 +10,8 @@ name: NL release case contracts
       - scripts/nl_tests/manual_*assertions*.py
       - scripts/nl_tests/release_case_contract_tests.py
       - scripts/nl_tests/case_submission_policy_tests.sh
+      - scripts/check_child_task_graph_contracts.py
+      - crates/clawd/src/repo/tasks.rs
       - .github/workflows/nl-release-contracts.yml
 
 permissions:
@@ -42,6 +44,8 @@ jobs:
           python3 scripts/nl_tests/check_llm_raw_trace_runner_contract.py
       - name: Check planner metadata and policy consistency
         run: |
+          python3 scripts/check_child_task_graph_contracts.py --self-test
+          python3 scripts/check_child_task_graph_contracts.py
           python3 scripts/check_skill_prompts.py
           python3 scripts/check_skill_registry_parity.py --mode all --strict
           python3 scripts/check_skill_registry_aliases.py

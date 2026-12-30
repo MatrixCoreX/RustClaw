@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import re
+import sqlite3
 from pathlib import Path
 
 
@@ -29,7 +31,9 @@ REQUIRED_TOKENS: dict[str, tuple[str, ...]] = {
     ),
     "crates/clawd/src/repo/tasks.rs": (
         "LEFT JOIN child_task_graph_nodes graph_node",
-        "graph_node.readiness IN ('ready', 'running')",
+        "graph_node.readiness='running'",
+        "graph_node.readiness='ready'",
+        "eligible_graph_node!()",
         "mark_child_graph_node_running",
         "terminate_parent_graph_children",
     ),
@@ -80,6 +84,62 @@ FORBIDDEN_TOKENS: dict[str, tuple[str, ...]] = {
         "Regex::",
     ),
 }
+
+
+def claim_graph_contract(source: str) -> list[str]:
+    """Run the Rust claim queries against a private, disposable SQLite fixture."""
+    predicate = re.search(r'macro_rules! eligible_graph_node\s*\{\s*\(\)\s*=>\s*\{\s*"([^"]+)"', source)
+    if not predicate:
+        return ["missing_graph_predicate"]
+    # Require the same guard in the preselection and the transactional UPDATE.
+    # A race can change readiness or consume the last free slot in between.
+    queries = re.findall(
+        r'concat!\(\s*"(SELECT task\.task_id[^"]+|UPDATE tasks[^"]+)"\s*,\s*'
+        r'eligible_graph_node!\(\)\s*,\s*"([^"]*)"\s*\)',
+        source,
+    )
+    if len(queries) != 2 or not queries[0][0].startswith("SELECT") or not queries[1][0].startswith("UPDATE"):
+        return ["missing_graph_claim_guard"]
+    select, update = [left + predicate[1] + right for left, right in queries]
+    cases = [
+        # readiness, host pressure, other running siblings, eligible
+        ("blocked", 0, 0, False), ("failed", 0, 0, False), ("ready", 0, 2, True),
+        ("ready", 1, 1, True), ("ready", 1, 2, False),
+        ("ready", 2, 0, True), ("ready", 2, 1, False), ("running", 2, 1, True),
+    ]
+    db = sqlite3.connect(":memory:")
+    try:
+        db.executescript("""
+            CREATE TABLE tasks(task_id TEXT PRIMARY KEY, user_id INTEGER, chat_id INTEGER,
+                user_key TEXT, channel TEXT, external_user_id TEXT, external_chat_id TEXT,
+                kind TEXT, payload_json TEXT, claim_attempt INTEGER, status TEXT,
+                created_at TEXT, updated_at TEXT, result_json TEXT, lease_owner TEXT,
+                claimed_at INTEGER, lease_expires_at INTEGER);
+            CREATE TABLE child_task_graphs(parent_task_id TEXT PRIMARY KEY, max_parallel INTEGER);
+            CREATE TABLE child_task_graph_nodes(child_task_id TEXT PRIMARY KEY,
+                parent_task_id TEXT, readiness TEXT);
+            INSERT INTO child_task_graphs VALUES ('parent', 3);
+            INSERT INTO tasks(task_id, user_id, chat_id, channel, status, created_at, claim_attempt)
+                VALUES ('candidate', 1, 1, 'ui', 'queued', '1', 0);
+        """)
+        for readiness, pressure, siblings, expected in cases:
+            db.execute("DELETE FROM child_task_graph_nodes")
+            db.execute("UPDATE tasks SET status='queued', claim_attempt=0")
+            db.execute("INSERT INTO child_task_graph_nodes VALUES ('candidate','parent',?)", (readiness,))
+            db.executemany("INSERT INTO child_task_graph_nodes VALUES (?, 'parent', 'running')",
+                           [(f"sibling-{i}",) for i in range(siblings)])
+            picked = db.execute(select, {"pressure": pressure}).fetchone() is not None
+            # Also try claiming an already selected candidate after a change in eligibility.
+            params = {"1": "candidate", "2": "1", "3": "worker", "4": 1, "5": 20,
+                      "6": 1, "7": 0, "pressure": pressure}
+            claimed = db.execute(update, params).rowcount == 1
+            if (picked, claimed) != (expected, expected):
+                return [f"graph_claim_mismatch:{readiness}:{pressure}:{siblings}:{picked}:{claimed}"]
+    except sqlite3.Error as exc:
+        return [f"invalid_graph_claim_sql:{exc}"]
+    finally:
+        db.close()
+    return []
 
 
 def scan_texts(texts: dict[str, str | None]) -> list[str]:
@@ -135,6 +195,13 @@ def run_self_test() -> None:
     regressed = dict(good)
     regressed["crates/clawd/src/agent_runtime_contract.rs"] += "\nenum SubagentRole"
     assert any("forbidden_token" in item for item in scan_texts(regressed))
+    source = (ROOT / "crates/clawd/src/repo/tasks.rs").read_text(encoding="utf-8")
+    assert not claim_graph_contract(source)
+    assert claim_graph_contract(source.replace("graph_node.readiness='ready'", "graph_node.readiness='blocked'"))
+    assert claim_graph_contract(source.replace("eligible_graph_node!()", "true", 1))
+    assert claim_graph_contract(source.replace("occupied.readiness='running'", "occupied.readiness='ready'"))
+    stale_update = source.replace("graph_node.child_task_id=?1", "graph_node.child_task_id='missing'")
+    assert claim_graph_contract(stale_update)[0].startswith("graph_claim_mismatch:")
     print("CHILD_TASK_GRAPH_CONTRACT_SELF_TEST ok")
 
 
@@ -145,7 +212,9 @@ def main() -> int:
     if args.self_test:
         run_self_test()
         return 0
-    findings = scan_texts(read_repo_texts())
+    texts = read_repo_texts()
+    findings = scan_texts(texts)
+    findings.extend(claim_graph_contract(texts.get("crates/clawd/src/repo/tasks.rs") or ""))
     if findings:
         print(f"CHILD_TASK_GRAPH_CONTRACT_CHECK findings={len(findings)}")
         for finding in findings:
