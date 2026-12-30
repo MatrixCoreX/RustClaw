@@ -1,0 +1,111 @@
+name: Cross-platform regression on Intel macOS
+"on":
+  push:
+    branches: ["ci/verify-macos-intel-9c0f9135294e"]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: macos-15-intel
+    env:
+      CARGO_BUILD_JOBS: "3"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 9c0f9135294e475325c310e80a02d911f18be018
+          persist-credentials: false
+      - name: Check pinned application revision
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "9c0f9135294e475325c310e80a02d911f18be018"
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - name: Prepare native dependencies
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq pkg-config clang libclang-dev protobuf-compiler ripgrep
+          else
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install protobuf ripgrep
+          fi
+          python3 -m pip install -r scripts/nl_tests/requirements.txt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          key: ${{ runner.os == 'Linux' && 'linux-runtime-read' || 'macos-runtime-read' }}
+          prefix-key: v1-rust-cargo-profiles
+          cache-targets: "false"
+          cache-directories: |
+            target/debug
+            target/release
+          cache-bin: "false"
+          cache-on-failure: "false"
+      - name: Test skill retry progress and canonical NL lifecycle
+        run: |
+          python3 -m unittest discover -s optional_skills/media_download/tests
+          for suite in manual_case_lifecycle_tests.py manual_case_observation_tests.py; do
+            python3 -m unittest discover -s scripts/nl_tests -p "$suite"
+          done
+          python3 scripts/nl_tests/manual_case_assertions_tests.py
+          python3 scripts/nl_tests/manual_workspace_assertions_tests.py
+          python3 scripts/nl_tests/check_optional_skill_cases.py
+          python3 -B optional_skills/feishu_office/tests/test_feishu_office.py
+          bash scripts/nl_tests/case_submission_policy_tests.sh
+          python3 scripts/nl_tests/build_client_like_case_aggregate.py --check
+          python3 scripts/nl_tests/print_llm_raw_trace.py --self-test
+          python3 scripts/nl_tests/check_llm_raw_trace_runner_contract.py --self-test
+          python3 scripts/nl_tests/check_llm_raw_trace_runner_contract.py
+          python3 scripts/check_task_lifecycle_contracts.py
+          python3 scripts/check_task_event_context_team_contracts.py
+          python3 scripts/check_skill_storage_ownership.py --self-test
+          python3 scripts/check_skill_storage_ownership.py
+          python3 scripts/check_skill_hotplug_coupling_inventory.py --self-test
+          python3 scripts/check_skill_hotplug_coupling_inventory.py
+          python3 scripts/check_answer_verifier_boundary.py
+          python3 scripts/check_finalizer_architecture.py --self-test
+          python3 scripts/check_finalizer_architecture.py
+          python3 scripts/check_contract_repair_loop_observation_boundary.py
+          python3 scripts/check_planner_runtime_boundary.py
+          python3 scripts/check_no_runtime_hard_reply.py
+          python3 scripts/check_long_files.py
+          python3 scripts/check_cross_platform_contracts.py
+          python3 scripts/check_product_identity_coupling.py --self-test
+          python3 scripts/check_product_identity_coupling.py
+          python3 scripts/check_no_policy_boundary_hard_reply.py
+          python3 scripts/check_repair_no_user_text_fields.py
+          python3 scripts/check_no_nl_hardmatch.py
+          python3 scripts/check_policy_decision_tokens.py
+          python3 scripts/check_historical_hardcoded_language.py --fail-on-runtime --fail-on-ui-visible
+          python3 scripts/check_registry_policy_contracts.py
+          python3 scripts/check_skill_registry_parity.py --mode all --strict
+          python3 scripts/check_skill_registry_aliases.py
+          python3 scripts/check_skill_prompts.py
+          python3 scripts/check_deterministic_decision_inventory.py
+          python3 scripts/check_evidence_extractor_contracts.py --self-test
+          python3 scripts/check_startup_preflight_contract.py
+          python3 -m unittest discover -s scripts/tests -p test_rotate_component_log.py
+          bash component_start/common_tests.sh
+      - name: Test real verification handoff, persistence and revoked authority
+        run: |
+          cargo test --locked -p task-control-skill provider_failure_preview_
+          cargo test --locked -p clawd --bin clawd -- --list > "$RUNNER_TEMP/tests.txt"
+          for suite in 'capability_catalog::tests::' 'capability_discovery::tests::' 'planner_skill_context::tests::' 'source_scope::tests::' 'claim_next_task_' 'restrictive_input_only_adopts_a_verified_read_only_target' 'client_task::tests::' 'structured_listing_journal' 'step_output_excerpt_' 'verifier::permission_tests::' 'task_execution_policy::tests::'; do
+            grep -F "$suite" "$RUNNER_TEMP/tests.txt"
+            cargo test --locked -p clawd --bin clawd "$suite" -- --test-threads=2
+          done
+          for name in provider_checkpoint_handoff_retains_unavailable_verification_instead_of_erasing_it provider_recovery_resumes_persisted_verification_without_replaying_tools checkpoint_round_history_and_contract_evidence_survive_repeated_resumes old_checkpoint_without_round_history_does_not_fabricate_trace round_trace_distinguishes_proposed_contract_from_committed_contract task_allows_privileged_tools_for_admin_only authenticated_admin_yolo_keeps_host_permission_switches; do
+            grep "$name: test" "$RUNNER_TEMP/tests.txt"
+            cargo test --locked -p clawd --bin clawd "$name" -- --nocapture
+          done
+          for suite in verification_resume::tests answer_verification_recovery::tests answer_verification_recovery::retry_policy::tests loop_control_finalization_gate::tests checkpoint_resume_state::tests prepare_round::tests answer_verifier::tests; do
+            grep -F "${suite}::" "$RUNNER_TEMP/tests.txt"
+            cargo test --locked -p clawd --bin clawd "$suite" -- --test-threads=3
+          done
+          for suite in generated_file_delivery::tests task_artifacts::tests capability_result_synthesis::tests delivery_manifest_gap::tests runtime::storage_pressure::tests runtime::worker_health::tests worker::runtime_support::worker_supervision::tests worker::runtime_support::background_workers::tests memory::jobs::tests memory::jobs::sources::tests memory::job_failure::tests memory::embedding_jobs::tests memory::service::tests memory::wp0_baseline_tests; do
+            grep -F "${suite}::" "$RUNNER_TEMP/tests.txt"
+            cargo test --locked -p clawd --bin clawd "$suite" -- --test-threads=3
+          done
+          cargo test --locked -p clawd --bin clawd light_catalog_views_keep_identity -- --nocapture
+          cargo test --locked -p clawd --bin clawd builtin_write_file -- --nocapture
+
