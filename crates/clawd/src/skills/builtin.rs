@@ -608,7 +608,7 @@ async fn execute_builtin_skill_with_task_and_resource_lease(
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
                 .unwrap_or_default();
-            if action == "preview_command_permission" {
+            if action == crate::execution_recipe::COMMAND_PERMISSION_PREVIEW {
                 let command = required_string(map, "command")?;
                 let preview = crate::verifier::preview_command_permission_decision(
                     state,

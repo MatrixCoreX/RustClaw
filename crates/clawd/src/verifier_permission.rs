@@ -217,7 +217,7 @@ pub(super) fn preview_command_permission_decision_json(
     json!({
         "schema_version": 1,
         "status_code": "permission_preflight_complete",
-        "action": "preview_command_permission",
+        "action": crate::execution_recipe::COMMAND_PERMISSION_PREVIEW,
         "command": command.trim(),
         "dry_run": true,
         "preview_only": true,

@@ -448,8 +448,16 @@ fn arg_path_candidates(args: &Value) -> Vec<String> {
     candidates
 }
 
+// Shared with the built-in dispatcher. Only the non-executing permission
+// query treats the nested command as data. Its simulated exec step still
+// evaluates the entire command, including every external path.
+pub(crate) const COMMAND_PERMISSION_PREVIEW: &str = "preview_command_permission";
+
 fn run_cmd_path_candidates(args: &Value) -> Vec<String> {
     let mut candidates = arg_path_candidates(args);
+    if args.get("action").and_then(Value::as_str) == Some(COMMAND_PERMISSION_PREVIEW) {
+        return candidates;
+    }
     let Some(command) = args.get("command").and_then(|value| value.as_str()) else {
         return candidates;
     };

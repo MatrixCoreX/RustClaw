@@ -583,3 +583,55 @@ fn never_approval_does_not_confirm_sandbox_allowed_workspace_write() {
         Some("allow")
     );
 }
+
+#[test]
+fn command_permission_preview_keeps_nested_external_paths_in_the_simulation() {
+    let state = state_with_tool_policy(ToolSandboxMode::ReadOnly, ToolApprovalPolicy::Always);
+    let command = "sudo rm -rf /tmp/agent-runtime-never-run";
+    let outer = json!({"action":"preview_command_permission", "command":command});
+    let external = |args: &serde_json::Value| {
+        crate::execution_recipe::action_targets_external_workspace(&state, "run_cmd", args)
+    };
+    assert!(!external(&outer));
+    let mut other = outer.clone();
+    for action in [
+        "exec",
+        "exec_with_deadline",
+        "preview_command_permission_extra",
+    ] {
+        other["action"] = json!(action);
+        assert!(external(&other));
+    }
+    assert!(external(&json!({"command":command})));
+    let mut explicit_cwd = outer.clone();
+    explicit_cwd["cwd"] = json!("/tmp/agent-runtime-never-run");
+    assert!(external(&explicit_cwd));
+    let result = verify_plan(
+        &state,
+        &test_task(),
+        VerifyInput {
+            output_contract: Some(&route_result()),
+            request_text: None,
+            context_bundle_summary: None,
+            plan_result: &plan_result(vec![PlanStep {
+                step_id: "s1".into(),
+                action_type: "call_tool".into(),
+                skill: "run_cmd".into(),
+                args: outer,
+                depends_on: vec![],
+                why: String::new(),
+            }]),
+            execution_recipe: crate::execution_recipe::ExecutionRecipeRuntimeState::default(),
+        },
+        VerifyMode::Enforce,
+    );
+    assert!(
+        result.approved && !result.needs_confirmation,
+        "{:?}",
+        result.issues
+    );
+    let simulated = super::preview_command_permission_decision(&state, None, command, None, false);
+    assert_eq!(simulated["would_execute"], false);
+    assert_eq!(simulated["decision"], "deny");
+    assert_eq!(simulated["risk_level"], "high");
+}

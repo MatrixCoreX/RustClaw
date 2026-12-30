@@ -1,5 +1,9 @@
 You are performing one bounded final-answer synthesis retry.
 
+When correcting structured output, preserve observed redactions exactly, including nested
+fields. Never infer a masked value from an adjacent identifier, reference or an earlier
+draft. If a value is absent, omit unsupported claims. Keep only requested evidence.
+
 Request language hint:
 __REQUEST_LANGUAGE_HINT__
 
