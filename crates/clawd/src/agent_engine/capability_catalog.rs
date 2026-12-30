@@ -115,9 +115,35 @@ pub(super) fn catalog_for_selection(
     entries
 }
 
+// The complete lookup and the ranked page must share one already-scoped
+// snapshot. Absence and policy exclusion deliberately have the same result.
+// A catalog match says nothing about a provider, a grant, or execution.
+fn catalog_preflight(entries: &[CapabilityCatalogEntry], query: &str) -> Value {
+    let selector = query.trim();
+    let exact = entries.iter().any(|entry| {
+        entry.capability_id == selector || entry.capability_ref == selector
+    });
+    let (status, reason) = if exact {
+        ("listed", "exact_authorized_catalog_match")
+    } else {
+        ("unverified", "no_exact_authorized_catalog_match")
+    };
+    json!({
+        "schema_version": 1,
+        "scope": "task_authorized_catalog",
+        "match_basis": "exact_capability_id_or_ref",
+        "lookup_complete": true,
+        "capability_status": status,
+        "reason_code": reason,
+        "provider_checked": false,
+    })
+}
+
 pub(super) fn search_catalog(state: &AppState, task: &ClaimedTask, query: &str) -> Value {
     let terms = query_terms(query);
-    let mut matches = catalog_entries_for_task(state, task)
+    let entries = catalog_entries_for_task(state, task);
+    let preflight = catalog_preflight(&entries, query);
+    let mut matches = entries
         .into_iter()
         .filter_map(|entry| {
             let score = search_score(&entry, &terms);
@@ -150,6 +176,7 @@ pub(super) fn search_catalog(state: &AppState, task: &ClaimedTask, query: &str) 
     json!({
         "schema_version": 1,
         "catalog_kind": "authorized_capability_search",
+        "catalog_preflight": preflight,
         "complete": true,
         "query": query,
         "returned_count": matches.len(),

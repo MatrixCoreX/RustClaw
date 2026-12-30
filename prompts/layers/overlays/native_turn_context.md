@@ -57,7 +57,9 @@ __LAST_ROUND_OUTPUT__
 
 <!-- context:observations -->
 Check the requested deliverable against the last observation before selecting another action.
-For a capability inventory or eligibility check only, if the attempt ledger already records discovery:
+For local availability checks, an authorized_capability_search returns catalog_preflight. This is a completed machine check for the submitted selector in the task-authorized catalog. Report its capability_status and reason_code verbatim, label the scope, and stop. Only the ranked list may be truncated. The lookup does not establish a provider result, a permission decision, or global absence. Do not reinterpret the code or add claims about other operations. A request for provider testing still requires provider evidence.
+
+For a capability inventory or eligibility check only, if the attempt ledger already records discovery and no catalog_preflight is available:
 - Use an exact, exposed, non-executing preflight if one matches the operation and is permitted.
 - Otherwise finish now with a standalone terminal response. Give the scoped capability status and the reason supported by discovery. An incomplete search or related-only matches mean eligibility remains unverified. Preserve null for any machine code the host did not supply. Never claim a global absence or an executed provider check.
 - Do not repeat discovery with new keywords, probe adjacent actions, or retrieve resources. An inventory question supplies no shared resource to process.

@@ -117,6 +117,10 @@ fn child_catalog_and_expansion_share_the_same_allowed_capability_scope_as_native
     let scoped = catalog_entries_for_task(&state, &task);
     assert_eq!(scoped.len(), 1);
     assert_eq!(scoped[0].capability_id, allowed);
+    let denied = search_catalog(&state, &task, &forbidden);
+    let unknown = search_catalog(&state, &task, "capability:missing/unregistered");
+    assert_eq!(denied["catalog_preflight"], unknown["catalog_preflight"]);
+    assert_eq!(denied["catalog_preflight"]["capability_status"], "unverified");
     assert!(expand_catalog(&state, &task, &[forbidden]).is_err());
 }
 
@@ -233,4 +237,36 @@ fn structured_policy_metadata_can_expand_the_authorized_preview() {
     assert!(selected
         .into_iter()
         .any(|entry| entry["capability_id"] == "task_control.preview_provider_failure"));
+}
+
+#[test]
+fn catalog_preflight_is_distinct_from_ranked_results_and_execution() {
+    let state = AppState::test_default_with_fixture_provider()
+        .with_prompt_layers_installed()
+        .with_real_skill_registry();
+    let task = fixture_task();
+    let entries = catalog_entries_for_task(&state, &task);
+    let entry = entries.first().expect("fixture entry");
+    for selector in [&entry.capability_id, &entry.capability_ref] {
+        let result = search_catalog(&state, &task, selector);
+        let check = &result["catalog_preflight"];
+        assert_eq!(check["scope"], "task_authorized_catalog");
+        assert_eq!(check["capability_status"], "listed");
+        assert_eq!(check["reason_code"], "exact_authorized_catalog_match");
+        assert_eq!(check["provider_checked"], false);
+        assert!(check.get("dry_run").is_none());
+    }
+
+    let query = format!("{} other-qualifier", entry.capability_id);
+    let mut result = search_catalog(&state, &task, &query);
+    assert!(!result["matches"].as_array().unwrap().is_empty());
+    let check = result["catalog_preflight"].clone();
+    assert_eq!(check["reason_code"], "no_exact_authorized_catalog_match");
+    assert_eq!(check["capability_status"], "unverified");
+    result["matches"] = json!(vec![result["matches"][0].clone(); 10]);
+    super::super::source_scope::bound_search(&mut result);
+    assert_eq!(result["truncated"], true);
+    assert_eq!(result["complete"], false);
+    assert_eq!(result["catalog_preflight"], check);
+    assert_eq!(check["lookup_complete"], true);
 }
