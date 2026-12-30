@@ -1,0 +1,49 @@
+name: NL release case contracts
+
+"on":
+  workflow_dispatch:
+  push:
+    branches: ["ci/nl-cases-*"]
+  pull_request:
+    paths:
+      - scripts/nl_tests/cases/nl_cases_release_tier*.txt
+      - scripts/nl_tests/manual_*assertions*.py
+      - scripts/nl_tests/release_case_contract_tests.py
+      - scripts/nl_tests/case_submission_policy_tests.sh
+      - .github/workflows/nl-release-contracts.yml
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - name: Verify case data, restricted submission and trace assertions
+        run: |
+          python3 -m pip install -r scripts/nl_tests/requirements.txt
+          python3 scripts/nl_tests/release_case_contract_tests.py
+          python3 scripts/nl_tests/manual_case_assertions_tests.py
+          python3 scripts/nl_tests/manual_workspace_assertions_tests.py
+          python3 scripts/nl_tests/manual_loader_contract_tests.py
+          bash scripts/nl_tests/case_submission_policy_tests.sh
+          python3 scripts/nl_tests/build_client_like_case_aggregate.py --check
+          python3 scripts/nl_tests/print_llm_raw_trace.py --self-test
+          python3 scripts/nl_tests/check_llm_raw_trace_runner_contract.py --self-test
+          python3 scripts/nl_tests/check_llm_raw_trace_runner_contract.py
+      - name: Check planner metadata and policy consistency
+        run: |
+          python3 scripts/check_skill_prompts.py
+          python3 scripts/check_skill_registry_parity.py --mode all --strict
+          python3 scripts/check_skill_registry_aliases.py
+          python3 scripts/check_registry_policy_contracts.py
+          python3 scripts/check_model_input_surface.py
+          python3 scripts/check_no_nl_hardmatch.py
+          python3 scripts/check_product_identity_coupling.py
