@@ -92,6 +92,12 @@ fn workload_follows_structured_work_and_recovers_after_a_correction() {
         Workload::assess(&runtime, Some(&plan), false),
         Workload::Coordination
     );
+    runtime.execution_recipe.validation_required = true;
+    assert_eq!(
+        Workload::assess(&runtime, None, false),
+        Workload::Coordination
+    );
+    runtime.execution_recipe.saw_validation = true;
     runtime.consecutive_no_progress = 1;
     let repair = Workload::assess(&runtime, Some(&plan), false);
     assert_eq!(repair, Workload::Correction);
@@ -99,6 +105,13 @@ fn workload_follows_structured_work_and_recovers_after_a_correction() {
     assert_eq!(request.metadata["planner_effort_v1"], "high");
     runtime.consecutive_no_progress = 0;
     runtime.round_no = 3;
+    runtime.has_recoverable_failure_context = true;
+    runtime
+        .attempt_ledger_entries
+        .push(super::super::super::attempt_ledger::AttemptLedgerEntry {
+            status: "ok".into(),
+            ..Default::default()
+        });
     let resumed = Workload::assess(&runtime, None, false);
     resumed.stamp(&mut request);
     assert_eq!(request.metadata["planner_effort_v1"], "medium");

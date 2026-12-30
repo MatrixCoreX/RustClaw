@@ -275,6 +275,9 @@ fn model_capabilities_require_adapter_and_configuration_support() {
     assert!(capabilities.parallel_tools);
     assert!(capabilities.streaming);
     assert!(!capabilities.structured_output);
+    assert!(!capabilities.reasoning);
+    provider.config.params.supports_reasoning_effort = true;
+    assert!(provider.model_capabilities().reasoning);
 
     provider.config.provider_type = "anthropic_claude".to_string();
     let capabilities = provider.model_capabilities();
@@ -287,6 +290,7 @@ fn model_capabilities_require_adapter_and_configuration_support() {
     assert!(capabilities.native_tools);
     assert!(capabilities.parallel_tools);
     assert!(capabilities.structured_output);
+    assert!(!capabilities.reasoning);
     assert!(!capabilities.streaming);
 
     provider.config.provider_type = "openai_compat".to_string();

@@ -35,6 +35,7 @@ struct SloAggregate {
     resumed_terminal_tasks: u64,
     resumed_succeeded_tasks: u64,
     journal_tasks: u64,
+    evaluations: AgentEvaluations,
     result_parse_errors: u64,
     journal_unavailable_tasks: u64,
     planner_latency_ms: Vec<u64>,
@@ -49,6 +50,82 @@ struct SloAggregate {
     stale_running_recoveries: u64,
     known_cost_usd_nanos: u64,
     unknown_cost_tasks: u64,
+}
+
+#[derive(Debug, Default)]
+struct AgentEvaluations {
+    evaluated: u64,
+    succeeded: u64,
+    verified: u64,
+    verified_after_error: u64,
+    step_errors: u64,
+    native_ms: Vec<u64>,
+    public_ms: Vec<u64>,
+    calls: Vec<u64>,
+    reported_input: Vec<u64>,
+    reported_output: Vec<u64>,
+}
+
+impl AgentEvaluations {
+    fn observe(&mut self, status: &str, item: &Value) {
+        if item["schema_version"] != 1
+            || !matches!(
+                item["assessment"].as_str(),
+                Some("verified" | "unverified" | "needs_input" | "delivery_mismatch" | "failed")
+            )
+        {
+            return;
+        }
+        self.evaluated += 1;
+        let verified = status == "succeeded"
+            && item["assessment"] == "verified"
+            && item["answer_verification"] == "passed";
+        self.succeeded += u64::from(status == "succeeded");
+        self.verified += u64::from(verified);
+        let errors = item["steps_failed"].as_u64().unwrap_or(0);
+        self.step_errors += u64::from(errors > 0);
+        self.verified_after_error += u64::from(verified && errors > 0);
+        for (samples, value) in [
+            (
+                &mut self.native_ms,
+                &item["first_native_delta"]["elapsed_ms"],
+            ),
+            (
+                &mut self.public_ms,
+                &item["first_public_delta"]["elapsed_ms"],
+            ),
+            (&mut self.calls, &item["model_calls"]),
+            (
+                &mut self.reported_input,
+                &item["usage"]["reported_input_tokens"],
+            ),
+            (
+                &mut self.reported_output,
+                &item["usage"]["reported_output_tokens"],
+            ),
+        ] {
+            if let Some(number) = value.as_u64() {
+                samples.push(number);
+            }
+        }
+    }
+
+    fn summary(&self) -> Value {
+        json!({
+            "schema_version": 1,
+            "evaluated_terminal_tasks": self.evaluated,
+            "succeeded_tasks": self.succeeded,
+            "verified_tasks": self.verified,
+            "verified_share_of_succeeded_millis": ratio_millis(self.verified, self.succeeded),
+            "tasks_with_step_errors": self.step_errors,
+            "verified_tasks_after_step_errors": self.verified_after_error,
+            "first_native_delta_ms": percentile_summary(&self.native_ms, "native_attempt"),
+            "first_public_delta_ms": percentile_summary(&self.public_ms, "provisional_answer"),
+            "model_calls": percentile_summary(&self.calls, "task"),
+            "reported_input_tokens": percentile_summary(&self.reported_input, "task"),
+            "reported_output_tokens": percentile_summary(&self.reported_output, "task"),
+        })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -232,6 +309,11 @@ fn aggregate_slo_rows(rows: &[SloTaskRow]) -> SloAggregate {
         aggregate.journal_tasks += 1;
         let summary = journal.get("summary").unwrap_or(journal);
         let trace = journal.get("trace").unwrap_or(journal);
+        if terminal {
+            aggregate
+                .evaluations
+                .observe(&row.status, &summary["agent_evaluation"]);
+        }
         collect_prompt_metrics(summary, &mut aggregate);
         collect_tool_latencies(trace, &mut aggregate.tool_latency_ms);
         aggregate.duplicate_mutations_suppressed +=
@@ -666,6 +748,7 @@ fn slo_metrics_json(
                 aggregate.resumed_terminal_tasks,
             ),
         },
+        "agent_evaluation": aggregate.evaluations.summary(),
         "adaptive_outcomes": {
             "classification_source": "structured_runtime_fields",
             "complete": aggregate.complete_outcomes,

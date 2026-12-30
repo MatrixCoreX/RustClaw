@@ -123,6 +123,7 @@ fn claimed_task(state: &crate::AppState, task_id: &str) -> crate::ClaimedTask {
 fn observer_never_publishes_private_text_or_non_respond_tool_arguments() {
     let state = crate::AppState::test_default_with_fixture_provider();
     let task = claimed_task(&state, "task-presentation-security");
+    state.note_task_llm_call_with_label_and_prompt_size(&task.task_id, "plan", 64);
     let observer = super::NativePresentationObserver::new(
         state.clone(),
         task.clone(),
@@ -169,6 +170,12 @@ fn observer_never_publishes_private_text_or_non_respond_tool_arguments() {
         arguments_delta: r#"wer","items":[]}"#.to_string(),
     });
 
+    let metrics = state.task_llm_by_prompt(&task.task_id);
+    let first = metrics["plan"].first_native_delta.unwrap();
+    let published = metrics["plan"].first_public_delta.unwrap();
+    assert_eq!(first.0, 1);
+    assert_eq!(published.0, 1);
+    assert!(published.1 >= first.1);
     let after = crate::task_event_transport::replay_events_after(&state, &task.task_id, 0)
         .expect("replay public events");
     let visible = after

@@ -421,3 +421,49 @@ async fn slo_handler_requires_admin_and_returns_windowed_machine_metrics() {
     assert_eq!(data["outcomes"]["succeeded_tasks"], 1);
     assert_eq!(data["cost"]["known_cost_usd_nanos"], 100);
 }
+
+#[test]
+fn evaluations_count_only_terminal_samples_and_never_invent_zero_latency() {
+    let sample = json!({"agent_evaluation":{"schema_version":1,"assessment":"verified",
+        "answer_verification":"passed","first_native_delta":{"elapsed_ms":48},
+        "first_public_delta":{"elapsed_ms":115},"steps_failed":1,
+        "recovery_sequences":{"private":"later_success"},
+        "usage":{"reported_input_tokens":220}}});
+    let rows = [
+        row("succeeded", 1, sample.clone(), json!({})),
+        row("running", 1, sample, json!({})),
+        row(
+            "succeeded",
+            1,
+            json!({"agent_evaluation":{"schema_version":1,"assessment":"unverified"}}),
+            json!({}),
+        ),
+        row("succeeded", 1, json!({}), json!({})),
+        row(
+            "failed",
+            1,
+            json!({"agent_evaluation":{"schema_version":1,"assessment":"failed","steps_failed":2}}),
+            json!({}),
+        ),
+    ];
+    let metrics = slo_metrics_json(
+        &aggregate_slo_rows(&rows),
+        24,
+        1,
+        rows.len(),
+        100,
+        false,
+        &LocalAsyncJobHealth::default(),
+    );
+    let summary = &metrics["agent_evaluation"];
+    assert_eq!(summary["evaluated_terminal_tasks"], 3);
+    assert_eq!(summary["verified_tasks"], 1);
+    assert_eq!(summary["tasks_with_step_errors"], 2);
+    assert_eq!(summary["verified_tasks_after_step_errors"], 1);
+    assert_eq!(summary["verified_share_of_succeeded_millis"], 500);
+    assert_eq!(summary["first_public_delta_ms"]["sample_count"], 1);
+    assert_eq!(summary["first_public_delta_ms"]["p95"], 115);
+    assert_eq!(summary["reported_input_tokens"]["p50"], 220);
+    assert!(summary["reported_output_tokens"]["p50"].is_null());
+    assert!(!summary.to_string().contains("private"));
+}

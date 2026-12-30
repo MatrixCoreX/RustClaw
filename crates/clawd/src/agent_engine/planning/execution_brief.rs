@@ -92,22 +92,31 @@ pub(super) enum Workload {
 
 impl Workload {
     fn assess(runtime: &LoopState, plan: Option<&Value>, materialized: bool) -> Self {
+        // The loop's historical failure flag is sticky. A successful receipt
+        // must be able to return the next turn to a lighter workload.
         if runtime.consecutive_no_progress > 0
-            || runtime.has_recoverable_failure_context
             || runtime
                 .attempt_ledger_entries
                 .last()
-                .is_some_and(|a| a.status == "error")
+                .map_or(runtime.has_recoverable_failure_context, |a| {
+                    a.status == "error"
+                })
         {
             return Self::Correction;
         }
         let open = plan.and_then(|p| p["open_count"].as_u64()).unwrap_or(0);
         if open > 1
             || runtime.conversation_input_revision > 1
+            || (runtime.execution_recipe.validation_required
+                && !runtime.execution_recipe.saw_validation)
+            || runtime
+                .output_contract
+                .as_ref()
+                .is_some_and(|c| c.requires_content_evidence && c.delivery_required)
             || runtime
                 .capability_results
-                .iter()
-                .any(|r| r.continuation.is_some())
+                .last()
+                .is_some_and(|r| r.continuation.is_some())
         {
             Self::Coordination
         } else if materialized || open == 1 || runtime.round_no > 1 || runtime.tool_calls_total > 0

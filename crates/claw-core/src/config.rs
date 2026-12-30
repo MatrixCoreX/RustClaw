@@ -1080,7 +1080,7 @@ pub enum LlmCredentialSource {
 }
 
 /// Phase 2.5: per-provider 默认参数（来自 `[llm_providers.params]` 子表）。
-/// 全部字段都是 `Option`，没在 toml 里写就保持 `None`，对外行为与不带本字段时
+/// 可选采样参数未配置时保持 `None`，能力开关默认关闭，对外行为与不带本字段时
 /// 完全一致——目的是把以前散落在 provider 实现里的"硬编码默认值"（OpenAI compat
 /// 的 `stream=false`、Anthropic 的 `max_tokens=4096` 等）显式化为可观测、可改的
 /// 配置入口，但不强制每个 provider 都填。
