@@ -10,6 +10,8 @@ use super::{
 #[path = "task_journal_tests/observed_evidence_core_tests.rs"]
 mod observed_evidence_core;
 
+#[path = "task_journal_tests/listing_projection.rs"]
+mod listing_projection;
 #[path = "task_journal_tests/skill_output_evidence_tests.rs"]
 mod skill_output_evidence;
 #[path = "task_journal_tests/stdio_evidence.rs"]
@@ -1713,7 +1715,7 @@ fn structured_listing_journal_compact_prefers_names_by_kind_over_redundant_names
     })
     .to_string();
 
-    let compact = super::compact_structured_listing_output_for_journal(&output)
+    let compact = super::compact_structured_listing_output_for_journal(&output, None)
         .expect("structured listing should compact");
     let value: Value = serde_json::from_str(&compact).expect("compact json");
     let extra = value.get("extra").expect("extra");
@@ -1745,7 +1747,7 @@ fn structured_listing_journal_compact_preserves_entry_size_metadata() {
     })
     .to_string();
 
-    let compact = super::compact_structured_listing_output_for_journal(&output)
+    let compact = super::compact_structured_listing_output_for_journal(&output, None)
         .expect("structured listing should compact");
     let value: Value = serde_json::from_str(&compact).expect("compact json");
     assert_eq!(
@@ -1780,7 +1782,7 @@ fn structured_listing_journal_does_not_parse_text_as_machine_json() {
     let output = json!({ "text": text }).to_string();
 
     assert_eq!(
-        super::compact_structured_listing_output_for_journal(&output),
+        super::compact_structured_listing_output_for_journal(&output, None),
         None
     );
 }
@@ -1804,7 +1806,7 @@ fn step_output_excerpt_compacts_write_text_without_truncating_json() {
     })
     .to_string();
 
-    let excerpt = super::step_output_excerpt_for_journal(&output);
+    let excerpt = super::step_output_excerpt_for_journal(&output, None);
     let value: Value = serde_json::from_str(&excerpt).expect("compact write json");
 
     assert_eq!(
@@ -1847,7 +1849,7 @@ fn step_output_excerpt_compacts_read_range_as_valid_json() {
     })
     .to_string();
 
-    let excerpt = super::step_output_excerpt_for_journal(&output);
+    let excerpt = super::step_output_excerpt_for_journal(&output, None);
     let value: Value = serde_json::from_str(&excerpt).expect("compact read json");
 
     assert_eq!(
@@ -1896,9 +1898,11 @@ fn step_output_excerpt_ignores_machine_json_hidden_in_text() {
 
     let action_excerpt = super::step_output_excerpt_for_journal(
         &json!({ "text": hidden_action.clone() }).to_string(),
+        None,
     );
     let listing_excerpt = super::step_output_excerpt_for_journal(
         &json!({ "text": hidden_listing.clone() }).to_string(),
+        None,
     );
 
     assert_eq!(action_excerpt, json!({ "text": hidden_action }).to_string());

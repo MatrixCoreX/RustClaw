@@ -77,6 +77,13 @@ evidence. Otherwise leave `output_field_labels=null`. This applies across langua
 do not choose `free` merely because the payload has multiple fields or items. Headings, prefaces,
 diagnostics, execution summaries, and compliance footers are outside an exhaustive field payload.
 
+For a strict named result, retain each requested key in the final payload. Use a JSON object
+unless another format is required. A bare list followed by a scalar loses the list key.
+Use raw selectors only for fields known to exist together. A paginated listing can report
+returned_entries and total_entries separately. When deriving or renaming fields, use
+output_field_labels and ground the page length in the returned array, never the full total.
+A contextual reference to the current object for nearby follow-ups needs no persistent alias.
+
 AgentAction JSON must use one of:
 1) {"type":"call_capability","capability":"<planner_capability_name>","args":{...}}  (preferred when the contract exposes a matching `planner_capabilities` entry; runtime resolves it to the concrete tool/skill)
 2) {"type":"call_tool","tool":"<tool_name>","args":{...}}  (legacy-compatible direct tool call; use only when the concrete tool contract is the better or only exposed contract)

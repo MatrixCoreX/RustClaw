@@ -42,7 +42,7 @@ fn workspace_patch_output(file_count: usize) -> String {
 
 #[test]
 fn workspace_patch_excerpt_preserves_bounded_rewind_evidence() {
-    let excerpt = step_output_excerpt_for_journal(&workspace_patch_output(160));
+    let excerpt = step_output_excerpt_for_journal(&workspace_patch_output(160), None);
     let value: Value = serde_json::from_str(&excerpt).expect("compact patch output");
 
     assert_eq!(
@@ -85,8 +85,8 @@ fn workspace_diff_excerpt_preserves_small_patch_body_exactly() {
     })
     .to_string();
 
-    let excerpt: Value =
-        serde_json::from_str(&step_output_excerpt_for_journal(&output)).expect("compact diff");
+    let excerpt: Value = serde_json::from_str(&step_output_excerpt_for_journal(&output, None))
+        .expect("compact diff");
     assert_eq!(excerpt.pointer("/extra/patch"), Some(&json!(patch)));
     assert_eq!(
         excerpt.pointer("/extra/patch_bytes"),
@@ -113,7 +113,7 @@ fn workspace_diff_excerpt_bounds_large_patch_as_valid_json() {
     })
     .to_string();
 
-    let excerpt = step_output_excerpt_for_journal(&output);
+    let excerpt = step_output_excerpt_for_journal(&output, None);
     let excerpt: Value = serde_json::from_str(&excerpt).expect("bounded diff remains valid JSON");
     let bounded = excerpt
         .pointer("/extra/patch")
@@ -359,7 +359,7 @@ fn structured_write_and_rewind_preserve_mutation_compensation_fields() {
     })
     .to_string();
 
-    let compact = step_output_excerpt_for_journal(&write_output);
+    let compact = step_output_excerpt_for_journal(&write_output, None);
     let compact: Value = serde_json::from_str(&compact).expect("compact mutation");
     assert_eq!(
         compact.pointer("/extra/mutation_id"),

@@ -290,10 +290,13 @@ impl TaskJournalStepTrace {
     }
 }
 
-fn step_output_excerpt_for_journal(output: &str) -> String {
+fn step_output_excerpt_for_journal(
+    output: &str,
+    contract: Option<&crate::IntentOutputContract>,
+) -> String {
     compact_workspace_patch_output_for_journal(output)
         .or_else(|| compact_structured_action_output_for_journal(output))
-        .or_else(|| compact_structured_listing_output_for_journal(output))
+        .or_else(|| compact_structured_listing_output_for_journal(output, contract))
         .unwrap_or_else(|| crate::truncate_for_log(output))
 }
 
@@ -461,7 +464,10 @@ fn compact_structured_action_output_for_journal(output: &str) -> Option<String> 
     serde_json::to_string(&json!({ "extra": Value::Object(compact) })).ok()
 }
 
-fn compact_structured_listing_output_for_journal(output: &str) -> Option<String> {
+fn compact_structured_listing_output_for_journal(
+    output: &str,
+    contract: Option<&crate::IntentOutputContract>,
+) -> Option<String> {
     let value = serde_json::from_str::<Value>(output.trim()).ok()?;
     let source = value
         .get("extra")
@@ -481,8 +487,23 @@ fn compact_structured_listing_output_for_journal(output: &str) -> Option<String>
     copy_listing_field(source, &mut compact, "files_only");
     copy_listing_field(source, &mut compact, "names_by_kind");
     let has_names_by_kind = compact.contains_key("names_by_kind");
-    if !has_names_by_kind {
+    // Grouping loses the order of interleaved files and directories. Keep the
+    // source array for an explicit projection, without duplicating every list.
+    let requested = contract
+        .and_then(|c| c.selection.structured_field_selector.as_deref())
+        .and_then(crate::machine_selector::exact_machine_field_selector)
+        .unwrap_or_default();
+    if !has_names_by_kind
+        || requested
+            .iter()
+            .any(|field| field.rsplit('.').next() == Some("names"))
+    {
         copy_listing_field(source, &mut compact, "names");
+    }
+    for field in ["count", "returned_entries", "total_entries", "total_count"] {
+        if let Some(count) = source.get(field).and_then(Value::as_u64) {
+            compact.insert(field.to_owned(), Value::from(count));
+        }
     }
     if let Some(entries) = compact_listing_entries(source.get("entries")) {
         if !has_names_by_kind || entries.iter().any(compact_listing_entry_has_metadata) {
@@ -827,10 +848,9 @@ impl TaskJournal {
             step_id: step_result.step_id.clone(),
             skill: step_result.skill.clone(),
             status: step_result.status,
-            output_excerpt: step_result
-                .output
-                .as_deref()
-                .map(step_output_excerpt_for_journal),
+            output_excerpt: step_result.output.as_deref().map(|output| {
+                step_output_excerpt_for_journal(output, self.output_contract.as_ref())
+            }),
             error_excerpt: step_result.error.as_deref().map(crate::truncate_for_log),
             started_at: step_result.started_at,
             finished_at: step_result.finished_at,

@@ -424,9 +424,9 @@ test("read-only chat explains workspace protection and disables deferred deliver
   const markup = renderToStaticMarkup(<ChatPage {...page} />);
   assert.match(markup, /只读模式/);
   assert.match(markup, /禁止修改工作区文件/);
-  assert.match(markup, /<button[^>]*disabled[^>]*>稍后处理<\/button>/);
+  assert.match(markup, /<button[^>]*\sdisabled=""[^>]*>稍后处理<\/button>/);
   page.readOnlyChat = false;
   const normal = renderToStaticMarkup(<ChatPage {...page} />);
-  assert.doesNotMatch(normal, /<button[^>]*disabled[^>]*>稍后处理<\/button>/);
+  assert.doesNotMatch(normal, /<button[^>]*\sdisabled=""[^>]*>稍后处理<\/button>/);
   assert.match(normal, />稍后处理<\/button>/);
 });
