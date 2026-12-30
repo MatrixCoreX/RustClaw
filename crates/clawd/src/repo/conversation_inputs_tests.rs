@@ -1983,3 +1983,6 @@ fn list_in_db(
         .collect::<Result<Vec<_>, _>>()
         .expect("collect list")
 }
+
+#[path = "conversation_inputs_tests/read_only.rs"]
+mod read_only;

@@ -184,3 +184,53 @@ fn weak_substrings_remain_searchable_without_loading_whole_groups() {
         assert!(supports_expansion(&entry, query, &query_terms(query)));
     }
 }
+
+#[test]
+fn declared_fields_support_anchored_discovery_without_matching_payloads() {
+    let entry = CapabilityCatalogEntry {
+        capability_id: "ledger.inspect".into(),
+        skill_id: "ledger".into(),
+        action: Some("inspect".into()),
+        purpose: "Inspect ledger. Returns posted_total and currency.".into(),
+        semantic_tags: vec![],
+        capability_ref: String::new(),
+        contract_sha256: String::new(),
+        contract: json!({"required":["account_id|owner_id"],"optional":["range_start"],
+                         "argument_schema":{"examples":[{"id":"private_example"}]}}),
+        playbook_artifact: None,
+    };
+    let query = "ledger account_id range_start posted_total details";
+    assert!(supports_expansion(&entry, query, &query_terms(query)));
+    for weak in [
+        "range_start",
+        "posted_total",
+        "owner_id",
+        "ledger counts optional",
+    ] {
+        assert!(!supports_expansion(&entry, weak, &query_terms(weak)));
+    }
+    assert_eq!(search_score(&entry, &query_terms("private_example")), 0);
+    assert!(search_score(&entry, &query_terms("owner_id")) > 0);
+    assert_eq!(search_score(&entry, &query_terms("owner_i")), 0);
+}
+
+#[test]
+fn structured_policy_metadata_can_expand_the_authorized_preview() {
+    let state = AppState::test_default_with_fixture_provider()
+        .with_prompt_layers_installed()
+        .with_real_skill_registry();
+    let task = fixture_task();
+    let query =
+        "provider quota exhaustion failure_class retry_policy waiting_state checkpoint dry-run";
+    let mut result = search_catalog(&state, &task, query);
+    super::super::source_scope::bound_search(&mut result);
+    let selected = result["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["auto_expand"] == true)
+        .take(3);
+    assert!(selected
+        .into_iter()
+        .any(|entry| entry["capability_id"] == "task_control.preview_provider_failure"));
+}

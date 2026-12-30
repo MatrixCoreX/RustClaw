@@ -97,6 +97,10 @@ jobs:
         run: |
           cargo test --locked -p task-control-skill provider_failure_preview_
           cargo test --locked -p clawd --bin clawd -- --list > "$RUNNER_TEMP/tests.txt"
+          for suite in 'capability_catalog::tests::' 'restrictive_input_only_adopts_a_verified_read_only_target' 'task_execution_policy::tests::'; do
+            grep -F "$suite" "$RUNNER_TEMP/tests.txt"
+            cargo test --locked -p clawd --bin clawd "$suite" -- --test-threads=2
+          done
           for name in provider_checkpoint_handoff_retains_unavailable_verification_instead_of_erasing_it provider_recovery_resumes_persisted_verification_without_replaying_tools checkpoint_round_history_and_contract_evidence_survive_repeated_resumes old_checkpoint_without_round_history_does_not_fabricate_trace round_trace_distinguishes_proposed_contract_from_committed_contract task_allows_privileged_tools_for_admin_only authenticated_admin_yolo_keeps_host_permission_switches; do
             grep "$name: test" "$RUNNER_TEMP/tests.txt"
             cargo test --locked -p clawd --bin clawd "$name" -- --nocapture
@@ -118,6 +122,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           npm ci --ignore-scripts --prefix UI
+          npm run lint --prefix UI
+          (cd UI && node --import tsx --import ./test/product-identity-setup.ts --test src/lib/chat-submission.test.ts src/hooks/useChatRuntime.conversation-input.test.ts src/lib/chat-page.test.tsx)
           bash scripts/product_identity_tests.sh --with-ui
       - name: Build exact verified workstation component
         if: runner.os == 'Linux'
@@ -126,7 +132,9 @@ jobs:
           stage="$RUNNER_TEMP/native-component-stage"
           mkdir -p "$stage/target/release" "$RUNNER_TEMP/native-component-artifact"
           install -m 755 target/release/clawd "$stage/target/release/clawd"
-          git archive HEAD configs/skills_registry.toml prompts/layers/generated/skills/fs_basic.md prompts/layers/generated/skills/write_file.md prompts/layers/overlays/transcript_revision_prompt.md | tar -x -C "$stage"
+          (cd UI && npm run build -- --outDir "$stage/UI/dist")
+          test -s "$stage/UI/dist/index.html"
+          git archive HEAD configs/skills_registry.toml prompts/layers/generated/skills/fs_basic.md prompts/layers/generated/skills/write_file.md prompts/layers/overlays/transcript_revision_prompt.md prompts/layers/overlays/native_action_protocol.md | tar -x -C "$stage"
           printf '%s\n' "$GITHUB_SHA" > "$stage/source-commit"
           (cd "$stage" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
           tar -czf "$RUNNER_TEMP/native-component-artifact/agent-native-${GITHUB_SHA}.tar.gz" -C "$stage" .
@@ -179,7 +187,7 @@ jobs:
           stage="$RUNNER_TEMP/component-stage"
           mkdir -p "$stage/target/release" "$RUNNER_TEMP/component-artifact"
           install -m 755 target/aarch64-unknown-linux-gnu/release/clawd "$stage/target/release/clawd"
-          git archive HEAD optional_skills/media_download scripts/nl_tests configs/skills_registry.toml prompts/layers/generated/skills/fs_basic.md prompts/layers/generated/skills/write_file.md prompts/layers/overlays/transcript_revision_prompt.md | tar -x -C "$stage"
+          git archive HEAD optional_skills/media_download scripts/nl_tests configs/skills_registry.toml prompts/layers/generated/skills/fs_basic.md prompts/layers/generated/skills/write_file.md prompts/layers/overlays/transcript_revision_prompt.md prompts/layers/overlays/native_action_protocol.md | tar -x -C "$stage"
           printf '%s\n' "$GITHUB_SHA" > "$stage/source-commit"
           (cd "$stage" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
           tar -czf "$RUNNER_TEMP/component-artifact/agent-pi-nl-${GITHUB_SHA}.tar.gz" -C "$stage" .

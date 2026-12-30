@@ -890,6 +890,8 @@ export default function App() {
     activeChatThreadId,
     isolatedChat,
     setIsolatedChat,
+    readOnlyChat,
+    setReadOnlyChat,
     chatInput,
     chatAttachments,
     chatTeachingMode,
@@ -2243,6 +2245,8 @@ export default function App() {
               onStopVoiceRecording={stopChatVoiceRecording}
               onCancelVoiceRecording={cancelChatVoiceRecording}
               onAudioInputDeviceChange={setChatAudioInputDeviceId}
+              readOnlyChat={readOnlyChat}
+              onReadOnlyChatChange={setReadOnlyChat}
               isolatedChat={isolatedChat}
               onIsolatedChatChange={setIsolatedChat}
               onSendMessage={sendChatMessage}

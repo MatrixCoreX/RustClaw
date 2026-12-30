@@ -168,6 +168,8 @@ export interface ChatPageProps {
   onStopVoiceRecording: () => unknown | Promise<unknown>;
   onCancelVoiceRecording: () => unknown | Promise<unknown>;
   onAudioInputDeviceChange: (deviceId: string) => void;
+  readOnlyChat?: boolean;
+  onReadOnlyChatChange?: (checked: boolean) => void;
   isolatedChat?: boolean;
   onIsolatedChatChange?: (checked: boolean) => void;
   onSendMessage: () => unknown | Promise<unknown>;
@@ -241,6 +243,8 @@ export function ChatPage({
   onStopVoiceRecording,
   onCancelVoiceRecording,
   onAudioInputDeviceChange,
+  readOnlyChat = false,
+  onReadOnlyChatChange,
   isolatedChat = false,
   onIsolatedChatChange,
   onSendMessage,
@@ -992,9 +996,10 @@ export function ChatPage({
               </button>
               <button
                 type="button"
+                disabled={readOnlyChat}
                 aria-pressed={chatDeliveryMode === "defer"}
                 onClick={() => onChatDeliveryModeChange("defer")}
-                className={`rounded-md px-2.5 py-1 text-xs ${
+                className={`disabled:cursor-not-allowed disabled:opacity-40 rounded-md px-2.5 py-1 text-xs ${
                   chatDeliveryMode === "defer"
                     ? "bg-white/15 text-white"
                     : "text-white/55 hover:text-white/80"
@@ -1148,6 +1153,19 @@ export function ChatPage({
               </span>
             ) : null}
           </div>
+          {onReadOnlyChatChange && (
+            <label className="flex flex-wrap items-center gap-2 text-xs">
+              <input type="checkbox" checked={readOnlyChat}
+                disabled={chatSending || chatWorking || chatRecording || chatCompacting}
+                onChange={event => onReadOnlyChatChange(event.currentTarget.checked)} />
+              {t("只读模式", "Read-only mode")}
+              <span className="text-[var(--theme-text-muted)]">
+                {readOnlyChat
+                  ? t("此窗口的新任务禁止修改工作区文件，暂不支持稍后处理。", "New tasks in this window cannot change workspace files. Run later is unavailable.")
+                  : t("仅查看或预览时开启，防止任务修改工作区文件。", "Protect workspace files when inspecting or previewing changes.")}
+              </span>
+            </label>
+          )}
           {onIsolatedChatChange && <label className="flex flex-wrap items-center gap-2 text-xs">
             <input type="checkbox" checked={isolatedChat} disabled={chatSending || chatWorking}
               onChange={event => onIsolatedChatChange(event.currentTarget.checked)} />

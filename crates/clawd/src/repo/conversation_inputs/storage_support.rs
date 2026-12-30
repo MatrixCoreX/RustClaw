@@ -207,6 +207,44 @@ fn accept_conversation_input_in_db(
     accept_conversation_input_in_db_with_resources(db, input, None, &[], true, now_ts)
 }
 
+// Follow-ups run with the original task's policy. Never attach a restrictive
+// request to a less restrictive task, including during a handoff race.
+fn verify_read_only_target(
+    db: &Connection,
+    owner: &str,
+    submission: &claw_core::conversation_input::ConversationInputSubmission,
+    mode: Option<&str>,
+) -> Result<(), ConversationInputStoreError> {
+    if !crate::task_execution_policy::requests_read_only(mode) {
+        return Ok(());
+    }
+    // Deferred inputs currently keep no execution-policy template.
+    if submission.delivery_mode == ConversationInputDeliveryMode::Defer {
+        return Err(ConversationInputStoreError::InvalidRequest);
+    }
+    let Some(id) = submission.expected_task_id else {
+        return Ok(());
+    };
+    let payload = db
+        .query_row(
+            "SELECT payload_json FROM tasks WHERE task_id = ?1 AND principal_id = ?2",
+            params![id.to_string(), owner],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(database_error)?;
+    if payload
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .as_ref()
+        .is_some_and(crate::task_execution_policy::enforces_read_only)
+    {
+        Ok(())
+    } else {
+        Err(ConversationInputStoreError::TargetConflict)
+    }
+}
+
 fn accept_conversation_input_in_db_with_resources(
     db: &mut Connection,
     input: &AcceptConversationInput,
@@ -312,6 +350,12 @@ fn accept_conversation_input_in_db_with_resources(
         focus_task_id.as_deref(),
         instruction_revision,
         expected_unfocused_task_is_owned,
+    )?;
+    verify_read_only_target(
+        &tx,
+        &scope.owner_principal_id,
+        &input.submission,
+        template.and_then(|value| value.execution_mode.as_deref()),
     )?;
     let target_task_id = if bind_focused_task {
         focus_task_id.clone()

@@ -315,6 +315,14 @@ pub(crate) fn inheritable_policy_stamp(state: &AppState, task: &ClaimedTask) -> 
     }))
 }
 
+pub(crate) fn requests_read_only(mode: Option<&str>) -> bool {
+    mode.is_some_and(|value| value.trim().eq_ignore_ascii_case(SAFE_MODE))
+}
+
+pub(crate) fn enforces_read_only(payload: &Value) -> bool {
+    policy_payload(payload).is_some_and(|stamp| valid_restrictive_stamp(stamp, SAFE_MODE))
+}
+
 pub(crate) fn stamped_execution_mode(payload: &Value) -> &'static str {
     match policy_payload(payload)
         .and_then(|policy| policy.get("mode"))

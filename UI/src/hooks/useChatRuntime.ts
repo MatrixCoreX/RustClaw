@@ -32,7 +32,7 @@ import {
   CLIENT_ORIGIN_HEADER,
 } from "../lib/product-identity";
 import { extractTaskText } from "../lib/task-result";
-import { ApiHttpError, readTaskSubmissionResponse } from "../lib/api-response";
+import { createChatSubmitter } from "../lib/chat-submission";
 import { formatUiError } from "../lib/ui-error";
 import { newRequestUuid } from "../lib/request-id";
 import {
@@ -54,8 +54,6 @@ import type {
   ChatAttachment,
   ChannelName,
   ChatMessage,
-  ConversationInputClientTaskReceipt,
-  ConversationInputPage,
   ConversationInputReceipt,
   SubmitTaskResponse,
   TaskLlmDebugResponse,
@@ -201,6 +199,8 @@ export function useChatRuntime({
   const [failedDeferred, setFailedDeferred] = useState<FailedDeferred[]>([]);
   const retryingDeferred = useRef(new Set<string>());
   const [chatAttachments, setChatAttachments] = useState<ChatAttachment[]>([]);
+  const [readOnlyChat, setReadOnlyChat] = useState(false);
+  const submitConversationClientTaskWithRecovery = createChatSubmitter(apiFetch, isCurrent, readOnlyChat);
   const [chatDeliveryMode, setChatDeliveryMode] = useState<"auto" | "defer">("auto");
   const [chatStopping, setChatStopping] = useState(false);
   const [chatTeachingLlmDebugLoading, setChatTeachingLlmDebugLoading] = useState(false);
@@ -1206,7 +1206,7 @@ export function useChatRuntime({
     }
     if (chatAttachmentInputRef.current) chatAttachmentInputRef.current.value = "";
     setChatError(null);
-    const deliveryMode = chatDeliveryMode;
+    const deliveryMode = readOnlyChat ? "auto" : chatDeliveryMode;
     const activeTaskId = [...(thread.teachingRuns ?? [])]
       .reverse()
       .find((run) => run.taskId && activeTaskStatus(run.status))
@@ -1458,93 +1458,6 @@ export function useChatRuntime({
             : thread.teachingRuns,
         updatedAt: Date.now(),
       }));
-    }
-  };
-
-  const recoverConversationInputReceipt = async (
-    scope: {
-      conversation_id: string;
-      agent_id: string;
-      channel: string;
-      channel_account_id: string;
-    },
-    clientMessageId: string,
-    signal?: AbortSignal,
-  ): Promise<ConversationInputReceipt | null> => {
-    if (!isCurrent()) throw new Error("chat_scope_obsolete");
-    const query = new URLSearchParams({
-      conversation_id: scope.conversation_id,
-      agent_id: scope.agent_id,
-      channel: scope.channel,
-      channel_account_id: scope.channel_account_id,
-      client_message_id: clientMessageId,
-    });
-    const response = await apiFetch(`/v1/conversation-inputs?${query.toString()}`, { signal });
-    const body = (await response.json()) as ApiResponse<ConversationInputPage>;
-    if (!isCurrent()) throw new Error("chat_scope_obsolete");
-    if (response.status === 404) return null;
-    if (!response.ok || !body.ok || !body.data) {
-      throw new Error(body.error || `conversation_input_recovery_http_${response.status}`);
-    }
-    return body.data.items[0]?.receipt ?? null;
-  };
-
-  const submitConversationClientTaskWithRecovery = async (
-    submission: {
-      schema_version: number;
-      client_message_id: string;
-      scope: {
-        conversation_id: string;
-        agent_id: string;
-        channel: string;
-        channel_account_id: string;
-      };
-      content: Array<{ kind: "text"; text: string }>;
-      delivery_mode: "auto" | "defer";
-      expected_task_id?: string;
-      source: { received_at_ts: number };
-    },
-    task: Record<string, unknown>,
-    signal?: AbortSignal,
-  ): Promise<ConversationInputReceipt> => {
-    const submit = async () => {
-      if (!isCurrent()) throw new Error("chat_scope_obsolete");
-      const response = await apiFetch("/v1/conversation-inputs/client-task", {
-        method: "POST",
-        signal,
-        headers: {
-          "Content-Type": "application/json",
-          [CLIENT_ORIGIN_HEADER]: "ui",
-        },
-        body: JSON.stringify({ input: submission, task }),
-      });
-      const body = await readTaskSubmissionResponse<ApiResponse<ConversationInputClientTaskReceipt>>(response);
-      if (!isCurrent()) throw new Error("chat_scope_obsolete");
-      if (!response.ok || !body.ok || !body.data) {
-        throw new Error(body.error || `conversation_input_submit_http_${response.status}`);
-      }
-      return body.data.input;
-    };
-    try {
-      return await submit();
-    } catch (submitError) {
-      if (signal?.aborted || !isCurrent() || (submitError instanceof ApiHttpError && submitError.definitiveRejection)) throw submitError;
-      try {
-        const recovered = await recoverConversationInputReceipt(
-          submission.scope,
-          submission.client_message_id,
-          signal,
-        );
-        if (recovered?.target_task_id || submission.delivery_mode === "defer") return recovered;
-      } catch {
-        // Retry the idempotent client-task handoff below.
-      }
-      try {
-        return await submit();
-      } catch (retryError) {
-        if (retryError instanceof ApiHttpError && retryError.definitiveRejection) throw retryError;
-        throw submitError;
-      }
     }
   };
 
@@ -2055,6 +1968,12 @@ export function useChatRuntime({
     chatStopping,
     chatDeliveryMode,
     setChatDeliveryMode,
+    readOnlyChat,
+    setReadOnlyChat: (enabled: boolean) => {
+      if (chatSending || chatRecording || chatCompacting) return;
+      if (enabled) setChatDeliveryMode("auto");
+      setReadOnlyChat(enabled);
+    },
     failedDeferredInputs, retryDeferredInput, discardDeferredDraft,
     chatDeferredInputs,
     chatDeferredActionInputId,

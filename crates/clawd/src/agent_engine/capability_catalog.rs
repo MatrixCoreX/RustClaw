@@ -297,6 +297,30 @@ fn query_terms(query: &str) -> Vec<String> {
         .collect()
 }
 
+// Match the model's catalog query against declared metadata only. Schema values,
+// example payloads and the user's original turn never participate in ranking.
+fn field_tokens(entry: &CapabilityCatalogEntry) -> BTreeSet<String> {
+    let mut fields = BTreeSet::new();
+    for key in ["required", "optional"] {
+        for field in entry.contract[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            fields.extend(query_terms(field));
+        }
+    }
+    // Output fields are often documented only in the short purpose. Limit
+    // those matches to complete machine identifiers, never prose substrings.
+    fields.extend(
+        query_terms(&entry.purpose)
+            .into_iter()
+            .filter(|s| s.contains('_') && s.split('_').all(|word| !word.is_empty())),
+    );
+    fields
+}
+
 // Keep weak substring matches searchable without injecting an unrelated skill
 // and its full schema into every subsequent planning round.
 fn supports_expansion(entry: &CapabilityCatalogEntry, query: &str, terms: &[String]) -> bool {
@@ -315,15 +339,29 @@ fn supports_expansion(entry: &CapabilityCatalogEntry, query: &str, terms: &[Stri
         entry.semantic_tags.join(" ")
     )
     .to_lowercase();
-    let parts = identifiers
-        .split(|c: char| !c.is_alphanumeric())
+    let mut tokens = query_terms(&identifiers)
+        .into_iter()
         .collect::<BTreeSet<_>>();
-    let tokens = query_terms(&identifiers);
-    let hits = terms
+    tokens.extend(
+        identifiers
+            .split(|c: char| !c.is_alphanumeric())
+            .map(str::to_owned),
+    );
+    let hits = terms.iter().filter(|term| tokens.contains(*term)).count();
+    if hits * 2 >= terms.len() {
+        return true;
+    }
+    // A field such as "path" may occur on many tools. Fields can corroborate
+    // an anchored match but cannot load a group on their own.
+    if hits == 0 {
+        return false;
+    }
+    let fields = field_tokens(entry);
+    let corroborating = terms
         .iter()
-        .filter(|term| parts.contains(term.as_str()) || tokens.contains(term))
+        .filter(|term| !tokens.contains(*term) && fields.contains(*term))
         .count();
-    hits * 2 >= terms.len()
+    (hits + corroborating) * 2 >= terms.len()
 }
 
 fn search_score(entry: &CapabilityCatalogEntry, terms: &[String]) -> u64 {
@@ -335,6 +373,7 @@ fn search_score(entry: &CapabilityCatalogEntry, terms: &[String]) -> u64 {
     let action = entry.action.as_deref().unwrap_or_default().to_lowercase();
     let purpose = entry.purpose.to_lowercase();
     let tags = entry.semantic_tags.join(" ").to_lowercase();
+    let fields = field_tokens(entry);
     terms
         .iter()
         .map(|term| {
@@ -343,6 +382,7 @@ fn search_score(entry: &CapabilityCatalogEntry, terms: &[String]) -> u64 {
                 + u64::from(skill.contains(term)) * 4
                 + u64::from(action.contains(term)) * 4
                 + u64::from(tags.contains(term)) * 3
+                + u64::from(fields.contains(term)) * 5
                 + u64::from(purpose.contains(term)) * 2
         })
         .sum()
