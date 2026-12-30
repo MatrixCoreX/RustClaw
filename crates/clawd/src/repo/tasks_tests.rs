@@ -1980,3 +1980,6 @@ mod journal_archive;
 
 #[path="lease_contract_tests.rs"]
 mod lease_contract;
+
+#[path = "tasks_tests/conversation_fairness.rs"]
+mod conversation_fairness;

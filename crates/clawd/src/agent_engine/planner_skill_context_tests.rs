@@ -153,7 +153,8 @@ fn first_round_uses_complete_compact_index_without_playbooks() {
         round_no: 1,
         ..Default::default()
     };
-    let context = build_planner_skill_context(&state, &task, &loop_state);
+    // Exercise the full index before the provider navigation limit.
+    let context = build_with_catalog_limit(&state, &task, &loop_state, usize::MAX, None);
 
     assert_eq!(context.disclosure_mode, "compact_index");
     assert!(context.selected_skills.is_empty());
@@ -278,7 +279,14 @@ fn first_round_uses_complete_compact_index_without_playbooks() {
 fn discovery_index_retains_every_authorized_reference_without_duplicating_policy_details() {
     let state = state_with_all_bundled_skills_enabled();
     let task = task();
-    let context = build_planner_skill_context(&state, &task, &super::super::LoopState::default());
+    // Exercise the full index before the provider navigation limit.
+    let context = build_with_catalog_limit(
+        &state,
+        &task,
+        &super::super::LoopState::default(),
+        usize::MAX,
+        None,
+    );
     let entries = super::super::capability_catalog::catalog_entries_for_task(&state, &task);
     let (expanded, _) = super::super::capability_catalog::expand_catalog(
         &state,
@@ -372,7 +380,8 @@ fn first_round_media_capability_eagerly_exposes_app_and_web_share_default_downlo
         round_no: 1,
         ..Default::default()
     };
-    let context = build_planner_skill_context(&state, &task, &loop_state);
+    // Exercise the full index before the provider navigation limit.
+    let context = build_with_catalog_limit(&state, &task, &loop_state, usize::MAX, None);
     let media_line = context
         .quick_index_text
         .lines()
@@ -711,7 +720,7 @@ fn user_visible_response_text_never_selects_a_skill_playbook() {
     ));
     let context = build_planner_skill_context(&state, &task(), &loop_state);
 
-    assert_eq!(context.disclosure_mode, "compact_index");
+    assert_eq!(context.disclosure_mode, "provider_fitted_catalog");
     assert!(context.selected_skills.is_empty());
     assert!(!context.text.contains("Selected skill playbooks:"));
 }
@@ -841,4 +850,54 @@ fn latest_plan_selects_all_its_actions_but_not_earlier_operations() {
         scope["fs_basic"],
         BTreeSet::from(["read_text_range".to_string()])
     );
+}
+
+#[test]
+fn unknown_window_bounds_navigation_without_granting_or_hiding_groups() {
+    let state = state();
+    let task = task();
+    let first = super::super::LoopState {
+        round_no: 1,
+        ..Default::default()
+    };
+    let full = build_skill_quick_index_text_scoped(&state, &task, None);
+    let ctx = build_planner_skill_context(&state, &task, &first);
+    assert_eq!(ctx.disclosure_mode, "provider_fitted_catalog");
+    assert!(ctx
+        .quick_index_text
+        .contains("provider_context_window_tokens=unknown"));
+    assert!(ctx.quick_index_text.contains("canonical_complete=true"));
+    assert!(ctx
+        .quick_index_text
+        .contains("recovery=load_capability_groups(op=search|expand)"));
+    assert!(ctx.quick_index_chars * 2 < full.chars().count());
+    assert!(ctx.playbook_text.is_empty());
+    let shown: BTreeSet<_> = ctx
+        .quick_index_text
+        .lines()
+        .find_map(|line| line.strip_prefix("- catalog_skills="))
+        .unwrap()
+        .split('|')
+        .collect();
+    let entries = super::super::capability_catalog::catalog_entries_for_task(&state, &task);
+    assert_eq!(
+        shown,
+        entries
+            .iter()
+            .map(|e| e.skill_id.as_str())
+            .collect::<BTreeSet<_>>()
+    );
+    let (_, groups) = super::super::capability_catalog::expand_catalog(
+        &state,
+        &task,
+        &[entries[0].capability_ref.clone()],
+    )
+    .unwrap();
+    assert!(groups.contains(&entries[0].skill_id));
+    assert!(super::super::capability_catalog::expand_catalog(
+        &state,
+        &task,
+        &["capability:absent/missing".to_owned()]
+    )
+    .is_err());
 }

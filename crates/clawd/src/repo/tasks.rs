@@ -204,6 +204,9 @@ fn claim_with_pressure(
         .get()
         .map_err(|e| anyhow::anyhow!("db pool: {e}"))?;
 
+    // Keep per-user fairness first. Within that order, give other conversations
+    // a turn during a burst. After five seconds FIFO wins again. Expired leases
+    // never penalize a chat. This affects ordering, not eligibility or admission.
     let mut stmt = db.prepare_cached(concat!(
         "SELECT task.task_id, task.user_id, task.chat_id, task.user_key, task.channel,
                 task.external_user_id, task.external_chat_id, task.kind, task.payload_json,
@@ -226,6 +229,12 @@ fn claim_with_pressure(
              FROM tasks recent
              WHERE recent.user_id = task.user_id AND recent.claimed_at > 0
            ), 0) ASC,
+           CASE WHEN CAST(task.created_at AS INTEGER) > CAST(strftime('%s','now') AS INTEGER) - 5
+             AND (task.user_id, task.channel, task.chat_id, COALESCE(task.external_chat_id, ''))
+               IN (SELECT busy.user_id, busy.channel, busy.chat_id, COALESCE(busy.external_chat_id, '')
+                   FROM tasks busy WHERE busy.status = 'running'
+                     AND busy.lease_expires_at > CAST(strftime('%s','now') AS INTEGER))
+             THEN 1 ELSE 0 END,
            task.created_at ASC
          LIMIT 1"
     ))?;

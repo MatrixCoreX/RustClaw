@@ -270,3 +270,31 @@ fn catalog_preflight_is_distinct_from_ranked_results_and_execution() {
     assert_eq!(result["catalog_preflight"], check);
     assert_eq!(check["lookup_complete"], true);
 }
+
+#[test]
+fn ranked_page_matches_full_search_and_prioritizes_exact_references() {
+    let state = AppState::test_default_with_fixture_provider()
+        .with_prompt_layers_installed()
+        .with_real_skill_registry();
+    let task = fixture_task();
+    let entries = catalog_entries_for_task(&state, &task);
+    let entry = entries.last().unwrap();
+    for selector in [&entry.capability_id, &entry.capability_ref] {
+        let page = search_page(&state, &task, selector, 1);
+        assert_eq!(page["matches"][0]["capability_ref"], entry.capability_ref);
+        assert_eq!(page["catalog_preflight"]["capability_status"], "listed");
+    }
+    for query in ["a", "!!!", "missing_unique_keyword_423"] {
+        let mut all = search_catalog(&state, &task, query);
+        super::super::source_scope::bound_search(&mut all);
+        assert_eq!(
+            search_page(
+                &state,
+                &task,
+                query,
+                super::super::source_scope::SEARCH_LIMIT
+            ),
+            all
+        );
+    }
+}

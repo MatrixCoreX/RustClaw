@@ -135,6 +135,23 @@ pub(super) fn can_continue_search(current: &AgentAction, next: Option<&AgentActi
         })
 }
 pub(super) fn coalesce_searches(actions: Vec<AgentAction>) -> Vec<AgentAction> {
+    // Step references and synthesis depend on positions. Do not renumber
+    // them when compacting an otherwise independent metadata batch.
+    if actions.len() < 2
+        || !actions
+            .windows(2)
+            .any(|pair| search_args(&pair[0]).is_some() && search_args(&pair[1]).is_some())
+        || actions.iter().any(|a| match a {
+            AgentAction::CallTool { args, .. }
+            | AgentAction::CallSkill { args, .. }
+            | AgentAction::CallCapability { args, .. } => {
+                super::action_batch_contract::value_contains_runtime_reference(args)
+            }
+            _ => true,
+        })
+    {
+        return actions;
+    }
     let mut seen = BTreeSet::new();
     actions
         .into_iter()
@@ -152,8 +169,11 @@ pub(super) fn coalesce_searches(actions: Vec<AgentAction>) -> Vec<AgentAction> {
         .collect()
 }
 
+pub(super) const SEARCH_LIMIT: usize = 8;
+
+#[cfg(test)]
 pub(super) fn bound_search(out: &mut Value) {
-    const LIMIT: usize = 8;
+    const LIMIT: usize = SEARCH_LIMIT;
     if let Some(matches) = out.get_mut("matches").and_then(Value::as_array_mut) {
         let count = matches.len();
         if count > LIMIT {

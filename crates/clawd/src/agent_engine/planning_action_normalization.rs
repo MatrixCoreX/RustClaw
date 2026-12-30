@@ -8,6 +8,8 @@ pub(super) fn normalize_planned_actions(
     state: &AppState,
     actions: Vec<AgentAction>,
 ) -> Vec<AgentAction> {
+    // Apply the same metadata-only coalescing to native, JSON and repaired plans.
+    let actions = super::source_scope::coalesce_searches(actions);
     let actions = collapse_redundant_config_preview_reads(actions);
     let actions = normalize_action_arg_aliases(state, actions);
     let actions = annotate_readonly_cli_surface_run_cmds(state, actions);

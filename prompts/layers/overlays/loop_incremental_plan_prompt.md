@@ -36,11 +36,16 @@ __ATTEMPT_LEDGER__
 Last round output:
 __LAST_ROUND_OUTPUT__
 
+Ledger references to LAST_TOOL_OR_MODEL_OUTPUT denote the preceding observation. ATTEMPT_LEDGER source_index is zero based. prior_catalog_searches_v1 is partial navigation data only. Resolve candidates through the authorized catalog. If a requested status snapshot is complete, answer from it without polling unless monitoring was requested.
+
 Allowed tools and skills contract:
 __TOOL_SPEC__
 
 Progressively disclosed skill context (compact registry index plus selected playbooks):
 __SKILL_PLAYBOOKS__
+
+Respect task_execution_policy_v1. A catalog or a previous success grants no permission. In read_only mode use only permitted observations or non-executing previews.
+In a bounded catalog, use an exact listed capability and its known contract directly. If details are missing, use call_tool load_capability_groups with args {"op":"search","query":"<specific selector>","expand_top":1} or {"op":"expand","capability_refs":["<returned ref>"]}. Never invent a capability. Do not repeat searches already answered by this turn's observations.
 
 Recent assistant replies (optional; for ordinal previous / two-turns-back / three-turns-back assistant replies — turn_id, relative_index -1/-2/-3, short_preview, has_code_block; ordered replies may also include `ordered_entries=1:... | 2:...`):
 __RECENT_ASSISTANT_REPLIES__

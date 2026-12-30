@@ -139,49 +139,76 @@ fn catalog_preflight(entries: &[CapabilityCatalogEntry], query: &str) -> Value {
     })
 }
 
+#[cfg(test)]
 pub(super) fn search_catalog(state: &AppState, task: &ClaimedTask, query: &str) -> Value {
+    search_page(state, task, query, usize::MAX)
+}
+
+// Score only authorized entries. Materialize the expensive JSON descriptions
+// and expansion hints only for the returned page. An exact selector wins over
+// any fuzzy match, even if it shares many terms with other entries.
+pub(super) fn search_page(
+    state: &AppState,
+    task: &ClaimedTask,
+    query: &str,
+    limit: usize,
+) -> Value {
     let terms = query_terms(query);
     let entries = catalog_entries_for_task(state, task);
     let preflight = catalog_preflight(&entries, query);
-    let mut matches = entries
-        .into_iter()
+    let mut ranked = entries
+        .iter()
         .filter_map(|entry| {
-            let score = search_score(&entry, &terms);
-            (score > 0).then(|| {
-                json!({
-                    "capability_ref": entry.capability_ref,
-                    "skill_id": entry.skill_id,
-                    "capability_id": entry.capability_id,
-                    "contract_sha256": entry.contract_sha256,
-                    "purpose": entry.purpose,
-                    "semantic_tags": entry.semantic_tags,
-                    "action": entry.action,
-                    "score": score,
-                    "auto_expand": supports_expansion(&entry, query, &terms),
-                    "expand_action": "expand",
-                })
+            let exact = entry.capability_id == query.trim() || entry.capability_ref == query.trim();
+            let score = search_score(entry, &terms);
+            (exact || score > 0).then_some((exact, score, entry))
+        })
+        .collect::<Vec<_>>();
+    let count = ranked.len();
+    let order = |a: &(bool, u64, &CapabilityCatalogEntry),
+                 b: &(bool, u64, &CapabilityCatalogEntry)| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.capability_ref.cmp(&b.2.capability_ref))
+    };
+    let page = if count > limit {
+        ranked.select_nth_unstable_by(limit, order).0
+    } else {
+        ranked.as_mut_slice()
+    };
+    page.sort_unstable_by(order);
+    let matches = page
+        .iter()
+        .copied()
+        .map(|(exact, score, entry)| {
+            json!({
+                "capability_ref": entry.capability_ref,
+                "skill_id": entry.skill_id,
+                "capability_id": entry.capability_id,
+                "contract_sha256": entry.contract_sha256,
+                "purpose": entry.purpose,
+                "semantic_tags": entry.semantic_tags,
+                "action": entry.action,
+                "score": score,
+                "auto_expand": exact || supports_expansion(entry, query, &terms),
+                "expand_action": "expand",
             })
         })
         .collect::<Vec<_>>();
-    matches.sort_by(|left, right| {
-        right["score"]
-            .as_u64()
-            .cmp(&left["score"].as_u64())
-            .then_with(|| {
-                left["capability_ref"]
-                    .as_str()
-                    .cmp(&right["capability_ref"].as_str())
-            })
-    });
-    json!({
+    let mut result = json!({
         "schema_version": 1,
         "catalog_kind": "authorized_capability_search",
         "catalog_preflight": preflight,
-        "complete": true,
+        "complete": count == matches.len(),
         "query": query,
         "returned_count": matches.len(),
         "matches": matches,
-    })
+    });
+    if count > limit {
+        result["match_count"] = json!(count);
+        result["truncated"] = json!(true);
+    }
+    result
 }
 
 pub(super) fn expand_catalog(

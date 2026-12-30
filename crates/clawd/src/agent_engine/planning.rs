@@ -387,6 +387,7 @@ pub(super) async fn plan_round_actions(
     let active_turn = sections.project(&native_turn_context.template);
     let projected_goal =
         context_sections::project_goal(&active_turn, &user_request_for_prompt, goal);
+    let previous_searches = super::capability_discovery::previous_searches(loop_state);
     let mut context_reads = execution_brief::collect_reads(context_reads).await;
     let recent_assistant_replies = std::mem::take(&mut context_reads.replies);
     let mut native_user_prompt = crate::render_prompt_template(
@@ -411,6 +412,9 @@ pub(super) async fn plan_round_actions(
             || boundary_envelope_for_prompt.is_some_and(|e| !e.attachment_refs.is_empty()),
     );
     context_sections::append_scope_repair(&mut native_user_prompt, loop_state);
+    if let Some(index) = &previous_searches {
+        native_user_prompt.push_str(&format!("\n\nprior_catalog_searches_v1={index}"));
+    }
     // A material result must return control to the planner. Give it the
     // host's current validation verdict, including on the first resumed turn.
     if let Some(handoff) = verified {
@@ -827,7 +831,8 @@ pub(super) async fn plan_round_actions(
         log_plan_split(task, loop_state, &plan_result);
         return Ok(plan_result);
     }
-    let (prompt_name, prompt_source, prompt_version, prompt_text) = if loop_state.round_no <= 1 {
+    let (prompt_name, prompt_source, prompt_version, mut prompt_text) = if loop_state.round_no <= 1
+    {
         let (prompt_name, prompt_logical_path) = round1_prompt_spec();
         let resolved = crate::bootstrap::load_required_prompt_template_for_state_with_meta(
             state,
@@ -887,7 +892,7 @@ pub(super) async fn plan_round_actions(
                 &agent_runtime_identity,
                 loop_state.round_no,
                 &history_compact,
-                &attempt_ledger,
+                &native_attempt_ledger,
                 &last_output,
                 &runtime_os,
                 &runtime_shell,
@@ -895,6 +900,13 @@ pub(super) async fn plan_round_actions(
             ),
         )
     };
+    prompt_text.push_str(&format!(
+        "\n\ntask_execution_policy_v1={}",
+        task_policy.to_machine_json()
+    ));
+    if let Some(index) = &previous_searches {
+        prompt_text.push_str(&format!("\nprior_catalog_searches_v1={index}"));
+    }
     crate::log_prompt_render_with_version(
         state,
         &task.task_id,
@@ -1695,7 +1707,7 @@ fn actions_from_native_turn_with_schemas(
         {
             return Err("native_plan_required_companion_capability_missing".to_string());
         }
-        return Ok(super::source_scope::coalesce_searches(actions));
+        return Ok(actions);
     }
     let content = turn.text.trim();
     if content.is_empty() {

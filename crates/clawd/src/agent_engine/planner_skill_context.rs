@@ -389,6 +389,44 @@ pub(super) fn build_planner_skill_context(
     task: &ClaimedTask,
     loop_state: &super::LoopState,
 ) -> PlannerSkillContext {
+    let descriptor = state
+        .core
+        .llm_providers
+        .iter()
+        .map(|provider| provider.model_descriptor())
+        .filter_map(|descriptor| {
+            descriptor
+                .context_window_tokens
+                .map(|window| (window, descriptor.output_reserve_tokens))
+        })
+        .min_by_key(|(window, _)| *window);
+    // A missing provider window is not an instruction to send every contract.
+    // Never invent a window or change the provider's output reservation.
+    let budget = descriptor
+        .map(|(window, reserve)| {
+            window
+                .saturating_sub(reserve)
+                .saturating_mul(CATALOG_PROMPT_SHARE_PERCENT)
+                .saturating_div(100)
+        })
+        .unwrap_or(usize::MAX)
+        .clamp(1, 2048);
+    build_with_catalog_limit(
+        state,
+        task,
+        loop_state,
+        budget,
+        descriptor.map(|(window, _)| window),
+    )
+}
+
+fn build_with_catalog_limit(
+    state: &AppState,
+    task: &ClaimedTask,
+    loop_state: &super::LoopState,
+    limit: usize,
+    window: Option<usize>,
+) -> PlannerSkillContext {
     if let Some(lock) = &loop_state.source_scope {
         let text = serde_json::json!({"source_only":lock,"disclosure_mode":"exclusive_namespace"})
             .to_string();
@@ -404,7 +442,8 @@ pub(super) fn build_planner_skill_context(
     }
     let catalog_entries = super::capability_catalog::catalog_entries_for_task(state, task);
     let canonical_quick_index = render_quick_index(state, task, None, &catalog_entries);
-    let fitted = fit_catalog_to_provider_window(state, &canonical_quick_index, &catalog_entries);
+    let fitted =
+        fit_catalog_to_provider_window(&canonical_quick_index, &catalog_entries, limit, window);
     let quick_index = fitted.text;
     let quick_index_chars = quick_index.chars().count();
     let action_scope = candidate_skill_scope_from_loop_state(state, task, loop_state);
@@ -459,32 +498,14 @@ pub(super) fn build_planner_skill_context(
 }
 
 fn fit_catalog_to_provider_window(
-    state: &AppState,
     canonical: &str,
     entries: &[super::capability_catalog::CapabilityCatalogEntry],
+    catalog_budget: usize,
+    window: Option<usize>,
 ) -> ProviderFittedCatalog {
-    let descriptor = state
-        .core
-        .llm_providers
-        .iter()
-        .map(|provider| provider.model_descriptor())
-        .filter_map(|descriptor| {
-            descriptor
-                .context_window_tokens
-                .map(|window| (window, descriptor.output_reserve_tokens))
-        })
-        .min_by_key(|(window, _)| *window);
-    let Some((context_window, output_reserve)) = descriptor else {
-        return ProviderFittedCatalog {
-            text: canonical.to_string(),
-            mode: "compact_index",
-        };
-    };
-    let prompt_capacity = context_window.saturating_sub(output_reserve);
-    let catalog_budget = prompt_capacity
-        .saturating_mul(CATALOG_PROMPT_SHARE_PERCENT)
-        .saturating_div(100)
-        .clamp(1, 2048);
+    let context_window = window
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| "unknown".to_owned());
     let estimate = crate::token_estimator::estimate_generic_tokens(canonical).provider_tokens;
     if estimate <= catalog_budget {
         return ProviderFittedCatalog {
@@ -500,13 +521,28 @@ fn fit_catalog_to_provider_window(
         .iter()
         .map(|entry| entry.skill_id.clone())
         .collect::<BTreeSet<_>>();
+    let mut text = format!(
+        "capability_catalog_view_v1 complete=false canonical_complete=true canonical_ref=catalog:{canonical_sha256} canonical_capability_count={} skill_count={} provider_context_window_tokens={context_window} provider_catalog_budget_tokens={catalog_budget} recovery=load_capability_groups(op=search|expand)\n- catalog_skills={}",
+        entries.len(),
+        skills.len(),
+        skills.into_iter().collect::<Vec<_>>().join("|")
+    );
+    // Text-only providers have no native tool definitions. Preserve exact
+    // selectors when they fit, without exposing any additional skill or schema.
+    if window.is_none() {
+        let ids = entries
+            .iter()
+            .map(|e| e.capability_id.as_str())
+            .collect::<Vec<_>>();
+        let navigation = format!("{text}\n- capability_ids={}", ids.join("|"));
+        if crate::token_estimator::estimate_generic_tokens(&navigation).provider_tokens
+            <= catalog_budget
+        {
+            text = navigation;
+        }
+    }
     ProviderFittedCatalog {
-        text: format!(
-            "capability_catalog_view_v1 complete=false canonical_complete=true canonical_ref=catalog:{canonical_sha256} canonical_capability_count={} skill_count={} provider_context_window_tokens={context_window} provider_catalog_budget_tokens={catalog_budget} recovery=load_capability_groups(op=search|expand)\n- catalog_skills={}",
-            entries.len(),
-            skills.len(),
-            skills.into_iter().collect::<Vec<_>>().join("|")
-        ),
+        text,
         mode: "provider_fitted_catalog",
     }
 }

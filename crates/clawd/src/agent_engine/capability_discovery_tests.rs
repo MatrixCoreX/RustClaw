@@ -475,3 +475,39 @@ async fn mcp_catalog_results_activate_exact_permission_scoped_capabilities() {
     assert_eq!(lookup.required_args, vec!["query"]);
     runtime.stop().await;
 }
+
+#[test]
+fn prior_search_index_is_structured_and_stays_in_one_input() {
+    let mut runtime = LoopState::new();
+    let mut executed = 0;
+    for (n, selector) in [(1, "first"), (2, "second")] {
+        let row = json!({"catalog_kind":"authorized_capability_search","query":selector,
+            "catalog_preflight":{"scope":"task_authorized_catalog",
+                "capability_status":"listed","reason_code":"exact_authorized_catalog_match"},
+            "matches":[{"auto_expand":true,"capability_ref":"capability:demo/read",
+                "purpose":"exclude_detail"},{"auto_expand":false,"capability_ref":"other"}]});
+        record_catalog_observation(
+            &mut runtime,
+            row,
+            selector,
+            n,
+            n,
+            &mut executed,
+            "capability_catalog_searched",
+        )
+        .unwrap();
+    }
+    let view = previous_searches(&runtime).unwrap();
+    assert_eq!(view["recent"][0]["query"], "first");
+    assert_eq!(
+        view["recent"][0]["candidate_refs"],
+        json!(["capability:demo/read"])
+    );
+    assert!(!view.to_string().contains("exclude_detail"));
+    assert!(!view.to_string().contains("second"));
+    runtime.conversation_input_revision = 2;
+    assert!(previous_searches(&runtime).is_none());
+    runtime.conversation_input_revision = 1;
+    runtime.executed_step_results[0].skill = "foreign".into();
+    assert!(previous_searches(&runtime).is_none());
+}

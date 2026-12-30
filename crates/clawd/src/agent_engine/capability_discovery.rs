@@ -60,8 +60,12 @@ pub(super) fn handle_capability_group_load(
                 executed_actions,
             );
         };
-        let mut output = super::capability_catalog::search_catalog(state, task, query);
-        super::source_scope::bound_search(&mut output);
+        let mut output = super::capability_catalog::search_page(
+            state,
+            task,
+            query,
+            super::source_scope::SEARCH_LIMIT,
+        );
         if let Some(top) = args.get("expand_top") {
             let Some(limit) = top.as_u64().filter(|limit| (1..=3).contains(limit)) else {
                 return record_loader_failure(
@@ -395,6 +399,68 @@ fn record_loader_failure(
     Ok(ActionLoopDecision::StopRound(
         "recoverable_failure_continue_round".to_string(),
     ))
+}
+
+// Keep a short index of earlier lookups from the current discovery sequence.
+// The newest result is already present in full. Do not import raw tool prose,
+// credential fields, arbitrary nested data or results from another input.
+pub(super) fn previous_searches(state: &LoopState) -> Option<Value> {
+    if state.source_scope.is_some() || state.conversation_input_revision > 1 {
+        return None;
+    }
+    let mut steps = state.executed_step_results.iter().rev();
+    let latest = steps.next()?;
+    if latest.skill != RUNTIME_CAPABILITY_LOADER_TOOL
+        || !latest.is_ok()
+        || latest.output.as_deref()? != state.last_output.as_deref()?
+    {
+        return None;
+    }
+    let mut previous = Vec::new();
+    // Keep this navigation hint no larger than the latest search. It is
+    // optional and never replaces the canonical journal or ledger.
+    let mut remaining =
+        crate::token_estimator::estimate_generic_tokens(latest.output.as_deref()?).provider_tokens;
+    for step in steps {
+        if step.skill != RUNTIME_CAPABILITY_LOADER_TOOL || !step.is_ok() {
+            break;
+        }
+        let Some(row) = step
+            .output
+            .as_deref()
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        else {
+            break;
+        };
+        if row["catalog_kind"] != "authorized_capability_search"
+            || row["catalog_preflight"]["scope"] != "task_authorized_catalog"
+        {
+            break;
+        }
+        let Some(query) = row["query"].as_str().filter(|q| q.len() <= 256) else {
+            break;
+        };
+        let candidates = row["matches"]
+            .as_array()?
+            .iter()
+            .filter(|entry| entry["auto_expand"] == true)
+            .filter_map(|entry| entry["capability_ref"].as_str())
+            .filter(|name| name.len() <= 256)
+            .collect::<Vec<_>>();
+        let hint = json!({
+            "step_id":step.step_id, "query":query, "candidate_refs":candidates,
+            "capability_status":row["catalog_preflight"]["capability_status"],
+            "reason_code":row["catalog_preflight"]["reason_code"],
+        });
+        let cost =
+            crate::token_estimator::estimate_generic_tokens(&hint.to_string()).provider_tokens;
+        let Some(rest) = remaining.checked_sub(cost) else {
+            break;
+        };
+        remaining = rest;
+        previous.push(hint);
+    }
+    (!previous.is_empty()).then(|| json!({"schema_version":1,"complete":false,"recent":previous}))
 }
 
 fn record_catalog_observation(
