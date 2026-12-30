@@ -388,7 +388,8 @@ pub(super) async fn plan_round_actions(
     let active_turn = sections.project(&native_turn_context.template);
     let projected_goal =
         context_sections::project_goal(&active_turn, &user_request_for_prompt, goal);
-    let context_reads = execution_brief::collect_reads(context_reads).await;
+    let mut context_reads = execution_brief::collect_reads(context_reads).await;
+    let recent_assistant_replies = std::mem::take(&mut context_reads.replies);
     let mut native_user_prompt = crate::render_prompt_template(
         &active_turn,
         &[
@@ -400,7 +401,7 @@ pub(super) async fn plan_round_actions(
             ("__HISTORY_COMPACT__", &native_history),
             ("__ATTEMPT_LEDGER__", &native_attempt_ledger),
             ("__LAST_ROUND_OUTPUT__", &native_last_output),
-            ("__RECENT_ASSISTANT_REPLIES__", &context_reads.replies),
+            ("__RECENT_ASSISTANT_REPLIES__", &recent_assistant_replies),
         ],
     );
     let workload = execution_brief::append(
