@@ -2,6 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
+#[path = "task_journal/evaluation.rs"]
+pub(crate) mod evaluation;
+
 #[path = "task_journal_decision_envelope.rs"]
 mod decision_envelope;
 use self::decision_envelope::agent_loop_round_plan_contract_envelope_json;
@@ -1214,6 +1217,7 @@ impl TaskJournal {
 
     pub(crate) fn to_summary_json(&self) -> Value {
         json!({
+            "agent_evaluation": evaluation::summarize(self),
             "task_id": self.task_id.as_deref(),
             "kind": self.kind.as_deref(),
             "round_count": self.rounds.len(),
