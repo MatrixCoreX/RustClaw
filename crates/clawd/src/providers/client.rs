@@ -34,6 +34,13 @@ const LLM_RATE_LIMIT_RETRY_TIMES_ENV_SUFFIX: &str = "LLM_RATE_LIMIT_RETRY_TIMES"
 const DEFAULT_LLM_RATE_LIMIT_RETRY_TIMES: usize = 4;
 const MAX_LLM_RATE_LIMIT_RETRY_TIMES: usize = 8;
 
+// Reserve most of the request budget for generation. A stalled new connection
+// should not hold a worker for the entire turn. Keep short deadlines intact.
+fn provider_connect_timeout(request_seconds: u64) -> Duration {
+    let request = request_seconds.max(1);
+    Duration::from_secs(request.div_ceil(4).max(5).min(request))
+}
+
 /// 所有 LLM provider 共享的 `reqwest::Client` 构造器：
 /// 统一设置超时 + 连接池 + TCP keep-alive，避免 `Client::new()` 裸建导致
 /// 每次调用重新握手。`timeout_seconds` 为单次请求墙钟上限。
@@ -44,6 +51,7 @@ pub(crate) fn build_llm_http_client(timeout_seconds: u64) -> reqwest::Result<Cli
     Client::builder()
         // Provider credentials and prompts belong only to the configured endpoint.
         .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(provider_connect_timeout(timeout_seconds))
         .timeout(Duration::from_secs(timeout_seconds))
         .pool_max_idle_per_host(LLM_POOL_MAX_IDLE_PER_HOST)
         .pool_idle_timeout(Duration::from_secs(LLM_POOL_IDLE_TIMEOUT_SECS))

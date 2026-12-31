@@ -31,6 +31,12 @@ pub(crate) const CONVERSATION_INPUT_INTERRUPTED_ERR: &str = "conversation_input_
 const LLM_RESOURCE_ADMISSION_WAIT_ERR: &str = "llm_resource_admission_wait";
 const LLM_RESOURCE_ADMISSION_RETRY_SECONDS: u64 = 15;
 
+/// The planner may omit native-only allocations when the entire task pool
+/// is text-only. Admission and the final capability check stay in the gateway.
+pub(crate) fn has_native_tools(providers: &[Arc<LlmProviderRuntime>]) -> bool {
+    providers.iter().any(|provider| provider.model_capabilities().native_tools)
+}
+
 pub(crate) fn acquire_llm_resource_lease(
     state: &AppState,
     task: &ClaimedTask,

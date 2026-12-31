@@ -48,6 +48,47 @@ pub(crate) fn project_template(template: &str) -> Cow<'_, str> {
     Cow::Owned(result)
 }
 
+/// Scan the trusted template once. Inserted text (including tool output, history
+/// and user input) is opaque, even if it contains a subsequent placeholder.
+pub(super) fn interpolate(template: Cow<'_, str>, replacements: &[(&str, &str)]) -> String {
+    if replacements.is_empty() {
+        return template.into_owned();
+    }
+    let standard = replacements.iter().all(|(key, _)| key.starts_with("__"));
+    let mut start = 0;
+    let mut cursor = 0;
+    let mut result = String::new();
+    while cursor < template.len() {
+        if standard {
+            let Some(offset) = template[cursor..].find("__") else {
+                break;
+            };
+            cursor += offset;
+        }
+        let rest = &template[cursor..];
+        if let Some((key, value)) = replacements
+            .iter()
+            .copied()
+            .find(|(key, _)| !key.is_empty() && rest.starts_with(*key))
+        {
+            if start == 0 {
+                result.reserve(template.len());
+            }
+            result.push_str(&template[start..cursor]);
+            result.push_str(value);
+            cursor += key.len();
+            start = cursor;
+        } else {
+            cursor += rest.chars().next().unwrap().len_utf8();
+        }
+    }
+    if start == 0 {
+        return template.into_owned();
+    }
+    result.push_str(&template[start..]);
+    result
+}
+
 #[cfg(test)]
 #[path = "prompt_utils_template_projection_tests.rs"]
 mod tests;

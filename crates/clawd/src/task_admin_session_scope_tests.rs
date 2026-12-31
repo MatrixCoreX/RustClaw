@@ -69,6 +69,13 @@ async fn session_list_derives_actor_channel_and_chat_from_owned_anchor() {
         let data = response.data.unwrap();
         assert_eq!(data["count"], 2);
         assert_eq!(data["total"], 2);
+        assert_eq!(
+            data["scope"]["active_tasks"],
+            json!({
+                "total": 2, "excludes_anchor": true, "items_complete": true,
+                "status_counts": {"running": 0, "queued": 2}
+            })
+        );
         assert_eq!(data["scope"]["kind"], "current_session");
         assert_eq!(data["scope"]["chat_id"], 7);
         assert_eq!(data["scope"]["channel"], "ui");
@@ -94,6 +101,9 @@ async fn session_list_pages_and_indexes_only_the_bound_session() {
     assert_eq!(data["total"], 2);
     assert_eq!(data["tasks"][0]["task_id"], "scope-second");
     assert_eq!(data["tasks"][0]["index"], 2);
+    let active = &data["scope"]["active_tasks"];
+    assert_eq!(active["items_complete"], false);
+    assert_eq!(active["status_counts"]["queued"], 2);
     assert_eq!(data["has_more"], false);
 }
 
@@ -218,4 +228,56 @@ fn session_scope_rejects_unknown_machine_tokens() {
     let request: ActiveTasksRequest =
         serde_json::from_value(json!({"user_id":0,"chat_id":0})).unwrap();
     assert_eq!(request.scope, ActiveTasksScope::Accessible);
+}
+
+#[tokio::test]
+async fn session_list_counts_exclude_anchor_and_preserve_zero_and_partial_evidence() {
+    let state = scoped_state();
+    let query = || {
+        let mut request = session_request();
+        request.limit = Some(1);
+        list_active_tasks(State(state.clone()), auth_headers(), Json(request))
+    };
+    state
+        .core
+        .db
+        .get()
+        .unwrap()
+        .execute(
+            "UPDATE tasks SET status='running' WHERE task_id='scope-second'",
+            [],
+        )
+        .unwrap();
+    let (status, Json(response)) = query().await;
+    assert_eq!(status, StatusCode::OK);
+    let data = response.data.unwrap();
+    assert_eq!(data["count"], 1);
+    assert_eq!(
+        data["scope"]["active_tasks"],
+        json!({
+            "total": 2, "excludes_anchor": true, "items_complete": false,
+            "status_counts": {"running": 1, "queued": 1}
+        })
+    );
+    state
+        .core
+        .db
+        .get()
+        .unwrap()
+        .execute(
+            "DELETE FROM tasks WHERE task_id IN ('scope-first','scope-second')",
+            [],
+        )
+        .unwrap();
+    let (status, Json(response)) = query().await;
+    assert_eq!(status, StatusCode::OK);
+    let data = response.data.unwrap();
+    assert_eq!(
+        data["scope"]["active_tasks"],
+        json!({
+            "total": 0, "excludes_anchor": true, "items_complete": true,
+            "status_counts": {"running": 0, "queued": 0}
+        })
+    );
+    assert_untouched_outside_session(&state);
 }

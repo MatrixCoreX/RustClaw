@@ -7,15 +7,21 @@ use crate::turn_boundary_envelope::{TurnBoundaryEnvelope, TurnInputMaterializati
 // two-section layout may be replaced, before any template substitution.
 pub(super) fn project_goal<'a>(template: &str, request: &str, goal: &'a str) -> &'a str {
     const REFERENCE: &str = "Same as CURRENT_USER_REQUEST.";
-    if goal.len() > REFERENCE.len() * 4
-        && goal == request
-        && template.contains("### CURRENT_USER_REQUEST\n__USER_REQUEST__")
+    if goal.len() <= REFERENCE.len() * 4 || goal != request {
+        return goal;
+    }
+    if template.contains("### CURRENT_USER_REQUEST\n__USER_REQUEST__")
         && template.contains("### CURRENT_GOAL\n__GOAL__")
     {
-        REFERENCE
-    } else {
-        goal
+        return REFERENCE;
     }
+    if template.contains("\nGoal/context:\n__GOAL__\n")
+        && (template.contains("\nUser request:\n__USER_REQUEST__\n")
+            || template.contains("\nOriginal user request:\n__USER_REQUEST__\n"))
+    {
+        return "Same as the user request below.";
+    }
+    goal
 }
 
 pub(super) struct Sections {

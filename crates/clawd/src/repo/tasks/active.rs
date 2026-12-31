@@ -14,6 +14,8 @@ const ACTIVE_TASK_PAGE_MAX: usize = 256;
 pub(crate) struct ActiveTaskPage {
     pub(crate) tasks: Vec<ActiveTaskItem>,
     pub(crate) total: usize,
+    pub(crate) running: usize,
+    pub(crate) queued: usize,
     pub(crate) limit: usize,
     pub(crate) offset: usize,
     pub(crate) has_more: bool,
@@ -154,8 +156,11 @@ fn list_active_tasks_scoped_page_internal(
         .db
         .get()
         .map_err(|e| anyhow::anyhow!("db pool: {e}"))?;
-    let total = db.query_row(
-        "SELECT COUNT(*)
+    // Bind totals and rows to the same snapshot while workers update their state.
+    let snapshot = db.unchecked_transaction()?;
+    let (running, queued) = snapshot.query_row(
+        "SELECT COUNT(CASE WHEN status = 'running' THEN 1 END),
+                COUNT(CASE WHEN status = 'queued' THEN 1 END)
          FROM tasks
          WHERE (?1 IS NULL OR user_id = ?1)
            AND (?2 IS NULL OR chat_id = ?2)
@@ -163,10 +168,10 @@ fn list_active_tasks_scoped_page_internal(
            AND (?3 IS NULL OR task_id <> ?3)
            AND (?4 IS NULL OR channel = ?4)",
         params![user_id, chat_id, exclude_task_id.as_deref(), channel],
-        |row| row.get::<_, i64>(0),
+        |row| Ok((row.get::<_, usize>(0)?, row.get::<_, usize>(1)?)),
     )?;
-    let total = total.max(0) as usize;
-    let mut stmt = db.prepare(
+    let total = running + queued;
+    let mut stmt = snapshot.prepare(
         "SELECT task_id, kind, payload_json, status, result_json,
                 CAST(COALESCE(NULLIF(created_at, ''), '0') AS INTEGER) AS created_ts,
                 CAST(COALESCE(NULLIF(updated_at, ''), created_at, '0') AS INTEGER) AS updated_ts,
@@ -276,7 +281,11 @@ fn list_active_tasks_scoped_page_internal(
             lifecycle: Some(lifecycle),
         });
     }
+    drop(stmt);
+    snapshot.commit()?;
     Ok(ActiveTaskPage {
+        running,
+        queued,
         has_more: offset.saturating_add(out.len()) < total,
         tasks: out,
         total,

@@ -315,3 +315,16 @@ fn model_descriptor_unifies_window_output_timeout_and_estimator_confidence() {
     );
     assert!(descriptor.capabilities.native_tools);
 }
+
+#[test]
+fn task_native_tools_check_keeps_mixed_provider_fallback() {
+    let mut text = make_provider("vendor-openai", "");
+    text.config.supports_tools = false;
+    let mut native = make_provider("vendor-openai", "");
+    native.config.supports_tools = true;
+    let text = Arc::new(text);
+    let native = Arc::new(native);
+    assert!(!crate::llm_gateway::has_native_tools(&[]));
+    assert!(!crate::llm_gateway::has_native_tools(std::slice::from_ref(&text)));
+    assert!(crate::llm_gateway::has_native_tools(&[text, native]));
+}

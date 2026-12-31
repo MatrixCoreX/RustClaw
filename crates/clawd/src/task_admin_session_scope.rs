@@ -59,15 +59,26 @@ pub(super) fn list(
         Err(response) => return response,
     };
     match crate::repo::list_active_tasks_for_session_page_internal(state, &anchor, limit, offset) {
-        Ok(page) => super::super::api_ok(json!({
-            "scope": descriptor(&anchor),
-            "count": page.tasks.len(),
-            "total": page.total,
-            "limit": page.limit,
-            "offset": page.offset,
-            "has_more": page.has_more,
-            "tasks": page.tasks,
-        })),
+        Ok(page) => {
+            // The skill forwards this descriptor with both list response shapes.
+            // Scope totals cover all matching rows even on a partial page.
+            let mut scope = descriptor(&anchor);
+            scope["active_tasks"] = json!({
+                "excludes_anchor": true,
+                "total": page.total,
+                "status_counts": {"running": page.running, "queued": page.queued},
+                "items_complete": page.offset == 0 && !page.has_more && page.tasks.len() == page.total,
+            });
+            super::super::api_ok(json!({
+                "scope": scope,
+                "count": page.tasks.len(),
+                "total": page.total,
+                "limit": page.limit,
+                "offset": page.offset,
+                "has_more": page.has_more,
+                "tasks": page.tasks,
+            }))
+        }
         Err(error) => {
             error!("task_session_list_failed error={error}");
             super::super::api_err(

@@ -83,10 +83,7 @@ async fn run_native_model_turn_attempt(
         return Err(super::PROVIDER_QUOTA_TERMINATED.to_string());
     }
     let task_providers = state.task_llm_providers(task);
-    if !task_providers
-        .iter()
-        .any(|provider| provider.model_capabilities().native_tools)
-    {
+    if !super::has_native_tools(&task_providers) {
         return Ok(None);
     }
     state.clear_task_provider_blocker(&task.task_id);

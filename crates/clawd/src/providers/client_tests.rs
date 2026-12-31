@@ -276,3 +276,11 @@ async fn model_turn_timeout_cancels_the_inflight_future() {
     assert_eq!(err.observability_kind(), "timeout");
     assert!(err.message.contains("provider_model_turn_timeout"));
 }
+
+#[test]
+fn provider_connect_budget_preserves_short_requests_and_scales_for_long_turns() {
+    for (seconds, connect) in [(1, 1), (4, 4), (5, 5), (30, 8), (60, 15), (120, 30)] {
+        assert_eq!(super::provider_connect_timeout(seconds).as_secs(), connect);
+        assert_eq!(super::effective_provider_timeout_seconds(seconds, None), seconds);
+    }
+}

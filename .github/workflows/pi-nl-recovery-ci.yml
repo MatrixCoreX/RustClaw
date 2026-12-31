@@ -99,7 +99,7 @@ jobs:
         run: |
           cargo test --locked -p task-control-skill provider_failure_preview_
           cargo test --locked -p clawd --bin clawd -- --list > "$RUNNER_TEMP/tests.txt"
-          for suite in 'capability_catalog::tests::' 'capability_discovery::tests::' 'planner_skill_context::tests::' 'source_scope::tests::' 'claim_next_task_' 'restrictive_input_only_adopts_a_verified_read_only_target' 'client_task::tests::' 'structured_listing_journal' 'step_output_excerpt_' 'verifier::permission_tests::' 'task_execution_policy::tests::'; do
+          for suite in 'template_projection::tests::' 'context_sections::tests::' 'task_native_tools_check_' 'session_list_' 'active_task_page_limits_rows_before_result_projection' 'providers::client::tests::' 'direct_streaming_keeps_text_native_output_and_usage' 'capability_catalog::tests::' 'capability_discovery::tests::' 'planner_skill_context::tests::' 'source_scope::tests::' 'claim_next_task_' 'restrictive_input_only_adopts_a_verified_read_only_target' 'client_task::tests::' 'structured_listing_journal' 'step_output_excerpt_' 'verifier::permission_tests::' 'task_execution_policy::tests::'; do
             grep -F "$suite" "$RUNNER_TEMP/tests.txt"
             cargo test --locked -p clawd --bin clawd "$suite" -- --test-threads=2
           done

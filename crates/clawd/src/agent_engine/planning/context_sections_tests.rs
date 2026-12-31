@@ -168,3 +168,23 @@ fn measure_identical_goal_projection() {
         serde_json::json!({"before":tokens(&before),"after":tokens(&after),"saved_bytes":before.len()-after.len()})
     );
 }
+
+#[test]
+fn text_planners_preserve_exactly_one_copy_of_a_repeated_large_request() {
+    for template in [
+        include_str!("../../../../../prompts/layers/overlays/single_plan_execution_prompt.md"),
+        include_str!("../../../../../prompts/layers/overlays/loop_incremental_plan_prompt.md"),
+    ] {
+        let request = "输入__TOOL_SPEC__".repeat(384);
+        let projected = project_goal(template, &request, &request);
+        let prompt = crate::render_prompt_template(
+            template,
+            &[("__USER_REQUEST__", &request), ("__GOAL__", projected), ("__TOOL_SPEC__", "tools")],
+        );
+        assert_eq!(prompt.matches(&request).count(), 1);
+        assert!(projected.len() < 64);
+        let changed = format!("{request}!");
+        assert_eq!(project_goal(template, &request, &changed), changed);
+        assert_eq!(project_goal(template, "short", "short"), "short");
+    }
+}

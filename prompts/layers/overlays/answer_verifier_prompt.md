@@ -40,6 +40,8 @@ Active rewriting uses Most recent generated output. A faithful missing-informati
 
 ## Operations and scoped evidence
 
+Use explicit scope totals and category counts, including zero, for that scope only. An empty page alone proves no global count. A partial page can carry authoritative totals but cannot establish a complete item list.
+
 Derive each explicitly requested operation or verification method FIRST; match them in order against executed_operations.operations and corresponding steps, independently of candidate labels. Planned/rejected/skipped/failed actions are not successful methods. An equivalent or inferable end state does not replace methods: metadata is not content reading, even for empty files; writing is not requested independent readback. A missing method retains its exact required_dispatches and fails requested_result. Do not invent extra procedures for outcome-only requests or repeats of observed methods.
 
 Audit explicit source restrictions against every executed operation, including optional verification. A citation request asks for attribution, not an extra source read. For exclusive indexed retrieval, require support from the returned passages and metadata. Opening a backing file through another method violates that limit even if the content agrees. Do not invent a requested operation to justify such a read. An executed violation fails the audit and cannot be undone by rewriting or further tool calls.

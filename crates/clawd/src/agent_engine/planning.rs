@@ -346,36 +346,7 @@ pub(super) async fn plan_round_actions(
         loop_state.round_no,
         policy.max_actions_per_turn
     );
-    let native_protocol = crate::bootstrap::load_required_prompt_template_for_state_with_meta(
-        state,
-        NATIVE_ACTION_PROTOCOL_PROMPT_LOGICAL_PATH,
-    )
-    .map_err(|error| error.to_string())?;
-    let native_turn_context = crate::bootstrap::load_required_prompt_template_for_state_with_meta(
-        state,
-        NATIVE_TURN_CONTEXT_PROMPT_LOGICAL_PATH,
-    )
-    .map_err(|error| error.to_string())?;
-    let contract = crate::repo::child_tasks::child_result_contract_for_task(task);
-    let verified = verified_change_handoff(loop_state);
-    let sections = context_sections::Sections::new(
-        loop_state, boundary_envelope_for_prompt, contract.is_some(), verified.is_some(),
-    );
-    let active_protocol = sections.project(&native_protocol.template);
     let task_policy = crate::task_execution_policy::effective_policy_for_task(state, task);
-    let native_system_prompt = crate::render_prompt_template(
-        &active_protocol,
-        &[
-            ("__TOOL_SPEC__", &tool_spec_template),
-            ("__SKILL_PLAYBOOKS__", skill_playbooks),
-            ("__CONFIG_RESPONSE_LANGUAGE__", &state.policy.command_intent.default_locale),
-            ("__TASK_EXECUTION_POLICY__", &task_policy.to_machine_json().to_string()),
-            ("__AGENT_RUNTIME_IDENTITY__", &agent_runtime_identity),
-            ("__RUNTIME_OS__", &runtime_os),
-            ("__RUNTIME_SHELL__", &runtime_shell),
-            ("__WORKSPACE_ROOT__", &workspace_root),
-        ],
-    );
     let native_history = if loop_state.round_no > 1 && loop_state.source_scope.is_none() {
         build_loop_history_compact(loop_state)
     } else {
@@ -384,452 +355,489 @@ pub(super) async fn plan_round_actions(
     let native_last_output = planner_last_observation(loop_state);
     let native_attempt_ledger =
         native_ledger_projection::project(&attempt_ledger, &native_last_output);
-    let active_turn = sections.project(&native_turn_context.template);
-    let projected_goal =
-        context_sections::project_goal(&active_turn, &user_request_for_prompt, goal);
     let previous_searches = super::capability_discovery::previous_searches(loop_state);
     let mut context_reads = execution_brief::collect_reads(context_reads).await;
     let recent_assistant_replies = std::mem::take(&mut context_reads.replies);
-    let mut native_user_prompt = crate::render_prompt_template(
-        &active_turn,
-        &[
-            ("__USER_REQUEST__", &user_request_for_prompt),
-            ("__GOAL__", projected_goal),
-            ("__TURN_ANALYSIS__", &turn_analysis),
-            ("__REQUEST_LANGUAGE_HINT__", &request_language_hint),
-            ("__ROUND__", &loop_state.round_no.to_string()),
-            ("__HISTORY_COMPACT__", &native_history),
-            ("__ATTEMPT_LEDGER__", &native_attempt_ledger),
-            ("__LAST_ROUND_OUTPUT__", &native_last_output),
-            ("__RECENT_ASSISTANT_REPLIES__", &recent_assistant_replies),
-        ],
-    );
-    let workload = execution_brief::append(
-        &mut native_user_prompt,
-        loop_state,
-        context_reads,
-        turn_analysis_for_prompt.is_some_and(|t| t.attachment_processing_required)
-            || boundary_envelope_for_prompt.is_some_and(|e| !e.attachment_refs.is_empty()),
-    );
-    context_sections::append_scope_repair(&mut native_user_prompt, loop_state);
-    if let Some(index) = &previous_searches {
-        native_user_prompt.push_str(&format!("\n\nprior_catalog_searches_v1={index}"));
-    }
-    // A material result must return control to the planner. Give it the
-    // host's current validation verdict, including on the first resumed turn.
-    if let Some(handoff) = verified {
-        native_user_prompt.push_str(&format!("\n\nverified_change_handoff_v1={handoff}"));
-    }
-    if let Some(budget) =
-        super::skill_execution::child_task_execution_policy::planner_budget_context(
-            state, task, loop_state,
-        )
-    {
-        native_user_prompt.push_str(&format!("\n\nchild_capability_budget_v1={budget}"));
-    }
-    if let Some(contract) = contract {
-        native_user_prompt.push_str(&format!("\n\nchild_result_contract_v1={contract}"));
-    }
-    if let Some(constraints) =
-        super::skill_execution::child_task_execution_policy::planner_argument_context(task)
-    {
-        native_user_prompt.push_str(&format!("\n\nchild_argument_constraints_v1={constraints}"));
-    }
-    if let Some(handoff) = super::observed_output::latest_child_result_handoff(loop_state) {
-        if handoff != native_last_output {
-            native_user_prompt.push_str(&format!("\n\nchild_result_handoff_v1={handoff}"));
-        } else {
-            native_user_prompt.push_str("\n\nchild_result_handoff_v1=see LAST_TOOL_OR_MODEL_OUTPUT");
-            if let Some(count) =
-                child_result_review::reviewable_count(loop_state, &task.task_id, &handoff)
-            {
-                native_user_prompt.push_str(&format!(
-                    "\nread_only_child_review_v1={{\"reported_children\":{count},\"parent_review_required\":true}}"
-                ));
-            }
-        }
-    }
-    crate::log_prompt_render_with_version(
-        state,
-        &task.task_id,
-        "native_action_protocol",
-        &native_protocol.source,
-        native_protocol.version.as_deref(),
-        Some(loop_state.round_no),
-    );
-    crate::log_prompt_render_with_version(
-        state,
-        &task.task_id,
-        "native_turn_context",
-        &native_turn_context.source,
-        native_turn_context.version.as_deref(),
-        Some(loop_state.round_no),
-    );
-    crate::prompt_budget::publish_prompt_section_budget_report(
-        state,
-        task,
-        "agent_loop_planner",
-        &[
-            crate::prompt_budget::PromptSection {
-                name: "native_protocol_template",
-                text: &active_protocol,
-                cacheability: "stable_prefix",
-                provenance: "prompt_registry",
-                omission_reason: None,
-            },
-            crate::prompt_budget::PromptSection {
-                name: "tool_spec",
-                text: &tool_spec_template,
-                cacheability: "registry_snapshot",
-                provenance: "capability_registry",
-                omission_reason: None,
-            },
-            crate::prompt_budget::PromptSection {
-                name: "skill_quick_index",
-                text: &skill_context.quick_index_text,
-                cacheability: "registry_snapshot",
-                provenance: "skill_registry",
-                omission_reason: None,
-            },
-            crate::prompt_budget::PromptSection {
-                name: "selected_skill_playbooks",
-                text: &skill_context.playbook_text,
-                cacheability: "task_scoped",
-                provenance: "generated_skill_prompts",
-                omission_reason: skill_context
-                    .playbook_text
-                    .is_empty()
-                    .then_some("not_selected"),
-            },
-            crate::prompt_budget::PromptSection {
-                name: "turn_context",
-                text: &native_user_prompt,
-                cacheability: "dynamic_turn",
-                provenance: "agent_loop_state",
-                omission_reason: None,
-            },
-        ],
-    );
-    let mut native_prompt = format!("{native_system_prompt}\n\n{native_user_prompt}");
-    let native_prompt_source = format!("{}+{}", native_protocol.source, native_turn_context.source);
-    info!(
-        "plan_llm_request task_id={} round={} planner_mode=native_tools prompt_chars={} tool_spec_chars={} skill_context_chars={} skill_context_mode={} selected_skills={} quick_index_chars={} playbook_chars={} recent_replies_chars={} user_request={}",
-        task.task_id,
-        loop_state.round_no,
-        native_prompt.chars().count(),
-        tool_spec_template.chars().count(),
-        skill_playbooks.chars().count(),
-        skill_context.disclosure_mode,
-        skill_context.selected_skills.join(","),
-        skill_context.quick_index_chars,
-        skill_context.playbook_chars,
-        recent_assistant_replies.chars().count(),
-        crate::truncate_for_log(user_text)
-    );
     let provider_timeout_seconds = loop_state
         .task_budget_slice
         .as_ref()
         .map(crate::task_budget_contract::TaskBudgetSlice::provider_call_timeout_seconds);
-    let mut callable_capability_names = planner_tool_library.callable_capability_names(loop_state);
-    let mut mcp_capability_argument_schemas =
-        planner_tool_library.mcp_capability_argument_schemas(loop_state);
-    let all_native_capability_groups = planner_tool_library.all_native_capability_groups();
-    let mut native_capability_groups =
-        planner_tool_library.disclosed_native_capability_groups(loop_state);
-    child_native_argument_fields::restrict(
-        state,
-        task,
-        &mut mcp_capability_argument_schemas,
-        &mut native_capability_groups,
-    );
-    if let Some(lock) = &loop_state.source_scope {
-        lock.filter_groups(state, task, &mut native_capability_groups);
-        callable_capability_names.retain(|n| {
-            native_capability_groups
-                .iter()
-                .any(|g| g.capability_names.contains(n))
-        });
-        mcp_capability_argument_schemas.clear();
+    if state.task_provider_quota_exhausted(&task.task_id).is_some() {
+        return Err(llm_gateway::PROVIDER_QUOTA_TERMINATED.to_string());
     }
-    let mut native_capability_argument_schemas = mcp_capability_argument_schemas.clone();
-    for group in &native_capability_groups {
-        native_capability_argument_schemas.extend(group.capability_argument_schemas.clone());
-    }
-    let loadable_capability_group_names = if loop_state.source_scope.is_some() {
-        Vec::new()
-    } else {
-        planner_tool_library.loadable_capability_group_names(loop_state)
-    };
-    let native_capability_group_map = native_capability_tool_map(&native_capability_groups);
-    let native_callable_capability_names = disclosed_callable_capability_names(
-        &callable_capability_names,
-        &all_native_capability_groups,
-        &native_capability_groups,
-    );
-    let selected_native_group_count = native_capability_groups
-        .iter()
-        .filter(|group| {
-            loop_state
-                .loaded_capability_skills
-                .contains(&group.skill_name)
-        })
-        .count();
-    let eager_native_group_count = native_capability_groups
-        .len()
-        .saturating_sub(selected_native_group_count);
-    let mut native_request = native_planner_request(
-        &native_system_prompt,
-        &native_user_prompt,
-        provider_timeout_seconds,
-        &callable_capability_names,
-        &mcp_capability_argument_schemas,
-        &all_native_capability_groups,
-        &native_capability_groups,
-        &loadable_capability_group_names,
-    );
-    workload.stamp(&mut native_request);
-    if loop_state.conversation_input_revision > 0 {
-        let insert_at = native_request
-            .tools
-            .iter()
-            .position(|tool| tool.name == NATIVE_RESPOND_TOOL)
-            .unwrap_or(native_request.tools.len());
-        native_request.tools.insert(
-            insert_at,
-            active_turn_control_tool_definition(loop_state.conversation_input_revision),
+    if llm_gateway::has_native_tools(&state.task_llm_providers(task)) {
+        let native_protocol = crate::bootstrap::load_required_prompt_template_for_state_with_meta(
+            state,
+            NATIVE_ACTION_PROTOCOL_PROMPT_LOGICAL_PATH,
+        )
+        .map_err(|error| error.to_string())?;
+        let native_turn_context = crate::bootstrap::load_required_prompt_template_for_state_with_meta(
+            state,
+            NATIVE_TURN_CONTEXT_PROMPT_LOGICAL_PATH,
+        )
+        .map_err(|error| error.to_string())?;
+        let contract = crate::repo::child_tasks::child_result_contract_for_task(task);
+        let verified = verified_change_handoff(loop_state);
+        let sections = context_sections::Sections::new(
+            loop_state, boundary_envelope_for_prompt, contract.is_some(), verified.is_some(),
         );
-    }
-    crate::prompt_budget::publish_model_tool_surface_budget_report(
-        state,
-        task,
-        "agent_loop_planner",
-        &native_request.tools,
-        native_callable_capability_names.len(),
-        eager_native_group_count,
-        selected_native_group_count,
-        skill_context.disclosure_mode,
-    );
-    let native_turn_result = llm_gateway::run_native_model_turn_with_fallback(
-        state,
-        task,
-        &native_prompt,
-        &native_prompt_source,
-        &native_request,
-    )
-    .await;
-    let native_turn_result = match native_turn_result {
-        Err(error)
-            if error == llm_gateway::CONTEXT_LENGTH_EXCEEDED_ERR
-                || error == llm_gateway::NATIVE_INPUT_TOO_LARGE_ERR =>
-        {
-            let mut recovery_observation = apply_context_length_recovery(
-                state,
-                task,
-                &mut native_request,
-                &mut native_prompt,
-                &error,
-            )?;
-            if error == llm_gateway::NATIVE_INPUT_TOO_LARGE_ERR {
-                recovery_observation["source"] = json!("host_context_estimate");
-                recovery_observation["reason_code"] =
-                    json!(llm_gateway::NATIVE_INPUT_TOO_LARGE_ERR);
-            }
-            loop_state
-                .task_observations
-                .push(recovery_observation.clone());
-            let _ = crate::task_event_transport::publish_claimed_event(
-                state,
-                task,
-                "context_length_recovery",
-                recovery_observation,
-            );
-            llm_gateway::run_native_model_turn_with_fallback(
-                state,
-                task,
-                &native_prompt,
-                &format!("{native_prompt_source}+context_length_recovery_v1"),
-                &native_request,
+        let active_protocol = sections.project(&native_protocol.template);
+        let native_system_prompt = crate::render_prompt_template(
+            &active_protocol,
+            &[
+                ("__TOOL_SPEC__", &tool_spec_template),
+                ("__SKILL_PLAYBOOKS__", skill_playbooks),
+                ("__CONFIG_RESPONSE_LANGUAGE__", &state.policy.command_intent.default_locale),
+                ("__TASK_EXECUTION_POLICY__", &task_policy.to_machine_json().to_string()),
+                ("__AGENT_RUNTIME_IDENTITY__", &agent_runtime_identity),
+                ("__RUNTIME_OS__", &runtime_os),
+                ("__RUNTIME_SHELL__", &runtime_shell),
+                ("__WORKSPACE_ROOT__", &workspace_root),
+            ],
+        );
+        let active_turn = sections.project(&native_turn_context.template);
+        let projected_goal =
+            context_sections::project_goal(&active_turn, &user_request_for_prompt, goal);
+        let mut native_user_prompt = crate::render_prompt_template(
+            &active_turn,
+            &[
+                ("__USER_REQUEST__", &user_request_for_prompt),
+                ("__GOAL__", projected_goal),
+                ("__TURN_ANALYSIS__", &turn_analysis),
+                ("__REQUEST_LANGUAGE_HINT__", &request_language_hint),
+                ("__ROUND__", &loop_state.round_no.to_string()),
+                ("__HISTORY_COMPACT__", &native_history),
+                ("__ATTEMPT_LEDGER__", &native_attempt_ledger),
+                ("__LAST_ROUND_OUTPUT__", &native_last_output),
+                ("__RECENT_ASSISTANT_REPLIES__", &recent_assistant_replies),
+            ],
+        );
+        let workload = execution_brief::append(
+            &mut native_user_prompt,
+            loop_state,
+            context_reads,
+            turn_analysis_for_prompt.is_some_and(|t| t.attachment_processing_required)
+                || boundary_envelope_for_prompt.is_some_and(|e| !e.attachment_refs.is_empty()),
+        );
+        context_sections::append_scope_repair(&mut native_user_prompt, loop_state);
+        if let Some(index) = &previous_searches {
+            native_user_prompt.push_str(&format!("\n\nprior_catalog_searches_v1={index}"));
+        }
+        // A material result must return control to the planner. Give it the
+        // host's current validation verdict, including on the first resumed turn.
+        if let Some(handoff) = verified {
+            native_user_prompt.push_str(&format!("\n\nverified_change_handoff_v1={handoff}"));
+        }
+        if let Some(budget) =
+            super::skill_execution::child_task_execution_policy::planner_budget_context(
+                state, task, loop_state,
             )
-            .await
-        }
-        result => result,
-    }?;
-    if let Some(native_turn) = native_turn_result {
-        let mut native_turn = native_turn;
-        if let Some(query_source) =
-            normalize_empty_capability_loader_search(&mut native_turn, user_text)
         {
-            loop_state.task_observations.push(json!({
-                "owner_layer": "planner",
-                "state": "recovered",
-                "reason_code": "native_capability_catalog_search_arguments_completed",
-                "source": query_source,
-            }));
+            native_user_prompt.push_str(&format!("\n\nchild_capability_budget_v1={budget}"));
         }
-        let mut repair_reason_codes = Vec::new();
-        let mut repair_progress = NativeRepairProgress::from_loop_state(loop_state);
-        loop {
-            if normalize_native_clarify_relation(&mut native_turn) {
-                loop_state.task_observations.push(json!({
-                    "owner_layer": "planner_contract",
-                    "state": "normalized",
-                    "reason_code": "native_clarify_relation_normalized",
-                    "semantic_source": "model_terminal_intent",
-                }));
-            }
-            match actions_from_native_turn_with_schemas(
-                &native_turn,
-                &native_callable_capability_names,
-                &native_capability_group_map,
-                &native_capability_argument_schemas,
-                Some(loop_state),
-            ) {
-                Ok(_) => break,
-                Err(error_code) => {
-                    let repair_decision = repair_progress.observe(&error_code, &native_turn);
-                    let (progress_digest, new_evidence) = match repair_decision {
-                        NativeRepairDecision::Retry {
-                            digest,
-                            new_evidence,
-                        } => (digest, new_evidence),
-                        NativeRepairDecision::Stagnated { digest } => {
-                            loop_state.task_observations.push(json!({
-                                "owner_layer": "planner",
-                                "state": "terminal",
-                                "reason_code": "native_plan_contract_repair_stagnated",
-                                "source_error_code": error_code,
-                                "repair_attempts": repair_progress.attempts,
-                                "progress_digest": digest,
-                                "stagnation_tolerance": repair_progress.stagnation_tolerance,
-                            }));
-                            return Err("native_plan_contract_repair_stagnated".to_string());
-                        }
-                        NativeRepairDecision::BudgetExhausted => {
-                            loop_state.task_observations.push(json!({
-                                "owner_layer": "planner",
-                                "state": "checkpoint_required",
-                                "reason_code": "native_plan_contract_repair_budget_exhausted",
-                                "source_error_code": error_code,
-                                "repair_attempts": repair_progress.attempts,
-                                "budget_owner": "task_budget_manager",
-                            }));
-                            return Err("native_plan_contract_repair_budget_exhausted".to_string());
-                        }
-                    };
-                    if new_evidence {
-                        loop_state.task_observations.push(json!({
-                            "owner_layer": "planner",
-                            "state": "progress",
-                            "reason_code": "native_plan_contract_repair_progress",
-                            "source_error_code": error_code,
-                            "repair_attempt": repair_progress.attempts,
-                            "progress_digest": progress_digest,
-                        }));
-                    }
-                    crate::assistant_presentation::abort_active_answer(
-                        state,
-                        task,
-                        &error_code,
-                        "assistant.output.contract_retry",
-                        true,
-                    );
-                    warn!(
-                        "native_plan_contract_retry task_id={} round={} attempt={} error_code={}",
-                        task.task_id,
-                        loop_state.round_no,
-                        repair_reason_codes.len() + 1,
-                        error_code
-                    );
-                    let repair_signal = native_contract_repair_signal_for_turn(
-                        &error_code,
-                        &native_turn,
-                        &native_request,
-                        &all_native_capability_groups,
-                        &loadable_capability_group_names,
-                        &native_capability_group_map,
-                        &native_capability_argument_schemas,
-                        Some(loop_state),
-                        &native_callable_capability_names,
-                    );
-                    let repair_signal = execution_brief::annotate_repeated_repair(
-                        repair_signal,
-                        repair_progress.consecutive_stagnant,
-                    );
-                    let mut repair_request =
-                        native_contract_retry_request(&native_request, &repair_signal);
-                    let repair_signal = native_ledger_projection::compact_repair_schema(
-                        &mut repair_request,
-                        &repair_signal,
-                    );
-                    let repair_prompt = format!("{native_prompt}\n\n{repair_signal}");
-                    let repair_source =
-                        format!("{native_prompt_source}+inline:native_plan_contract_repair");
-                    repair_reason_codes.push(error_code);
-                    let repaired_turn = llm_gateway::run_native_model_turn_with_fallback(
-                        state,
-                        task,
-                        &repair_prompt,
-                        &repair_source,
-                        &repair_request,
-                    )
-                    .await?;
-                    let Some(mut repaired_turn) = repaired_turn else {
-                        loop_state.task_observations.push(json!({
-                            "owner_layer":"planner", "state":"terminal",
-                            "reason_code":"native_plan_contract_repair_unavailable",
-                            "source_error_code":repair_reason_codes.last(),
-                        }));
-                        return Err("native_plan_contract_repair_unavailable".into());
-                    };
-                    if let Some(groups) =
-                        normalize_exact_capability_group_repair(&mut repaired_turn, &repair_signal)
-                    {
-                        loop_state.task_observations.push(json!({
-                            "owner_layer": "planner",
-                            "state": "recovered",
-                            "reason_code": "native_capability_group_load_arguments_completed",
-                            "source": "runtime_exact_repair_constraint",
-                            "groups": groups,
-                        }));
-                    } else if let Some(query_source) =
-                        normalize_empty_capability_loader_search(&mut repaired_turn, user_text)
-                    {
-                        loop_state.task_observations.push(json!({
-                            "owner_layer": "planner",
-                            "state": "recovered",
-                            "reason_code": "native_capability_catalog_search_arguments_completed",
-                            "source": query_source,
-                        }));
-                    }
-                    native_turn = repaired_turn;
+        if let Some(contract) = contract {
+            native_user_prompt.push_str(&format!("\n\nchild_result_contract_v1={contract}"));
+        }
+        if let Some(constraints) =
+            super::skill_execution::child_task_execution_policy::planner_argument_context(task)
+        {
+            native_user_prompt.push_str(&format!("\n\nchild_argument_constraints_v1={constraints}"));
+        }
+        if let Some(handoff) = super::observed_output::latest_child_result_handoff(loop_state) {
+            if handoff != native_last_output {
+                native_user_prompt.push_str(&format!("\n\nchild_result_handoff_v1={handoff}"));
+            } else {
+                native_user_prompt.push_str("\n\nchild_result_handoff_v1=see LAST_TOOL_OR_MODEL_OUTPUT");
+                if let Some(count) =
+                    child_result_review::reviewable_count(loop_state, &task.task_id, &handoff)
+                {
+                    native_user_prompt.push_str(&format!(
+                        "\nread_only_child_review_v1={{\"reported_children\":{count},\"parent_review_required\":true}}"
+                    ));
                 }
             }
         }
-        let planner_notes = native_contract_repair_notes(&repair_reason_codes);
-        let plan_actions = normalize_planned_actions(
+        crate::log_prompt_render_with_version(
             state,
-            actions_from_native_turn_with_schemas(
-                &native_turn,
-                &callable_capability_names,
-                &native_capability_group_map,
-                &native_capability_argument_schemas,
-                Some(loop_state),
-            )?,
+            &task.task_id,
+            "native_action_protocol",
+            &native_protocol.source,
+            native_protocol.version.as_deref(),
+            Some(loop_state.round_no),
         );
-        let raw_plan_text =
-            serde_json::to_string(&native_turn).map_err(|error| error.to_string())?;
-        let mut plan_result = build_plan_result_with_notes(
-            Some(state),
-            goal,
-            &raw_plan_text,
-            PlanKind::Native,
-            &plan_actions,
-            &planner_notes,
+        crate::log_prompt_render_with_version(
+            state,
+            &task.task_id,
+            "native_turn_context",
+            &native_turn_context.source,
+            native_turn_context.version.as_deref(),
+            Some(loop_state.round_no),
         );
-        record_conversation_input_planner_decision(state, task, loop_state, &plan_actions)?;
-        preserve_native_respond_control_fields(&native_turn, &mut plan_result);
-        log_plan_split(task, loop_state, &plan_result);
-        return Ok(plan_result);
+        crate::prompt_budget::publish_prompt_section_budget_report(
+            state,
+            task,
+            "agent_loop_planner",
+            &[
+                crate::prompt_budget::PromptSection {
+                    name: "native_protocol_template",
+                    text: &active_protocol,
+                    cacheability: "stable_prefix",
+                    provenance: "prompt_registry",
+                    omission_reason: None,
+                },
+                crate::prompt_budget::PromptSection {
+                    name: "tool_spec",
+                    text: &tool_spec_template,
+                    cacheability: "registry_snapshot",
+                    provenance: "capability_registry",
+                    omission_reason: None,
+                },
+                crate::prompt_budget::PromptSection {
+                    name: "skill_quick_index",
+                    text: &skill_context.quick_index_text,
+                    cacheability: "registry_snapshot",
+                    provenance: "skill_registry",
+                    omission_reason: None,
+                },
+                crate::prompt_budget::PromptSection {
+                    name: "selected_skill_playbooks",
+                    text: &skill_context.playbook_text,
+                    cacheability: "task_scoped",
+                    provenance: "generated_skill_prompts",
+                    omission_reason: skill_context
+                        .playbook_text
+                        .is_empty()
+                        .then_some("not_selected"),
+                },
+                crate::prompt_budget::PromptSection {
+                    name: "turn_context",
+                    text: &native_user_prompt,
+                    cacheability: "dynamic_turn",
+                    provenance: "agent_loop_state",
+                    omission_reason: None,
+                },
+            ],
+        );
+        let mut native_prompt = format!("{native_system_prompt}\n\n{native_user_prompt}");
+        let native_prompt_source = format!("{}+{}", native_protocol.source, native_turn_context.source);
+        info!(
+            "plan_llm_request task_id={} round={} planner_mode=native_tools prompt_chars={} tool_spec_chars={} skill_context_chars={} skill_context_mode={} selected_skills={} quick_index_chars={} playbook_chars={} recent_replies_chars={} user_request={}",
+            task.task_id,
+            loop_state.round_no,
+            native_prompt.chars().count(),
+            tool_spec_template.chars().count(),
+            skill_playbooks.chars().count(),
+            skill_context.disclosure_mode,
+            skill_context.selected_skills.join(","),
+            skill_context.quick_index_chars,
+            skill_context.playbook_chars,
+            recent_assistant_replies.chars().count(),
+            crate::truncate_for_log(user_text)
+        );
+        let mut callable_capability_names = planner_tool_library.callable_capability_names(loop_state);
+        let mut mcp_capability_argument_schemas =
+            planner_tool_library.mcp_capability_argument_schemas(loop_state);
+        let all_native_capability_groups = planner_tool_library.all_native_capability_groups();
+        let mut native_capability_groups =
+            planner_tool_library.disclosed_native_capability_groups(loop_state);
+        child_native_argument_fields::restrict(
+            state,
+            task,
+            &mut mcp_capability_argument_schemas,
+            &mut native_capability_groups,
+        );
+        if let Some(lock) = &loop_state.source_scope {
+            lock.filter_groups(state, task, &mut native_capability_groups);
+            callable_capability_names.retain(|n| {
+                native_capability_groups
+                    .iter()
+                    .any(|g| g.capability_names.contains(n))
+            });
+            mcp_capability_argument_schemas.clear();
+        }
+        let loadable_capability_group_names = if loop_state.source_scope.is_some() {
+            Vec::new()
+        } else {
+            planner_tool_library.loadable_capability_group_names(loop_state)
+        };
+        let native_capability_group_map = native_capability_tool_map(&native_capability_groups);
+        let native_callable_capability_names = disclosed_callable_capability_names(
+            &callable_capability_names,
+            &all_native_capability_groups,
+            &native_capability_groups,
+        );
+        let selected_native_group_count = native_capability_groups
+            .iter()
+            .filter(|group| {
+                loop_state
+                    .loaded_capability_skills
+                    .contains(&group.skill_name)
+            })
+            .count();
+        let eager_native_group_count = native_capability_groups
+            .len()
+            .saturating_sub(selected_native_group_count);
+        let mut native_request = native_planner_request(
+            &native_system_prompt,
+            &native_user_prompt,
+            provider_timeout_seconds,
+            &callable_capability_names,
+            &mcp_capability_argument_schemas,
+            &all_native_capability_groups,
+            &native_capability_groups,
+            &loadable_capability_group_names,
+        );
+        // The request owns its tool definitions and messages. Move the schema
+        // maps into the validator and release the draft before waiting on I/O.
+        let mut native_capability_argument_schemas = mcp_capability_argument_schemas;
+        for group in native_capability_groups {
+            native_capability_argument_schemas.extend(group.capability_argument_schemas);
+        }
+        drop((native_system_prompt, native_user_prompt, active_protocol, active_turn));
+        workload.stamp(&mut native_request);
+        if loop_state.conversation_input_revision > 0 {
+            let insert_at = native_request
+                .tools
+                .iter()
+                .position(|tool| tool.name == NATIVE_RESPOND_TOOL)
+                .unwrap_or(native_request.tools.len());
+            native_request.tools.insert(
+                insert_at,
+                active_turn_control_tool_definition(loop_state.conversation_input_revision),
+            );
+        }
+        crate::prompt_budget::publish_model_tool_surface_budget_report(
+            state,
+            task,
+            "agent_loop_planner",
+            &native_request.tools,
+            native_callable_capability_names.len(),
+            eager_native_group_count,
+            selected_native_group_count,
+            skill_context.disclosure_mode,
+        );
+        let native_turn_result = llm_gateway::run_native_model_turn_with_fallback(
+            state,
+            task,
+            &native_prompt,
+            &native_prompt_source,
+            &native_request,
+        )
+        .await;
+        let native_turn_result = match native_turn_result {
+            Err(error)
+                if error == llm_gateway::CONTEXT_LENGTH_EXCEEDED_ERR
+                    || error == llm_gateway::NATIVE_INPUT_TOO_LARGE_ERR =>
+            {
+                let mut recovery_observation = apply_context_length_recovery(
+                    state,
+                    task,
+                    &mut native_request,
+                    &mut native_prompt,
+                    &error,
+                )?;
+                if error == llm_gateway::NATIVE_INPUT_TOO_LARGE_ERR {
+                    recovery_observation["source"] = json!("host_context_estimate");
+                    recovery_observation["reason_code"] =
+                        json!(llm_gateway::NATIVE_INPUT_TOO_LARGE_ERR);
+                }
+                loop_state
+                    .task_observations
+                    .push(recovery_observation.clone());
+                let _ = crate::task_event_transport::publish_claimed_event(
+                    state,
+                    task,
+                    "context_length_recovery",
+                    recovery_observation,
+                );
+                llm_gateway::run_native_model_turn_with_fallback(
+                    state,
+                    task,
+                    &native_prompt,
+                    &format!("{native_prompt_source}+context_length_recovery_v1"),
+                    &native_request,
+                )
+                .await
+            }
+            result => result,
+        }?;
+        if let Some(native_turn) = native_turn_result {
+            let mut native_turn = native_turn;
+            if let Some(query_source) =
+                normalize_empty_capability_loader_search(&mut native_turn, user_text)
+            {
+                loop_state.task_observations.push(json!({
+                    "owner_layer": "planner",
+                    "state": "recovered",
+                    "reason_code": "native_capability_catalog_search_arguments_completed",
+                    "source": query_source,
+                }));
+            }
+            let mut repair_reason_codes = Vec::new();
+            let mut repair_progress = NativeRepairProgress::from_loop_state(loop_state);
+            loop {
+                if normalize_native_clarify_relation(&mut native_turn) {
+                    loop_state.task_observations.push(json!({
+                        "owner_layer": "planner_contract",
+                        "state": "normalized",
+                        "reason_code": "native_clarify_relation_normalized",
+                        "semantic_source": "model_terminal_intent",
+                    }));
+                }
+                match actions_from_native_turn_with_schemas(
+                    &native_turn,
+                    &native_callable_capability_names,
+                    &native_capability_group_map,
+                    &native_capability_argument_schemas,
+                    Some(loop_state),
+                ) {
+                    Ok(_) => break,
+                    Err(error_code) => {
+                        let repair_decision = repair_progress.observe(&error_code, &native_turn);
+                        let (progress_digest, new_evidence) = match repair_decision {
+                            NativeRepairDecision::Retry {
+                                digest,
+                                new_evidence,
+                            } => (digest, new_evidence),
+                            NativeRepairDecision::Stagnated { digest } => {
+                                loop_state.task_observations.push(json!({
+                                    "owner_layer": "planner",
+                                    "state": "terminal",
+                                    "reason_code": "native_plan_contract_repair_stagnated",
+                                    "source_error_code": error_code,
+                                    "repair_attempts": repair_progress.attempts,
+                                    "progress_digest": digest,
+                                    "stagnation_tolerance": repair_progress.stagnation_tolerance,
+                                }));
+                                return Err("native_plan_contract_repair_stagnated".to_string());
+                            }
+                            NativeRepairDecision::BudgetExhausted => {
+                                loop_state.task_observations.push(json!({
+                                    "owner_layer": "planner",
+                                    "state": "checkpoint_required",
+                                    "reason_code": "native_plan_contract_repair_budget_exhausted",
+                                    "source_error_code": error_code,
+                                    "repair_attempts": repair_progress.attempts,
+                                    "budget_owner": "task_budget_manager",
+                                }));
+                                return Err("native_plan_contract_repair_budget_exhausted".to_string());
+                            }
+                        };
+                        if new_evidence {
+                            loop_state.task_observations.push(json!({
+                                "owner_layer": "planner",
+                                "state": "progress",
+                                "reason_code": "native_plan_contract_repair_progress",
+                                "source_error_code": error_code,
+                                "repair_attempt": repair_progress.attempts,
+                                "progress_digest": progress_digest,
+                            }));
+                        }
+                        crate::assistant_presentation::abort_active_answer(
+                            state,
+                            task,
+                            &error_code,
+                            "assistant.output.contract_retry",
+                            true,
+                        );
+                        warn!(
+                            "native_plan_contract_retry task_id={} round={} attempt={} error_code={}",
+                            task.task_id,
+                            loop_state.round_no,
+                            repair_reason_codes.len() + 1,
+                            error_code
+                        );
+                        let repair_signal = native_contract_repair_signal_for_turn(
+                            &error_code,
+                            &native_turn,
+                            &native_request,
+                            &all_native_capability_groups,
+                            &loadable_capability_group_names,
+                            &native_capability_group_map,
+                            &native_capability_argument_schemas,
+                            Some(loop_state),
+                            &native_callable_capability_names,
+                        );
+                        let repair_signal = execution_brief::annotate_repeated_repair(
+                            repair_signal,
+                            repair_progress.consecutive_stagnant,
+                        );
+                        let mut repair_request =
+                            native_contract_retry_request(&native_request, &repair_signal);
+                        let repair_signal = native_ledger_projection::compact_repair_schema(
+                            &mut repair_request,
+                            &repair_signal,
+                        );
+                        let repair_prompt = format!("{native_prompt}\n\n{repair_signal}");
+                        let repair_source =
+                            format!("{native_prompt_source}+inline:native_plan_contract_repair");
+                        repair_reason_codes.push(error_code);
+                        let repaired_turn = llm_gateway::run_native_model_turn_with_fallback(
+                            state,
+                            task,
+                            &repair_prompt,
+                            &repair_source,
+                            &repair_request,
+                        )
+                        .await?;
+                        let Some(mut repaired_turn) = repaired_turn else {
+                            loop_state.task_observations.push(json!({
+                                "owner_layer":"planner", "state":"terminal",
+                                "reason_code":"native_plan_contract_repair_unavailable",
+                                "source_error_code":repair_reason_codes.last(),
+                            }));
+                            return Err("native_plan_contract_repair_unavailable".into());
+                        };
+                        if let Some(groups) =
+                            normalize_exact_capability_group_repair(&mut repaired_turn, &repair_signal)
+                        {
+                            loop_state.task_observations.push(json!({
+                                "owner_layer": "planner",
+                                "state": "recovered",
+                                "reason_code": "native_capability_group_load_arguments_completed",
+                                "source": "runtime_exact_repair_constraint",
+                                "groups": groups,
+                            }));
+                        } else if let Some(query_source) =
+                            normalize_empty_capability_loader_search(&mut repaired_turn, user_text)
+                        {
+                            loop_state.task_observations.push(json!({
+                                "owner_layer": "planner",
+                                "state": "recovered",
+                                "reason_code": "native_capability_catalog_search_arguments_completed",
+                                "source": query_source,
+                            }));
+                        }
+                        native_turn = repaired_turn;
+                    }
+                }
+            }
+            let planner_notes = native_contract_repair_notes(&repair_reason_codes);
+            let plan_actions = normalize_planned_actions(
+                state,
+                actions_from_native_turn_with_schemas(
+                    &native_turn,
+                    &callable_capability_names,
+                    &native_capability_group_map,
+                    &native_capability_argument_schemas,
+                    Some(loop_state),
+                )?,
+            );
+            let raw_plan_text =
+                serde_json::to_string(&native_turn).map_err(|error| error.to_string())?;
+            let mut plan_result = build_plan_result_with_notes(
+                Some(state),
+                goal,
+                &raw_plan_text,
+                PlanKind::Native,
+                &plan_actions,
+                &planner_notes,
+            );
+            record_conversation_input_planner_decision(state, task, loop_state, &plan_actions)?;
+            preserve_native_respond_control_fields(&native_turn, &mut plan_result);
+            log_plan_split(task, loop_state, &plan_result);
+            return Ok(plan_result);
+        }
     }
     let (prompt_name, prompt_source, prompt_version, mut prompt_text) = if loop_state.round_no <= 1
     {
@@ -846,7 +854,7 @@ pub(super) async fn plan_round_actions(
             build_single_plan_prompt(
                 &resolved.template,
                 &user_request_for_prompt,
-                goal,
+                context_sections::project_goal(&resolved.template, &user_request_for_prompt, goal),
                 &turn_analysis,
                 &tool_spec_template,
                 skill_playbooks,
@@ -885,7 +893,7 @@ pub(super) async fn plan_round_actions(
             build_incremental_plan_prompt(
                 &resolved.template,
                 &user_request_for_prompt,
-                goal,
+                context_sections::project_goal(&resolved.template, &user_request_for_prompt, goal),
                 &turn_analysis,
                 &tool_spec_template,
                 skill_playbooks,

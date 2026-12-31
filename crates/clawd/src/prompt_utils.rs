@@ -23,11 +23,7 @@ pub(crate) use json_repair::{
 use schema_validation::validate_schema_value;
 
 pub(crate) fn render_prompt_template(template: &str, replacements: &[(&str, &str)]) -> String {
-    let mut rendered = project_prompt_template(template).into_owned();
-    for (key, value) in replacements {
-        rendered = rendered.replace(key, value);
-    }
-    rendered
+    template_projection::interpolate(project_prompt_template(template), replacements)
 }
 
 pub(crate) fn log_prompt_render(
