@@ -20,6 +20,7 @@ import tomllib
 import urllib.request
 
 from runtime_checkpoint_storage import backup_files, compress_file, restore_checkpoint, verify_checkpoint, write_json, selected_files
+from runtime_checkpoint_components import component_checkout
 from runtime_checkpoint_snapshot import snapshot_parent, freeze, pin_databases, validate_pin, signature, snapshot_online
 
 
@@ -65,7 +66,8 @@ def running_revision(root):
         raise RuntimeError('checkpoint_cohort_mismatch')
     if (version.get('source_match') == 'different'
             and not deployed_revision_matches(root, revision)
-            and not relay_only_checkout(root, revision, version.get('source_revision'))):
+            and not relay_only_checkout(root, revision, version.get('source_revision'))
+            and not component_checkout(root, revision, version.get('source_revision'))):
         raise RuntimeError('checkpoint_cohort_mismatch')
     return revision
 

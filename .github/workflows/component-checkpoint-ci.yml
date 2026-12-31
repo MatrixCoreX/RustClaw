@@ -1,0 +1,42 @@
+name: Component deployment checkpoint regression
+"on":
+  push:
+    branches: ["ci/verified-components-*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  checkpoint:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - name: Verify checkpoint consistency, restore, retry and storage pressure
+        run: |
+          python3 -m pip install --only-binary=:all: -r scripts/runtime_checkpoint_requirements.txt
+          python3 -m unittest discover -s scripts/tests -p 'test_runtime_checkpoint*.py'
+          python3 -m unittest discover -s scripts/tests -p 'test_runtime_backup*.py'
+          python3 -m unittest discover -s scripts/tests -p test_runtime_vault.py
+          python3 -m unittest discover -s scripts/tests -p test_install_runtime_checkpoint_timer.py
+          python3 scripts/check_product_identity_coupling.py --self-test
+          python3 scripts/check_product_identity_coupling.py
+          python3 scripts/check_skill_storage_ownership.py --self-test
+          python3 scripts/check_skill_storage_ownership.py
+          python3 scripts/check_cross_platform_contracts.py
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: runner.os == 'Linux'
+        with:
+          node-version: "22"
+      - name: Verify both product identities
+        if: runner.os == 'Linux'
+        run: |
+          npm ci --ignore-scripts --prefix UI
+          bash scripts/product_identity_tests.sh --with-ui
