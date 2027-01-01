@@ -87,6 +87,8 @@ jobs:
           python3 scripts/check_policy_decision_tokens.py
           python3 scripts/check_historical_hardcoded_language.py --fail-on-runtime --fail-on-ui-visible
           python3 scripts/check_registry_policy_contracts.py
+          python3 scripts/sync_skill_manifests_tests.py
+          python3 scripts/sync_skill_manifests.py --check
           python3 scripts/check_skill_registry_parity.py --mode all --strict
           python3 scripts/check_skill_registry_aliases.py
           python3 scripts/check_skill_prompts.py
