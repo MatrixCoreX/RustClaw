@@ -6,13 +6,14 @@ type Template = { id: string; name: string; instruction: string };
 type Translate = (zh: string, en: string) => string;
 const marker = /\{\{\s*([\p{L}_][\p{L}\p{N}_-]{0,39})\s*\}\}/gu;
 const MAX_TEMPLATES = 20;
+const MAX_INSTRUCTION = 8_000;
 
 function readTemplates(key: string): Template[] {
   try {
     const data: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
     return Array.isArray(data) ? data.filter((item): item is Template => item != null
       && typeof item.id === "string" && typeof item.name === "string" && item.name.length <= 80
-      && typeof item.instruction === "string" && item.instruction.length <= 8_000).slice(0, MAX_TEMPLATES) : [];
+      && typeof item.instruction === "string") : [];
   } catch {
     return [];
   }
@@ -59,7 +60,12 @@ export function TaskTemplatesPanel({ scope, recentSuccess, hasDraft, setDraft, t
     if (store(next)) setSelected(item.id);
   }
 
-  const rendered = instruction.replace(marker, (_, variable: string) => values[variable]?.trim() ?? "");
+  function valueFor(variable: string) {
+    return Object.prototype.hasOwnProperty.call(values, variable) ? values[variable] : "";
+  }
+  const tooLong = instruction.length > MAX_INSTRUCTION;
+  const full = !selected && items.length >= MAX_TEMPLATES;
+  const rendered = tooLong ? "" : instruction.replace(marker, (_, variable: string) => valueFor(variable).trim());
   return <details className="mb-2 max-h-64 overflow-y-auto rounded-lg border border-current/10 p-3 text-sm">
     <summary className="cursor-pointer font-medium">{t("任务模板", "Task templates")}</summary>
     <p className="my-2 opacity-75">{t(
@@ -73,7 +79,7 @@ export function TaskTemplatesPanel({ scope, recentSuccess, hasDraft, setDraft, t
         {items.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select>
       {recentSuccess && <button type="button" className="theme-secondary-btn px-3 py-2"
-        onClick={() => { edit(); setInstruction(recentSuccess.slice(0, 8_000)); }}>
+        onClick={() => { edit(); setInstruction(recentSuccess); }}>
         {t("用最近成功任务起草", "Draft from latest successful task")}
       </button>}
     </div>
@@ -81,17 +87,20 @@ export function TaskTemplatesPanel({ scope, recentSuccess, hasDraft, setDraft, t
       <input className="theme-input mt-1 w-full" maxLength={80} value={name} onChange={event => setName(event.target.value)} />
     </label>
     <label className="my-2 block">{t("任务说明", "Task instructions")}
-      <textarea className="theme-input mt-1 min-h-20 w-full" maxLength={8_000}
+      <textarea className="theme-input mt-1 min-h-20 w-full" maxLength={MAX_INSTRUCTION}
         value={instruction} onChange={event => setInstruction(event.target.value)} />
     </label>
     {variables.slice(0, 10).map(variable => <label key={variable} className="my-2 block">{variable}
-      <input className="theme-input mt-1 w-full" maxLength={1_000} value={values[variable] ?? ""}
+      <input className="theme-input mt-1 w-full" maxLength={1_000} value={valueFor(variable)}
         onChange={event => setValues(previous => ({ ...previous, [variable]: event.target.value }))} />
     </label>)}
+    {full && <p role="status">{t("模板数量已达上限。可编辑已有模板，或删除不用的模板后再新建。", "Template limit reached. Edit a saved template or remove an unused one before adding another.")}</p>}
+    {tooLong && <p role="alert">{t("请将任务说明缩短到 8,000 个字符以内。", "Shorten the instructions to 8,000 characters or fewer.")}</p>}
+    {rendered.length > MAX_INSTRUCTION && <p role="alert">{t("填入变量后内容过长。请缩短到 8,000 个字符以内再插入。", "Shorten the filled template to 8,000 characters or fewer before inserting it.")}</p>}
     {variables.length > 10 && <p role="alert">{t("每个模板最多使用十个变量。", "Each template supports up to ten variables.")}</p>}
     <div className="mt-2 flex flex-wrap gap-2">
       <button type="button" className="theme-secondary-btn px-3 py-2" onClick={save}
-        disabled={!name.trim() || !instruction.trim() || variables.length > 10 || (!selected && items.length >= MAX_TEMPLATES)}>
+        disabled={!name.trim() || !instruction.trim() || variables.length > 10 || tooLong || full}>
         {t("保存模板", "Save template")}
       </button>
       {selected && <button type="button" className="theme-secondary-btn px-3 py-2"
@@ -99,8 +108,8 @@ export function TaskTemplatesPanel({ scope, recentSuccess, hasDraft, setDraft, t
         {t("删除模板", "Delete template")}
       </button>}
       <button type="button" className="theme-secondary-btn px-3 py-2"
-        disabled={hasDraft || !rendered.trim() || rendered.length > 8_000 || variables.length > 10
-          || variables.some(variable => !values[variable]?.trim())}
+        disabled={hasDraft || !rendered.trim() || rendered.length > MAX_INSTRUCTION || variables.length > 10
+          || variables.some(variable => !valueFor(variable).trim())}
         onClick={() => setDraft(rendered)}>
         {t("放入聊天输入框", "Insert into chat")}
       </button>

@@ -9,6 +9,10 @@ use uuid::Uuid;
 use crate::manifest::validate_safe_name;
 use crate::{SkillSdkError, SkillSdkResult};
 
+#[cfg(target_os = "linux")]
+#[path = "operation_window.rs"]
+mod operation_window;
+
 pub const OPERATION_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -271,24 +275,41 @@ impl SkillOperationStore {
         self.list_unlocked()
     }
 
-    fn visit_unlocked(&self, mut visit: impl FnMut(SkillOperation)) -> SkillSdkResult<()> {
+    fn visit_unlocked(&self, mut visit: impl FnMut(SkillOperation)) -> SkillSdkResult<bool> {
+        let mut canonical = true;
         if !self.root.is_dir() {
-            return Ok(());
+            return Ok(false);
         }
         for entry in fs::read_dir(&self.root)? {
-            let path = entry?.path();
+            let entry = entry?;
+            let path = entry.path();
             if path.extension().is_none_or(|extension| extension != "json") {
                 continue;
             }
+            #[cfg(target_os = "linux")]
+            if canonical {
+                use std::os::unix::fs::MetadataExt;
+                // Writes through another link can escape a directory watch.
+                canonical = entry
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.nlink() == 1);
+            }
             // As in list(), ignore individual incomplete or invalid records.
-            let Ok(raw) = fs::read(path) else { continue };
+            let Ok(raw) = fs::read(&path) else {
+                canonical = false;
+                continue;
+            };
             if let Ok(operation) = serde_json::from_slice::<SkillOperation>(&raw) {
                 if operation.validate().is_ok() {
+                    canonical &= path.file_stem().and_then(|name| name.to_str())
+                        == Some(operation.operation_id.as_str());
                     visit(operation);
+                    continue;
                 }
             }
+            canonical = false;
         }
-        Ok(())
+        Ok(canonical)
     }
 
     fn list_unlocked(&self) -> SkillSdkResult<Vec<SkillOperation>> {
@@ -305,9 +326,15 @@ impl SkillOperationStore {
         limit: usize,
     ) -> SkillSdkResult<(Option<SkillOperation>, Vec<SkillOperation>)> {
         let _guard = operation_io_guard();
+        #[cfg(target_os = "linux")]
+        if let Some(snapshot) = operation_window::lookup(self, limit) {
+            return Ok(snapshot);
+        }
+        #[cfg(target_os = "linux")]
+        let scan = operation_window::Scan::start(self, limit);
         let mut active = None;
         let mut recent = Vec::new();
-        self.visit_unlocked(|operation| {
+        let _canonical = self.visit_unlocked(|operation| {
             if !operation.status.is_terminal()
                 && active
                     .as_ref()
@@ -327,6 +354,10 @@ impl SkillOperationStore {
             }
             recent.insert(at, operation);
         })?;
+        #[cfg(target_os = "linux")]
+        if _canonical {
+            scan.finish(&self.root, active.as_ref(), &recent);
+        }
         Ok((active, recent))
     }
 
@@ -336,19 +367,31 @@ impl SkillOperationStore {
 
     pub fn recover_interrupted(&self) -> SkillSdkResult<Vec<SkillOperation>> {
         let _guard = operation_io_guard();
-        let mut recovered = Vec::new();
-        for operation in self.list_unlocked()? {
-            if operation.status.is_terminal() {
-                continue;
+        // Complete enumeration before writing any files. A large historical
+        // result must not remain resident while unrelated work is recovered.
+        let mut pending = Vec::new();
+        self.visit_unlocked(|operation| {
+            if !operation.status.is_terminal() {
+                pending.push((
+                    operation.created_at_unix,
+                    operation.operation_id,
+                    operation.stage,
+                ));
             }
+        })?;
+        pending.sort_unstable_by(|left, right| {
+            left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1))
+        });
+        let mut recovered = Vec::with_capacity(pending.len());
+        for (_, id, stage) in pending {
             recovered.push(self.transition_unlocked(
-                &operation.operation_id,
+                &id,
                 OperationStatus::Failure,
                 OperationStage::Failure,
                 Some(OperationFailure {
                     error_code: "operation_interrupted".to_string(),
                     message_key: "skill_store.operation_interrupted".to_string(),
-                    phase: Some(format!("{:?}", operation.stage).to_ascii_lowercase()),
+                    phase: Some(format!("{stage:?}").to_ascii_lowercase()),
                     retryable: true,
                     diagnostic: None,
                 }),

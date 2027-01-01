@@ -1005,3 +1005,45 @@ fn planner_access_matches_execution_for_authenticated_profiles_and_invalid_keys(
         );
     }
 }
+
+#[test]
+fn restrictive_catalog_omits_declared_writes_across_disclosure_and_expansion() {
+    let state = full_catalog_state();
+    let ordinary = task_with_payload(None, serde_json::json!({}));
+    let mut payload = serde_json::json!({});
+    crate::task_execution_policy::stamp_authenticated_submission_policy(
+        &mut payload,
+        None,
+        None,
+        Some("safe"),
+    )
+    .unwrap();
+    let safe = task_with_payload(None, payload);
+    let before = planner_callable_capability_names_for_task(&state, &ordinary);
+    let after = planner_callable_capability_names_for_task(&state, &safe);
+    assert!(before.iter().any(|n| n == "filesystem.write_file"));
+    assert!(after.iter().all(|n| before.contains(n)));
+    assert!(!after.iter().any(|n| n == "filesystem.write_file"));
+    assert!(after.iter().any(|n| n == "filesystem.read_text_range"));
+    let loaded = planner_loadable_capability_group_names_for_task(&state, &safe, &BTreeSet::new())
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    for selected in [&BTreeSet::new(), &loaded] {
+        let groups = planner_disclosed_native_capability_groups_for_task(&state, &safe, selected);
+        assert!(groups.iter().any(|g| g
+            .capability_argument_schemas
+            .contains_key("filesystem.read_text_range")));
+        for group in groups {
+            assert!(group.capability_names.iter().all(|n| after.contains(n)));
+            assert!(!group
+                .capability_argument_schemas
+                .contains_key("filesystem.write_file"));
+        }
+    }
+    let projected = build_capability_map_for_task_with_detail(&state, &safe, true);
+    assert!(!projected.contains("filesystem.write_file("));
+    assert_eq!(
+        before,
+        planner_callable_capability_names_for_task(&state, &ordinary)
+    );
+}

@@ -268,11 +268,28 @@ pub(crate) fn planner_callable_capability_names_for_task(
     planner_callable_capability_names_for_task_with_mcp(state, task, &BTreeSet::new())
 }
 
+// Omit declared writes when the effective sandbox already forbids them.
+// This projection never grants execution. Dispatch still evaluates the complete
+// action including arguments, credentials, approvals and current host policy.
+fn planner_mapping_visible(
+    policy: crate::task_execution_policy::TaskExecutionPolicy,
+    mapping: &PlannerCapabilityMapping,
+) -> bool {
+    policy
+        .sandbox_denial(crate::runtime::policy::SandboxRequirements {
+            mutates: mapping.effect
+                == Some(claw_core::skill_registry::PlannerCapabilityEffect::Mutate),
+            ..Default::default()
+        })
+        .is_none()
+}
+
 pub(crate) fn planner_callable_capability_names_for_task_with_mcp(
     state: &AppState,
     task: &ClaimedTask,
     loaded_mcp_capabilities: &BTreeSet<String>,
 ) -> Vec<String> {
+    let execution_policy = crate::task_execution_policy::effective_policy_for_task(state, task);
     let access = crate::skills::TaskToolAccess::resolve(state, Some(task));
     let mut names = BTreeSet::new();
     if let Some(registry) = state.get_skills_registry() {
@@ -281,7 +298,10 @@ pub(crate) fn planner_callable_capability_names_for_task_with_mcp(
                 registry
                     .planner_exposed_capabilities(&skill)
                     .into_iter()
-                    .filter(|mapping| access.allows(&skill, Some(&mapping.name)))
+                    .filter(|mapping| {
+                        planner_mapping_visible(execution_policy, mapping)
+                            && access.allows(&skill, Some(&mapping.name))
+                    })
                     .map(|mapping| mapping.name.clone()),
             );
         }
@@ -383,6 +403,7 @@ pub(crate) fn planner_loadable_capability_group_members_for_task(
     let Some(registry) = state.get_skills_registry() else {
         return BTreeMap::new();
     };
+    let execution_policy = crate::task_execution_policy::effective_policy_for_task(state, task);
     let access = crate::skills::TaskToolAccess::resolve(state, Some(task));
     let mut skills = state.planner_available_skills_for_task(task);
     skills.sort();
@@ -395,7 +416,10 @@ pub(crate) fn planner_loadable_capability_group_members_for_task(
                     && registry
                         .planner_exposed_capabilities(skill)
                         .into_iter()
-                        .any(|mapping| access.allows(skill, Some(&mapping.name)))
+                        .any(|mapping| {
+                            planner_mapping_visible(execution_policy, mapping)
+                                && access.allows(skill, Some(&mapping.name))
+                        })
             })
         })
         .collect::<Vec<_>>();
@@ -450,6 +474,7 @@ fn planner_native_capability_groups_for_task_filtered(
     loaded_skills: Option<&BTreeSet<String>>,
 ) -> Vec<PlannerNativeCapabilityGroup> {
     let allowed = child_allowed_capabilities(state, task);
+    let execution_policy = crate::task_execution_policy::effective_policy_for_task(state, task);
     let access = crate::skills::TaskToolAccess::resolve(state, Some(task));
     let mut skills = state.planner_available_skills_for_task(task);
     skills.sort();
@@ -477,6 +502,7 @@ fn planner_native_capability_groups_for_task_filtered(
             .filter(|mapping| {
                 let name = mapping.name.trim();
                 !name.is_empty()
+                    && planner_mapping_visible(execution_policy, mapping)
                     && access.allows(&skill, Some(name))
                     && allowed
                         .as_ref()
@@ -758,7 +784,10 @@ fn build_capability_map_for_task_with_scope(
                 registry
                     .planner_exposed_capabilities(skill)
                     .into_iter()
-                    .filter(|mapping| access.allows(skill, Some(&mapping.name)))
+                    .filter(|mapping| {
+                        planner_mapping_visible(execution_policy, mapping)
+                            && access.allows(skill, Some(&mapping.name))
+                    })
                     .map(|mapping| mapping.name.clone()),
             );
         }

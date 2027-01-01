@@ -61,3 +61,22 @@ test("storage trends distinguish estimates and retain protected task files",asyn
   assert.deepEqual(calls,["/v1/system/storage-scan"]);
  }finally{await act(async()=>{renderer.unmount();});}
 });
+
+test("storage review warns on the first scan and compares the first older sample",async()=>{
+ globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+ const category={id:"models",bytes:4096,files:1,partial:false,protected:true};
+ const data={...inventory,categories:[category],volumes:[{role:"system",total_bytes:100e9,available_bytes:3e9}],history:[] as Array<{collected_at_ts:number;categories:typeof category[]}>};
+ const apiFetch=async()=>new Response(JSON.stringify({ok:true,data}));
+ let renderer!:ReactTestRenderer;
+ await act(async()=>{renderer=create(<StorageGovernancePanel t={english} apiFetch={apiFetch} requestScope="disk-owner"/>);});
+ try {
+  await act(async()=>{renderer.root.findAllByType("button")[0].props.onClick();});
+  assert.match(JSON.stringify(renderer.toJSON()),/Low disk space/);
+  data.volumes[0].available_bytes=50e9;
+  data.history.push({collected_at_ts:10,categories:[{...category,bytes:2048}]});
+  await act(async()=>{renderer.root.findAllByType("button")[0].props.onClick();});
+  const markup=JSON.stringify(renderer.toJSON());
+  assert.doesNotMatch(markup,/Low disk space/);
+  assert.match(markup,/"\+"/);
+ } finally {await act(async()=>renderer.unmount());}
+});

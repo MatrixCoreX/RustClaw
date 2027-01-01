@@ -5,7 +5,7 @@ import { useRequestOwner } from "../hooks/useRequestOwner";
 import type { ApiResponse } from "../types/api";
 type Translate = (zh: string, en: string) => string;
 interface Category { id: string; bytes: number; files: number; partial: boolean; protected: boolean }
-interface Inventory { categories: Category[]; collected_at_ts: number; history: Array<{ collected_at_ts: number; categories: Category[] }>; growth?: Array<{id:string;bytes_per_day:number;observation_seconds:number}>; volumes?:Array<{role:string;available_bytes:number}>; capacity_forecast?:Array<{role:string;days_to_write_guard:number|null}>; result_compaction: { compacted_rows: number; saved_logical_bytes: number; database_reusable_bytes?: number } }
+interface Inventory { categories: Category[]; collected_at_ts: number; history: Array<{ collected_at_ts: number; categories: Category[] }>; growth?: Array<{id:string;bytes_per_day:number;observation_seconds:number}>; volumes?:Array<{role:string;available_bytes:number;total_bytes?:number}>; capacity_forecast?:Array<{role:string;days_to_write_guard:number|null}>; result_compaction: { compacted_rows: number; saved_logical_bytes: number; database_reusable_bytes?: number } }
 const labels: Record<string, [string, string]> = {user_outputs:["任务文件","Task files"],validation_evidence:["验证资料","Validation evidence"],operator_verification:["操作验证资料","Operator evidence"],packages:["已安装技能包","Installed skill packages"],skill_data:["技能数据","Skill data"],logs:["日志","Logs"],models:["本地模型","Local models"],backups:["备份","Backups"],database:["任务与运行数据库","Task and runtime database"],release_backups:["升级回滚备份","Upgrade rollback backups"],release_downloads:["升级下载包","Downloaded upgrade packages"],prebuilt_packages:["发行技能包","Release skill packages"],runtime_dependencies:["运行依赖","Runtime dependencies"],runtime_binaries:["运行程序","Runtime programs"]};
 export function StorageGovernancePanel({t,apiFetch,requestScope}: { t:Translate; apiFetch:(path:string,init?:RequestInit)=>Promise<Response>;requestScope:string }) {
  const current=useRequestOwner(requestScope);
@@ -37,9 +37,16 @@ export function StorageGovernancePanel({t,apiFetch,requestScope}: { t:Translate;
   {inventory&&<>{inventory.volumes?.map(volume=>{
    const forecast=inventory.capacity_forecast?.find(value=>value.role===volume.role);
    const days=forecast?.days_to_write_guard;
-   return <p key={volume.role} className="mt-3 text-xs opacity-75">{volume.role==="system"?t("系统分区可用 ","System volume available: "):t("项目分区可用 ","Workspace volume available: ")}{formatBytes(volume.available_bytes)}{typeof days==="number"&&Number.isFinite(days)&&<span> · {days<1?t("按近期增长，可能在一天内触及写入保护线。","Recent growth could reach the write guard within one day."):t(`按近期增长，约 ${Math.ceil(days)} 天可能触及写入保护线。`,`Recent growth could reach the write guard in about ${Math.ceil(days)} days.`)}</span>}</p>;
+   const total=volume.total_bytes;
+   const free=typeof total==="number" && Number.isFinite(total) && total>0
+    && volume.available_bytes>=0 && volume.available_bytes<=total ? volume.available_bytes/total : null;
+   const low=free!==null && (free<=0.05 || volume.available_bytes<=512*1024*1024);
+   return <p key={volume.role} className="mt-3 text-xs opacity-75">{volume.role==="system"?t("系统分区可用 ","System volume available: "):t("项目分区可用 ","Workspace volume available: ")}{formatBytes(volume.available_bytes)}
+    {free!==null&&<span> · {t("剩余 ","Free ")}{(100*free).toFixed(1)}%</span>}
+    {low&&<strong role="status" className="mt-1 block">{t("可用空间较少。下载模型或更新前，请检查文件占用并预留空间。","Low disk space. Review storage and make room before downloading models or updating.")}</strong>}
+    {typeof days==="number"&&Number.isFinite(days)&&<span> · {days<1?t("按近期增长，可能在一天内触及写入保护线。","Recent growth could reach the write guard within one day."):t(`按近期增长，约 ${Math.ceil(days)} 天可能触及写入保护线。`,`Recent growth could reach the write guard in about ${Math.ceil(days)} days.`)}</span>}</p>;
   })}<div className="mt-4 divide-y divide-white/8">{inventory.categories.map(category=>{
-   const prior=inventory.history.slice(1).find(sample=>sample.collected_at_ts<inventory.collected_at_ts)?.categories.find(c=>c.id===category.id);
+   const prior=inventory.history.find(sample=>sample.collected_at_ts<inventory.collected_at_ts)?.categories.find(c=>c.id===category.id);
    const delta=prior&&!prior.partial&&!category.partial?category.bytes-prior.bytes:null;
    const growth=inventory.growth?.find(value=>value.id===category.id);
    return <div className="flex items-center justify-between gap-3 py-2 text-sm" key={category.id}><span>{labels[category.id]?t(...labels[category.id]):category.id}<span className="ml-2 text-xs opacity-50">{t("保留","Retained")}</span>{growth&&<span className="mt-1 block text-xs opacity-60">{t("近期变化约 ","Recent change: about ")}{growth.bytes_per_day<0?"−":"+"}{formatBytes(Math.abs(growth.bytes_per_day))}{t("/天","/day")}</span>}</span><span>{category.partial?t("至少 ","At least "):""}{formatBytes(category.bytes)}{delta!==null&&delta!==0&&<span className="ml-2 text-xs opacity-60">{delta>0?"+":"−"}{formatBytes(Math.abs(delta))}</span>}</span></div>;

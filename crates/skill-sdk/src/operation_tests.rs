@@ -149,3 +149,60 @@ fn recent_window_matches_full_history_and_keeps_older_active_operations() {
     assert!(store.recent_with_active(20).unwrap().0.is_none());
     assert_eq!(store.list().unwrap().len(), history.len());
 }
+
+#[test]
+fn recent_window_tracks_external_changes_and_separate_roots() {
+    let root = tempdir().unwrap();
+    let store = SkillOperationStore::new(root.path());
+    let other = SkillOperationStore::new(root.path().join("other"));
+    let mut older = store
+        .create("demo_skill", OperationAction::Install)
+        .unwrap();
+    older.created_at_unix = 1;
+    older.status = OperationStatus::Success;
+    older.stage = OperationStage::Success;
+    store.write_unlocked(&older).unwrap();
+    let mut newest = store.create("demo_skill", OperationAction::Remove).unwrap();
+    newest.status = OperationStatus::Success;
+    newest.stage = OperationStage::Success;
+    store.write_unlocked(&newest).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            store.recent_with_active(1).unwrap(),
+            (None, vec![newest.clone()])
+        );
+    }
+    let path = store.operation_path(&older.operation_id).unwrap();
+    older.status = OperationStatus::Queued;
+    older.stage = OperationStage::Queued;
+    fs::write(&path, serde_json::to_vec(&older).unwrap()).unwrap();
+    assert_eq!(
+        store.recent_with_active(1).unwrap(),
+        (Some(older.clone()), vec![newest.clone()])
+    );
+    assert_eq!(
+        store.recent_with_active(0).unwrap(),
+        (Some(older.clone()), vec![])
+    );
+    assert_eq!(store.recover_interrupted().unwrap().len(), 1);
+    assert_eq!(
+        store.recent_with_active(1).unwrap(),
+        (None, vec![newest.clone()])
+    );
+    older.created_at_unix = newest.created_at_unix + 1;
+    store.write_unlocked(&older).unwrap();
+    assert_eq!(
+        store.recent_with_active(1).unwrap(),
+        (Some(older.clone()), vec![older])
+    );
+    fs::remove_file(path).unwrap();
+    assert_eq!(
+        store.recent_with_active(1).unwrap(),
+        (None, vec![newest.clone()])
+    );
+    let isolated = other
+        .create("second_skill", OperationAction::Install)
+        .unwrap();
+    assert_eq!(other.recent_with_active(1).unwrap().0, Some(isolated));
+    assert_eq!(store.recent_with_active(1).unwrap(), (None, vec![newest]));
+}
