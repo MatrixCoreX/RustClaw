@@ -402,7 +402,7 @@ def build_subset(rows: list[CaseRow], target_cases: int) -> tuple[list[CaseRow],
     return selected, report
 
 
-def write_subset(path: Path, rows: list[CaseRow], report: dict[str, object], input_path: Path) -> None:
+def render_subset(path: Path, rows: list[CaseRow], report: dict[str, object], input_path: Path) -> str:
     lines = [
         "# Generated release-gate equivalent NL subset.",
         "# Do not edit by hand; regenerate with scripts/nl_tests/build_release_gate_subset.py.",
@@ -420,7 +420,14 @@ def write_subset(path: Path, rows: list[CaseRow], report: dict[str, object], inp
             lines.append(f"# source: {row.source}")
             current_source = row.source
         lines.append(row.line)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return "\n".join(lines) + "\n"
+
+
+def stale_outputs(outputs: dict[Path, str]) -> list[Path]:
+    return [
+        path for path, content in outputs.items()
+        if not path.is_file() or path.read_bytes() != content.encode("utf-8")
+    ]
 
 
 def run_self_test() -> int:
@@ -473,6 +480,18 @@ def run_self_test() -> int:
             if excluded_tag_hits(row, excluded_tags)
         }
         assert not unexpected, unexpected
+
+        output = Path(tmp) / "cases.txt"
+        coverage = Path(tmp) / "coverage.json"
+        outputs = {output: render_subset(output, selected, report, input_path), coverage: "{}\n"}
+        assert stale_outputs(outputs) == [output, coverage]
+        assert not output.exists() and not coverage.exists()
+        output.write_text("stale", encoding="utf-8")
+        coverage.write_text(outputs[coverage], encoding="utf-8")
+        assert stale_outputs(outputs) == [output]
+        assert output.read_text(encoding="utf-8") == "stale"
+        output.write_text(outputs[output], encoding="utf-8")
+        assert not stale_outputs(outputs)
     print("RELEASE_GATE_SUBSET_SELF_TEST_OK")
     return 0
 
@@ -512,19 +531,23 @@ def main(argv: list[str]) -> int:
         print(json.dumps({"selected_excluded_rows": selected_excluded}, ensure_ascii=False, indent=2), file=sys.stderr)
         return 1
 
-    old_output = args.output.read_text(encoding="utf-8") if args.output.exists() else None
-    old_report = args.report.read_text(encoding="utf-8") if args.report.exists() else None
-    write_subset(args.output, selected, report, args.input)
-    args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-    changed = False
-    if old_output is not None and old_output != args.output.read_text(encoding="utf-8"):
-        changed = True
-    if old_report is not None and old_report != args.report.read_text(encoding="utf-8"):
-        changed = True
-    if args.check and changed:
-        print("release gate subset is out of date; rerun build_release_gate_subset.py", file=sys.stderr)
-        return 1
+    outputs = {
+        args.output: render_subset(args.output, selected, report, args.input),
+        args.report: json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+    }
+    if args.check:
+        stale = stale_outputs(outputs)
+        if stale:
+            print(
+                "release gate subset missing or out of date: "
+                + ", ".join(str(path) for path in stale)
+                + "; rerun build_release_gate_subset.py",
+                file=sys.stderr,
+            )
+            return 1
+    else:
+        for path, content in outputs.items():
+            path.write_text(content, encoding="utf-8")
 
     print(
         "RELEASE_GATE_SUBSET_OK "

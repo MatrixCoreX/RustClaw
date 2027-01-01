@@ -6,7 +6,12 @@ name: NL release case contracts
     branches: ["ci/nl-cases-*"]
   pull_request:
     paths:
-      - scripts/nl_tests/cases/nl_cases_release_tier*.txt
+      - scripts/nl_tests/cases/**
+      - scripts/nl_tests/build_*subset.py
+      - scripts/nl_tests/build_client_like_case_aggregate.py
+      - scripts/nl_tests/run_contract_matrix_offline_suite.sh
+      - scripts/nl_tests/generate_contract_matrix_cases.py
+      - configs/skills_registry.toml
       - scripts/nl_tests/manual_*assertions*.py
       - scripts/nl_tests/release_case_contract_tests.py
       - scripts/nl_tests/case_submission_policy_tests.sh
@@ -38,10 +43,13 @@ jobs:
           python3 scripts/nl_tests/manual_workspace_assertions_tests.py
           python3 scripts/nl_tests/manual_loader_contract_tests.py
           bash scripts/nl_tests/case_submission_policy_tests.sh
-          python3 scripts/nl_tests/build_client_like_case_aggregate.py --check
           python3 scripts/nl_tests/print_llm_raw_trace.py --self-test
           python3 scripts/nl_tests/check_llm_raw_trace_runner_contract.py --self-test
           python3 scripts/nl_tests/check_llm_raw_trace_runner_contract.py
+      - name: Verify offline contract matrix and generated coverage without rewriting fixtures
+        run: |
+          bash scripts/nl_tests/run_contract_matrix_offline_suite.sh --count 100
+          git diff --exit-code -- scripts/nl_tests/cases
       - name: Check planner metadata and policy consistency
         run: |
           python3 scripts/check_child_task_graph_contracts.py --self-test

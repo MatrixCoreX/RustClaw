@@ -65,7 +65,10 @@ python3 -m py_compile \
 bash -n "${ROOT_DIR}/scripts/nl_tests/run_contract_provider_ab_suite.sh"
 
 echo "Checking provider A/B missing-key preflight"
-PROVIDER_PREFLIGHT_DIR="$(mktemp -d)"
+scratch="$(mktemp -d)"
+trap 'rm -rf -- "$scratch"' EXIT
+PROVIDER_PREFLIGHT_DIR="$scratch/preflight"
+mkdir "$PROVIDER_PREFLIGHT_DIR"
 printf '{"case_id":"provider-key-preflight","prompt":"provider key preflight"}\n' > "${PROVIDER_PREFLIGHT_DIR}/cases.jsonl"
 env -u OPENAI_API_KEY \
   bash "${ROOT_DIR}/scripts/nl_tests/run_contract_provider_ab_suite.sh" \
@@ -181,23 +184,23 @@ python3 "${ROOT_DIR}/scripts/nl_tests/generate_contract_matrix_cases.py" \
   --count "${CASE_COUNT}" \
   --check \
   --report \
-  > /tmp/agent-runtime-contract-matrix-cases.jsonl
+  > "$scratch/agent-runtime-contract-matrix-cases.jsonl"
 
 echo "Generating external skill admission contract cases"
 python3 "${ROOT_DIR}/scripts/nl_tests/generate_contract_matrix_cases.py" \
   --external-admission-cases \
   --check \
   --report \
-  > /tmp/agent-runtime-external-admission-cases.jsonl
+  > "$scratch/agent-runtime-external-admission-cases.jsonl"
 
 echo "Generating deterministic contract matrix live NL rows"
 python3 "${ROOT_DIR}/scripts/nl_tests/generate_contract_matrix_cases.py" \
   --count "${CASE_COUNT}" \
   --check \
   --nl \
-  --expectations /tmp/agent-runtime-contract-matrix-nl.expectations.jsonl \
+  --expectations "$scratch/agent-runtime-contract-matrix-nl.expectations.jsonl" \
   --report \
-  > /tmp/agent-runtime-contract-matrix-nl.jsonl
+  > "$scratch/agent-runtime-contract-matrix-nl.jsonl"
 
 echo "Generating multilingual contract matrix live NL rows"
 python3 "${ROOT_DIR}/scripts/nl_tests/generate_contract_matrix_cases.py" \
@@ -205,9 +208,9 @@ python3 "${ROOT_DIR}/scripts/nl_tests/generate_contract_matrix_cases.py" \
   --check \
   --nl \
   --multilingual-variants \
-  --expectations /tmp/agent-runtime-contract-matrix-nl-multilingual.expectations.jsonl \
+  --expectations "$scratch/agent-runtime-contract-matrix-nl-multilingual.expectations.jsonl" \
   --report \
-  > /tmp/agent-runtime-contract-matrix-nl-multilingual.jsonl
+  > "$scratch/agent-runtime-contract-matrix-nl-multilingual.jsonl"
 
 fixtures=(
   observed_finalizer_scalar
@@ -314,14 +317,15 @@ PY
 echo "Extracting minimal replay reproduction fixture"
 python3 "${ROOT_DIR}/scripts/nl_tests/extract_client_like_replay.py" \
   "${ROOT_DIR}/scripts/nl_tests/fixtures/client_like_runs/contract_rejection_attribution" \
-  --case-jsonl /tmp/agent-runtime-contract-replay.jsonl \
-  --expectations /tmp/agent-runtime-contract-replay.expectations.jsonl \
-  --min-repro /tmp/agent-runtime-contract-replay.min-repro.jsonl
-python3 - <<'PY'
+  --case-jsonl "$scratch/agent-runtime-contract-replay.jsonl" \
+  --expectations "$scratch/agent-runtime-contract-replay.expectations.jsonl" \
+  --min-repro "$scratch/agent-runtime-contract-replay.min-repro.jsonl"
+python3 - "$scratch/agent-runtime-contract-replay.min-repro.jsonl" <<'PY'
 import json
+import sys
 from pathlib import Path
 
-path = Path("/tmp/agent-runtime-contract-replay.min-repro.jsonl")
+path = Path(sys.argv[1])
 rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 assert len(rows) == 1, f"expected one min-repro row, got {len(rows)}"
 row = rows[0]

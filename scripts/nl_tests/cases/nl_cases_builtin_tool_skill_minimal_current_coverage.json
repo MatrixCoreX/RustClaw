@@ -1,5 +1,5 @@
 {
-  "core_skill_count": 49,
+  "core_skill_count": 51,
   "covered_categories": [
     "behavior:archive_roundtrip",
     "behavior:async_cancel",
@@ -58,9 +58,11 @@
     "skill:subagent",
     "skill:system_basic",
     "skill:task_control",
+    "skill:task_files",
     "skill:task_plan",
     "skill:transform",
     "skill:video_generate",
+    "skill:video_transcribe",
     "skill:web_search_extract",
     "skill:workspace_patch",
     "skill:write_file"
@@ -69,7 +71,7 @@
   "minimum_proven": true,
   "missing_categories": [],
   "registry": "configs/skills_registry.toml",
-  "required_category_count": 63,
+  "required_category_count": 65,
   "schema_version": 1,
   "selected_cases": [
     "b100_002_fs_list_docs_en",
@@ -100,9 +102,8 @@
     "b100_079_extension_assess_gap_zh",
     "b100_089_image_vision_local_zh",
     "b100_091_image_live_poll_en",
-    "b100_092_image_cancel_live_en",
     "b100_093_image_edit_live_zh",
-    "b100_094_audio_transcribe_live_en",
+    "b100_097_audio_cancel_live_en",
     "b100_099_video_live_poll_en",
     "b100_100_music_generate_live_en",
     "b100_101_code_index_definition_en",
@@ -112,11 +113,13 @@
     "b100_105_workspace_patch_live_zh",
     "b100_106_kb_cancel_cleanup_en",
     "b100_107_archive_safe_roundtrip_zh",
-    "b100_108_nni_status_zh"
+    "b100_108_nni_status_zh",
+    "b100_109_delivered_file_search_zh",
+    "b100_110_video_speech_en"
   ],
   "selected_non_x_dry_run_count": 0,
-  "selected_row_count": 41,
+  "selected_row_count": 42,
   "selection_algorithm": "exact_minimum_cardinality_set_cover",
   "source": "scripts/nl_tests/cases/nl_cases_basic_skill_100_coverage_20260629.txt",
-  "source_sha256": "bc11ce2bef162cd2214869bf344cf1012ed6963cfc166a9c37dfbe6a3d069805"
+  "source_sha256": "7f0c6cee69b56b3e9f856db3a37a3d927b46248b19d1ca310da7693fcd134897"
 }
