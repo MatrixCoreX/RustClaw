@@ -517,6 +517,9 @@ echo "AGENT_PARITY_GATE_STEP optional_skill_nl_cases"
 python3 "${SCRIPT_DIR}/check_optional_skill_cases.py" \
   > "${OUT_DIR}/optional_skill_nl_cases.txt"
 
+echo "AGENT_PARITY_GATE_STEP documentation"
+python3 "${ROOT_DIR}/scripts/check_documentation.py" > "${OUT_DIR}/documentation.txt"
+
 echo "AGENT_PARITY_GATE_STEP agent_parity_gate_inventory_contracts"
 {
   python3 "${ROOT_DIR}/scripts/check_agent_parity_gate_inventory.py" --self-test

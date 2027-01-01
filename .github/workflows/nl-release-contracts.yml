@@ -6,6 +6,10 @@ name: NL release case contracts
     branches: ["ci/nl-cases-*"]
   pull_request:
     paths:
+      - scripts/check_documentation.py
+      - scripts/check_agent_parity_gate_inventory.py
+      - scripts/nl_tests/run_agent_parity_gate.sh
+      - scripts/nl_tests/requirements.txt
       - scripts/nl_tests/cases/**
       - scripts/nl_tests/build_*subset.py
       - scripts/nl_tests/build_client_like_case_aggregate.py
@@ -52,6 +56,9 @@ jobs:
           git diff --exit-code -- scripts/nl_tests/cases
       - name: Check planner metadata and policy consistency
         run: |
+          python3 scripts/check_agent_parity_gate_inventory.py --self-test
+          python3 scripts/check_agent_parity_gate_inventory.py
+          python3 scripts/check_documentation.py
           python3 scripts/check_child_task_graph_contracts.py --self-test
           python3 scripts/check_child_task_graph_contracts.py
           python3 scripts/check_skill_prompts.py
