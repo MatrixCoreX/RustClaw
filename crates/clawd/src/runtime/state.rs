@@ -154,6 +154,9 @@ impl PromptTemplateCache {
 
 #[derive(Default)]
 pub(crate) struct SkillViewsBinding {
+    // Only the extracted display list is retained, never the configuration.
+    pub(crate) catalog_uninstalled: Mutex<Option<([u8; 32], std::collections::BTreeSet<String>)>>,
+    pub(crate) source_catalog: skill_sdk::source_catalog::SourceCatalog,
     // Only the verified path binding is reused. Catalog reads still check the
     // current generation and the installation state on each request.
     pub(crate) catalog_reader: Option<crate::skill_admission::CatalogReader>,

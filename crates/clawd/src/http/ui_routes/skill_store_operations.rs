@@ -832,13 +832,29 @@ async fn get_skill_store_operation(
     headers: HeaderMap,
     AxumPath(operation_id): AxumPath<String>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    if let Err(response) = require_ui_identity(&state, &headers) {
+    tokio::task::spawn_blocking(move || read_skill_store_operation(&state, &headers, &operation_id))
+        .await
+        .unwrap_or_else(|error| {
+            skill_store_error_response(SkillStoreOperationError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                SkillStoreErrorCode::OperationStateFailed,
+                error.to_string(),
+            ))
+        })
+}
+
+fn read_skill_store_operation(
+    state: &AppState,
+    headers: &HeaderMap,
+    operation_id: &str,
+) -> (StatusCode, Json<ApiResponse<Value>>) {
+    if let Err(response) = require_ui_identity(state, headers) {
         return response;
     }
-    if let Err(error) = initialize_skill_store_operations(&state) {
+    if let Err(error) = initialize_skill_store_operations(state) {
         return skill_store_error_response(error);
     }
-    match skill_store_operation_store(&state).get(&operation_id) {
+    match skill_store_operation_store(state).get(operation_id) {
         Ok(operation) => (
             StatusCode::OK,
             Json(ApiResponse {

@@ -208,7 +208,34 @@ async fn get_skill_store_dependency_status(
     )
 }
 
+fn catalog_uninstalled(
+    state: &AppState,
+    view: &crate::SkillViewsSnapshot,
+) -> anyhow::Result<BTreeSet<String>> {
+    use sha2::{Digest, Sha256};
+    let raw = std::fs::read_to_string(active_runtime_config_path(state))?;
+    let digest: [u8; 32] = Sha256::digest(raw.as_bytes()).into();
+    let cache = &view.binding.catalog_uninstalled;
+    if let Ok(guard) = cache.lock() {
+        if let Some((previous, names)) = guard.as_ref() {
+            if *previous == digest {
+                return Ok(names.clone());
+            }
+        }
+    }
+    let config = toml::from_str::<toml::Value>(&raw)?;
+    let names = uninstalled_in_view(&config, view);
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((digest, names.clone()));
+    }
+    Ok(names)
+}
+
 fn collect_uninstalled_skills(value: &toml::Value, state: &AppState) -> BTreeSet<String> {
+    uninstalled_in_view(value, &state.get_skill_views_snapshot())
+}
+
+fn uninstalled_in_view(value: &toml::Value, view: &crate::SkillViewsSnapshot) -> BTreeSet<String> {
     let configured = value
         .get("skills")
         .and_then(|skills| skills.get("uninstalled_skills"))
@@ -219,11 +246,13 @@ fn collect_uninstalled_skills(value: &toml::Value, state: &AppState) -> BTreeSet
             .filter_map(toml::Value::as_str)
             .map(str::trim)
             .filter(|name| !name.is_empty())
-            .map(|name| state.resolve_canonical_skill_name(name))
+            .map(|name| view.registry.as_ref()
+                .and_then(|registry| registry.resolve_canonical(name))
+                .unwrap_or_else(|| crate::canonical_skill_name(name))
+                .to_owned())
             .collect();
     }
-    state
-        .get_skills_registry()
+    view.registry.as_ref()
         .map(|registry| registry.on_demand_names().into_iter().collect())
         .unwrap_or_default()
 }
@@ -950,8 +979,9 @@ fn read_skill_store_catalog(
     if let Err(error) = initialize_skill_store_operations(&state) {
         return skill_store_error_response(error);
     }
-    let parsed = match read_skill_config_file(&state) {
-        Ok((_, parsed)) => parsed,
+    let view = state.get_skill_views_snapshot();
+    let mut uninstalled = match catalog_uninstalled(&state, &view) {
+        Ok(names) => names,
         Err(error) => {
             return skill_store_error_response(SkillStoreOperationError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -960,8 +990,6 @@ fn read_skill_store_catalog(
             ));
         }
     };
-    let mut uninstalled = collect_uninstalled_skills(&parsed, &state);
-    let view = state.get_skill_views_snapshot();
     let admission_snapshot = match &view.binding.catalog_reader {
         Some(reader) => reader.snapshot().ok(),
         None => admission_service(&state).ok().and_then(|service| service.catalog_snapshot().ok()),
@@ -1073,7 +1101,9 @@ fn read_skill_store_catalog(
                 .transpose()
                 .ok()
                 .flatten();
-            let manifest = skill_store_manifest_metadata(&state, registry, &name);
+            let manifest = registry.package_manifest_path(&name).and_then(|path| {
+                view.binding.source_catalog.metadata(&state.skill_rt.workspace_root.join(path)).ok()
+            });
             Some(json!({
                 "name": name,
                 "description": entry.description,
@@ -1099,8 +1129,8 @@ fn read_skill_store_catalog(
                     .and_then(|snapshot| snapshot.state(&name))
                     .and_then(|state| serde_json::to_value(state).ok()),
                 "install_mode": entry.install_mode,
-                "build_adapter": manifest.as_ref().map(|value| value.build.adapter.as_token()),
-                "build_network_policy": manifest.as_ref().map(|value| match value.build.network {
+                "build_adapter": manifest.as_ref().map(|value| value.adapter.as_token()),
+                "build_network_policy": manifest.as_ref().map(|value| match value.network {
                     skill_sdk::BuildNetworkPolicy::Deny => "deny",
                     skill_sdk::BuildNetworkPolicy::ApprovalRequired => "approval_required",
                 }),

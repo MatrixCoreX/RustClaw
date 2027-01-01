@@ -218,6 +218,8 @@ pub(crate) fn assemble_skill_views_snapshot(
         registry: views.registry,
         skills_list: Arc::new(views.execution_skills),
         binding: SkillViewsBinding {
+            catalog_uninstalled: Default::default(),
+            source_catalog: Default::default(),
             catalog_reader: crate::skill_admission::CatalogReader::from_config(workspace_root, config).ok(),
             registry_generation: overlay.generation,
             registry_generation_digest,

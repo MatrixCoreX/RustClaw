@@ -1,4 +1,5 @@
 use crate::AppState;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use rusqlite::OptionalExtension;
 #[cfg(not(target_os = "linux"))]
 use std::process::Command as StdCommand;
@@ -19,7 +20,27 @@ pub(crate) struct DaemonProcessSnapshot {
     processes: Option<Vec<ProcessSnapshot>>,
 }
 
+// Coalesce only overlapping scans. No identities, task counts or channel data
+// are shared. A completed scan is never held for the next polling interval.
+type ProcessScan = OnceLock<Arc<DaemonProcessSnapshot>>;
+static IN_FLIGHT_SCAN: Mutex<Weak<ProcessScan>> = Mutex::new(Weak::new());
+
+fn join_scan(slot: &Mutex<Weak<ProcessScan>>) -> Arc<ProcessScan> {
+    let mut guard = slot.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some(scan) = guard.upgrade().filter(|scan| scan.get().is_none()) {
+        return scan;
+    }
+    let scan = Arc::new(OnceLock::new());
+    *guard = Arc::downgrade(&scan);
+    scan
+}
+
 impl DaemonProcessSnapshot {
+    pub(crate) fn capture_shared() -> Arc<Self> {
+        let scan = join_scan(&IN_FLIGHT_SCAN);
+        Arc::clone(scan.get_or_init(|| Arc::new(Self::capture())))
+    }
+
     pub(crate) fn capture() -> Self {
         Self {
             processes: process_snapshots().ok(),

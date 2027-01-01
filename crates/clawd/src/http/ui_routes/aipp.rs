@@ -186,8 +186,10 @@ fn active_aipp_package_in_view(
         else {
             return Ok(None);
         };
-        let manifest = skill_sdk::PackageManifest::load(&manifest_path)
-            .map_err(|_| "aipp_manifest_invalid".to_string())?;
+        let Some(manifest) = view.binding.source_catalog.aipp_manifest(&manifest_path)
+            .map_err(|_| "aipp_manifest_invalid".to_string())? else {
+            return Ok(None);
+        };
         let package_root = if manifest.aipp.as_ref().is_some_and(|aipp| aipp.data_contract == TRANSCRIPT_CONTRACT) {
             let verified = skill_sdk::InstallReceiptStore::new(skill_package_root(state))
                 .verified_current_metadata(skill_name)

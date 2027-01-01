@@ -25,7 +25,8 @@ function configuration(switches: Record<string, boolean> = {}): SkillsConfigResp
   };
 }
 
-async function harness(initial = configuration(), load = true) {
+async function harness(initial = configuration(), load = true,
+  store?: (path: string, init?: RequestInit) => Promise<Response>) {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   let current!: ReturnType<typeof useSkillsRuntime>;
   let server = initial;
@@ -34,6 +35,7 @@ async function harness(initial = configuration(), load = true) {
   let saveOverride: { data: unknown } | null = null;
   const posts: Array<Record<string, unknown>> = [];
   const apiFetch = async (path: string, init?: RequestInit) => {
+    if (store && path.startsWith("/v1/skills/store")) return store(path, init);
     if (path === "/v1/skills/config") {
       if (init?.method === "POST") {
         const request = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -201,4 +203,95 @@ test("malformed configuration reads do not replace an established baseline or pe
     assert.equal(h.current.hasUnsavedSkillSwitchChanges, true);
     assert.equal(h.current.skillsConfigLoading, false);
   } finally { await h.dispose(); }
+});
+
+function catalogResponse(data: unknown) {
+  return new Response(JSON.stringify({ ok: true, data }));
+}
+
+test("superseded catalog responses never replace the latest search", async () => {
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  let oldSignal: AbortSignal | null | undefined;
+  let count = 0;
+  const h = await harness(configuration(), false, async (path, init) => {
+    count++;
+    const query = new URLSearchParams(path.split("?")[1]).get("q");
+    if (query === "old") {
+      oldSignal = init?.signal;
+      await blocked;
+    }
+    return catalogResponse({ items: [], query });
+  });
+  try {
+    await act(async () => {
+      const old = h.current.fetchSkillStore(true, 1, "old");
+      const latest = h.current.fetchSkillStore(true, 1, "latest");
+      const duplicate = h.current.fetchSkillStore(true, 1, "latest");
+      release();
+      await Promise.all([latest, old, duplicate]);
+    });
+    assert.equal(oldSignal?.aborted, true);
+    assert.equal(count, 2);
+    assert.equal(h.current.skillStoreData?.query, "latest");
+  } finally { release(); await h.dispose(); }
+});
+
+test("catalog polls one operation without overlapping and refreshes on completion", async () => {
+  let tick!: () => void;
+  const page = Object.assign(new EventTarget(), { visibilityState: "hidden", documentElement: { lang: "en" } });
+  const prior = ["window", "document"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  Object.defineProperty(globalThis, "document", { configurable: true, value: page });
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {
+    setInterval(fn: () => void) { tick = fn; return 1; }, clearInterval() {},
+  } });
+  let lists = 0;
+  let polls = 0;
+  let finish = false;
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  const op = { operation_id: "op-1", skill_name: "fixture", action: "install" };
+  const h = await harness(configuration(), false, async (path) => {
+    if (path === "/v1/skills/store/operations/op-1") {
+      polls++;
+      await blocked;
+      return catalogResponse({ operation: { ...op, status: finish ? "success" : "running" } });
+    }
+    lists++;
+    return catalogResponse({
+      items: [{ name: op.skill_name, installed: finish }],
+      active_operation: finish ? null : { ...op, status: "queued" },
+      recent_operations: finish ? [{ ...op, status: "success" }] : [],
+    });
+  });
+  try {
+    await act(async () => { await h.current.fetchSkillStore(true); });
+    tick();
+    assert.equal(polls, 0);
+    page.visibilityState = "visible";
+    await act(async () => {
+      tick(); tick(); page.dispatchEvent(new Event("visibilitychange"));
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.equal(polls, 1);
+    assert.equal(lists, 1);
+    assert.equal(h.current.skillStoreData?.active_operation?.status, "running");
+    finish = true;
+    await act(async () => {
+      tick();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.equal(polls, 2);
+    assert.equal(lists, 2);
+    assert.equal(h.current.skillStoreData?.active_operation, null);
+    assert.equal(h.current.skillStoreData?.items[0]?.installed, true);
+  } finally {
+    release();
+    await h.dispose();
+    for (const [key, descriptor] of prior) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
 });

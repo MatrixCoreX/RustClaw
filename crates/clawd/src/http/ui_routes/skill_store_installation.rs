@@ -345,15 +345,6 @@ fn precompiled_skill_package_root_for(
     }
 }
 
-fn skill_store_manifest_metadata(
-    state: &AppState,
-    registry: &claw_core::skill_registry::SkillsRegistry,
-    skill_name: &str,
-) -> Option<skill_sdk::PackageManifest> {
-    let relative = registry.package_manifest_path(skill_name)?;
-    skill_sdk::PackageManifest::load(&state.skill_rt.workspace_root.join(relative)).ok()
-}
-
 fn skill_store_install_spec(
     state: &AppState,
     skill_name: &str,

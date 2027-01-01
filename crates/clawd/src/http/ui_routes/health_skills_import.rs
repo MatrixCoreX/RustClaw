@@ -37,7 +37,7 @@ struct HealthReadSnapshot {
     queue_length: usize,
     running_length: usize,
     running_oldest_age_seconds: u64,
-    processes: crate::system_health::DaemonProcessSnapshot,
+    processes: std::sync::Arc<crate::system_health::DaemonProcessSnapshot>,
     user_count: usize,
     bound_channel_count: usize,
     bound_channels: Vec<String>,
@@ -70,7 +70,7 @@ fn read_health_snapshot(
         oldest_running_task_age_seconds_for_user(state, identity.user_id)
     }
     .unwrap_or(0);
-    let processes = crate::system_health::DaemonProcessSnapshot::capture();
+    let processes = crate::system_health::DaemonProcessSnapshot::capture_shared();
     let (user_count, bound_channel_count, bound_channels) =
         auth_user_summary_counts(state).unwrap_or_default();
     let telegram_configured_bot_names = state

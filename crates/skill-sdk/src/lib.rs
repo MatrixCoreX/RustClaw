@@ -18,6 +18,7 @@ mod process;
 mod process_invocation;
 pub mod progress;
 pub mod protocol;
+pub mod source_catalog;
 pub mod receipt;
 mod regular_file;
 pub mod runtime;

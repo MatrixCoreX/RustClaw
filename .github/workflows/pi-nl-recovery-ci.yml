@@ -97,6 +97,7 @@ jobs:
           bash component_start/common_tests.sh
       - name: Test real verification handoff, persistence and revoked authority
         run: |
+          cargo test --locked -p agent-skill-sdk --lib source_catalog_tracks_
           cargo test --locked -p task-control-skill provider_failure_preview_
           cargo test --locked -p clawd --bin clawd -- --list > "$RUNNER_TEMP/tests.txt"
           for suite in 'skill_store_catalog_' 'skill_reload_tests::' 'system_health::tests::' 'aipp_catalog_' 'aipp_disabled_captured_view_' 'aipp_bundle_binding_removal_' 'skills_config_uses_catalog_snapshot_' 'template_projection::tests::' 'context_sections::tests::' 'task_native_tools_check_' 'session_list_' 'active_task_page_limits_rows_before_result_projection' 'providers::client::tests::' 'direct_streaming_keeps_text_native_output_and_usage' 'capability_catalog::tests::' 'capability_discovery::tests::' 'planner_skill_context::tests::' 'source_scope::tests::' 'claim_next_task_' 'restrictive_input_only_adopts_a_verified_read_only_target' 'client_task::tests::' 'structured_listing_journal' 'step_output_excerpt_' 'verifier::permission_tests::' 'task_execution_policy::tests::'; do
@@ -126,7 +127,7 @@ jobs:
         run: |
           npm ci --ignore-scripts --prefix UI
           npm run lint --prefix UI
-          (cd UI && node --import tsx --import ./test/product-identity-setup.ts --test src/lib/chat-submission.test.ts src/hooks/useChatRuntime.conversation-input.test.ts src/lib/chat-page.test.tsx)
+          (cd UI && node --import tsx --import ./test/product-identity-setup.ts --test src/lib/chat-submission.test.ts src/hooks/useChatRuntime.conversation-input.test.ts src/lib/chat-page.test.tsx src/hooks/useSkillsRuntime.test.ts src/hooks/useSkillSwitchOwnership.test.ts)
           bash scripts/product_identity_tests.sh --with-ui
       - name: Build exact verified workstation component
         if: runner.os == 'Linux'

@@ -1729,3 +1729,22 @@ async fn skill_store_catalog_does_not_stall_other_requests_waiting_for_auth() {
     assert_eq!(data["data"]["items"].as_array().unwrap().len(), 2);
     let _ = std::fs::remove_dir_all(workspace);
 }
+
+#[test]
+fn skill_store_catalog_only_reuses_matching_config_bytes() {
+    let (state, workspace) = isolated_skill_store_state();
+    let view = state.get_skill_views_snapshot();
+    let path = workspace.join("configs/config.toml");
+    for name in ["alpha", "bravo"] {
+        std::fs::write(&path, format!("[skills]\nuninstalled_skills=['{name}']\n")).unwrap();
+        for _ in 0..2 {
+            let actual = super::catalog_uninstalled(&state, &view).unwrap();
+            assert_eq!(actual, BTreeSet::from([name.to_string()]));
+        }
+    }
+    std::fs::write(&path, "[invalid").unwrap();
+    assert!(super::catalog_uninstalled(&state, &view).is_err());
+    std::fs::remove_file(&path).unwrap();
+    assert!(super::catalog_uninstalled(&state, &view).is_err());
+    let _ = std::fs::remove_dir_all(workspace);
+}

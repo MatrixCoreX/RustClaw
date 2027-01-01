@@ -46,6 +46,7 @@ export function useSkillsRuntime({ apiFetch, t, requestScope }: UseSkillsRuntime
     draft: new SkillSwitchDraft(), configReads: new PageRequestLifecycle(), metadataReads: new PageRequestLifecycle(),
     policyReads: new PageRequestLifecycle(), policyWriting: false,
     saving: false, storeFetch: null as Promise<void> | null, storeFetchedAt: 0, storePage: 1, storeQuery: "",
+    storeController: null as AbortController | null,
     previousOperation: null as SkillStoreResponse["active_operation"],
   }), [isCurrent]);
   const [skillsData, setSkillsData] = useState<SkillsResponse | null>(null);
@@ -82,6 +83,7 @@ export function useSkillsRuntime({ apiFetch, t, requestScope }: UseSkillsRuntime
     setRecentImportedSkillName(null); setLocalImportPickerOpen(false); setSkillPolicyReviews([]);
     if (folderImportInputRef.current) folderImportInputRef.current.value = "";
     if (fileImportInputRef.current) fileImportInputRef.current.value = "";
+    return () => { owner.storeController?.abort(); };
   }, [owner]);
 
   const publishSwitchDraft = () => {
@@ -143,12 +145,14 @@ export function useSkillsRuntime({ apiFetch, t, requestScope }: UseSkillsRuntime
     owner.storeQuery = normalizedQuery;
     const freshEnough = Date.now() - owner.storeFetchedAt < 3_000;
     if (!force && !browsingChanged && freshEnough) return Promise.resolve();
-    if (owner.storeFetch) {
-      const activeRequest = owner.storeFetch;
-      return browsingChanged
-        ? activeRequest.then(() => fetchSkillStore(true, normalizedPage, normalizedQuery))
-        : activeRequest;
-    }
+    if (owner.storeFetch && !browsingChanged) return owner.storeFetch;
+    // A superseded search must not publish its result, even for transports
+    // that complete after abort. Identical in-flight requests still join.
+    owner.storeController?.abort();
+    const controller = new AbortController();
+    owner.storeController = controller;
+    owner.storeFetchedAt = 0;
+    const ownsRead = () => isCurrent() && !controller.signal.aborted;
     const request = (async () => {
       setSkillStoreLoading(true);
       setSkillStoreError(null);
@@ -158,9 +162,9 @@ export function useSkillsRuntime({ apiFetch, t, requestScope }: UseSkillsRuntime
           page_size: "24",
         });
         if (normalizedQuery) params.set("q", normalizedQuery);
-        const res = await apiFetch(`/v1/skills/store?${params.toString()}`);
+        const res = await apiFetch(`/v1/skills/store?${params.toString()}`, { signal: controller.signal });
         const body = (await res.json()) as ApiResponse<SkillStoreResponse>;
-        if (!isCurrent()) return;
+        if (!ownsRead()) return;
         if (!res.ok || !body.ok || !body.data) {
           throw new Error(skillStoreErrorMessage(body.error, t));
         }
@@ -211,15 +215,14 @@ export function useSkillsRuntime({ apiFetch, t, requestScope }: UseSkillsRuntime
                   ),
             );
           }
-          await fetchSkillsConfig();
-          await fetchSkills();
+          await Promise.all([fetchSkillsConfig(), fetchSkills()]);
         }
       } catch (err) {
-        if (!isCurrent()) return;
+        if (!ownsRead()) return;
         const message = formatUiError(err, t, "Skill Store 暂时无法读取。", "Skill Store is temporarily unavailable.");
         setSkillStoreError(message);
       } finally {
-        if (isCurrent()) setSkillStoreLoading(false);
+        if (ownsRead()) setSkillStoreLoading(false);
       }
     })();
     owner.storeFetch = request;
@@ -335,28 +338,56 @@ export function useSkillsRuntime({ apiFetch, t, requestScope }: UseSkillsRuntime
   useEffect(() => {
     const activeOperation = skillStoreData?.active_operation;
     if (!isCurrent() || !activeOperation) return;
-    const refreshWhenVisible = () => {
-      if (document.visibilityState === "visible") void fetchSkillStore(true);
+    const controller = new AbortController();
+    const id = activeOperation.operation_id;
+    let inFlight = false;
+    const refreshWhenVisible = async () => {
+      if (!isCurrent() || inFlight || owner.storeFetch || document.visibilityState !== "visible") return;
+      const previousRead = owner.storeController;
+      const ownsPoll = () => isCurrent() && !controller.signal.aborted &&
+        owner.storeController === previousRead && owner.previousOperation?.operation_id === id;
+      if (!ownsPoll()) return;
+      inFlight = true;
+      try {
+        const res = await apiFetch(`/v1/skills/store/operations/${encodeURIComponent(id)}`, {
+          signal: controller.signal, cache: "no-store",
+        });
+        if (!ownsPoll()) return;
+        if (res.status === 404) {
+          await fetchSkillStore(true);
+          return;
+        }
+        const body = await res.json() as ApiResponse<SkillStoreOperationResponse>;
+        if (!ownsPoll()) return;
+        const operation = body.data?.operation;
+        if (!res.ok || !body.ok || !operation || operation.operation_id !== id) {
+          throw new Error(skillStoreErrorMessage(body.error, t));
+        }
+        if (operation.status !== "queued" && operation.status !== "running") {
+          // Only the authoritative catalog can confirm installation or removal.
+          await fetchSkillStore(true);
+          return;
+        }
+        owner.previousOperation = operation;
+        setSkillStoreError(null);
+        setSkillStoreData((current) => current?.active_operation?.operation_id === id
+          ? { ...current, active_operation: operation } : current);
+      } catch (err) {
+        if (ownsPoll()) setSkillStoreError(formatUiError(err, t, "暂时无法获取技能操作进度。", "Skill progress is temporarily unavailable."));
+      } finally {
+        inFlight = false;
+      }
     };
-    const timer = window.setInterval(() => {
-      refreshWhenVisible();
-    }, 1_500);
+    const timer = window.setInterval(() => { void refreshWhenVisible(); }, 1_500);
     document.addEventListener("visibilitychange", refreshWhenVisible);
     return () => {
+      controller.abort();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
     // The operation identity is the server-owned polling boundary.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    isCurrent,
-    skillStoreData?.active_operation?.operation_id,
-    skillStoreData?.active_operation?.status,
-    skillStoreData?.active_operation?.stage,
-    skillStoreData?.active_operation?.action,
-    skillStoreData?.active_operation?.skill_name,
-    skillStoreData?.active_operation?.heartbeat_at_unix,
-  ]);
+  }, [isCurrent, owner, skillStoreData?.active_operation?.operation_id]);
 
   const saveSkillSwitches = async (restartSystem?: RestartSystem) => {
     if (!isCurrent() || owner.saving) return;
@@ -646,6 +677,10 @@ export function useSkillsRuntime({ apiFetch, t, requestScope }: UseSkillsRuntime
         throw new Error(skillStoreErrorMessage(body.error, t));
       }
       const operation = body.data.operation;
+      // A list read begun before the mutation was accepted cannot acknowledge it.
+      owner.storeController?.abort();
+      owner.storeFetch = null;
+      owner.storeFetchedAt = 0;
       owner.previousOperation = operation;
       setSkillStoreData((current) =>
         current ? { ...current, active_operation: operation } : current,
@@ -655,7 +690,10 @@ export function useSkillsRuntime({ apiFetch, t, requestScope }: UseSkillsRuntime
           ? t(`${skillName} 已进入安装队列。`, `${skillName} was added to the install queue.`)
           : t(`${skillName} 已进入删除队列。`, `${skillName} was added to the removal queue.`),
       );
-      await fetchSkillStore(true);
+      setSkillStoreLoading(false);
+      if (!skillStoreData || (operation.status !== "queued" && operation.status !== "running")) {
+        await fetchSkillStore(true);
+      }
     } catch (err) {
       if (!isCurrent()) return;
       const message = formatUiError(err, t, "技能操作未完成，请稍后重试。", "The skill operation did not complete. Try again shortly.");

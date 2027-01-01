@@ -227,3 +227,19 @@ fn linux_health_cmdline_keeps_boundaries_quotes_and_lossy_utf8() {
         assert_eq!(super::linux_cmdline(raw), original);
     }
 }
+
+#[test]
+fn health_only_shares_overlapping_process_scans() {
+    use std::sync::{Arc, Mutex, Weak};
+    let slot = Mutex::new(Weak::new());
+    let first = super::join_scan(&slot);
+    let peer = super::join_scan(&slot);
+    assert!(Arc::ptr_eq(&first, &peer));
+    let current = first.get_or_init(|| Arc::new(DaemonProcessSnapshot::default()));
+    let shared = peer.get_or_init(|| panic!("a concurrent reader rescanned"));
+    assert!(Arc::ptr_eq(current, shared));
+    let next = super::join_scan(&slot);
+    assert!(!Arc::ptr_eq(&next, &first));
+    drop(next);
+    assert!(slot.lock().unwrap().upgrade().is_none());
+}
