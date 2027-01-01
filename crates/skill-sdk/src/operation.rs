@@ -147,6 +147,12 @@ pub struct SkillOperationStore {
     root: PathBuf,
 }
 
+fn operation_order(left: &SkillOperation, right: &SkillOperation) -> std::cmp::Ordering {
+    left.created_at_unix
+        .cmp(&right.created_at_unix)
+        .then_with(|| left.operation_id.cmp(&right.operation_id))
+}
+
 impl SkillOperationStore {
     pub fn new(package_root: impl Into<PathBuf>) -> Self {
         Self {
@@ -265,36 +271,67 @@ impl SkillOperationStore {
         self.list_unlocked()
     }
 
-    fn list_unlocked(&self) -> SkillSdkResult<Vec<SkillOperation>> {
+    fn visit_unlocked(&self, mut visit: impl FnMut(SkillOperation)) -> SkillSdkResult<()> {
         if !self.root.is_dir() {
-            return Ok(Vec::new());
+            return Ok(());
         }
-        let mut operations = fs::read_dir(&self.root)?
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .filter(|entry| {
-                entry
-                    .path()
-                    .extension()
-                    .is_some_and(|value| value == "json")
-            })
-            .filter_map(|entry| {
-                serde_json::from_slice::<SkillOperation>(&fs::read(entry.path()).ok()?).ok()
-            })
-            .filter(|operation| operation.validate().is_ok())
-            .collect::<Vec<_>>();
-        operations
-            .sort_by_key(|operation| (operation.created_at_unix, operation.operation_id.clone()));
+        for entry in fs::read_dir(&self.root)? {
+            let path = entry?.path();
+            if path.extension().is_none_or(|extension| extension != "json") {
+                continue;
+            }
+            // As in list(), ignore individual incomplete or invalid records.
+            let Ok(raw) = fs::read(path) else { continue };
+            if let Ok(operation) = serde_json::from_slice::<SkillOperation>(&raw) {
+                if operation.validate().is_ok() {
+                    visit(operation);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn list_unlocked(&self) -> SkillSdkResult<Vec<SkillOperation>> {
+        let mut operations = Vec::new();
+        self.visit_unlocked(|operation| operations.push(operation))?;
+        operations.sort_by(operation_order);
         Ok(operations)
     }
 
-    pub fn latest_active(&self) -> SkillSdkResult<Option<SkillOperation>> {
+    /// Same snapshot and ordering as list().rev(), with memory bounded by the
+    /// display window. An older active operation is independent of that window.
+    pub fn recent_with_active(
+        &self,
+        limit: usize,
+    ) -> SkillSdkResult<(Option<SkillOperation>, Vec<SkillOperation>)> {
         let _guard = operation_io_guard();
-        Ok(self
-            .list_unlocked()?
-            .into_iter()
-            .rev()
-            .find(|operation| !operation.status.is_terminal()))
+        let mut active = None;
+        let mut recent = Vec::new();
+        self.visit_unlocked(|operation| {
+            if !operation.status.is_terminal()
+                && active
+                    .as_ref()
+                    .is_none_or(|old| !operation_order(old, &operation).is_gt())
+            {
+                active = Some(operation.clone());
+            }
+            if limit == 0
+                || (recent.len() == limit
+                    && operation_order(&recent[limit - 1], &operation).is_gt())
+            {
+                return;
+            }
+            let at = recent.partition_point(|other| operation_order(other, &operation).is_gt());
+            if recent.len() == limit {
+                recent.pop();
+            }
+            recent.insert(at, operation);
+        })?;
+        Ok((active, recent))
+    }
+
+    pub fn latest_active(&self) -> SkillSdkResult<Option<SkillOperation>> {
+        self.recent_with_active(0).map(|(active, _)| active)
     }
 
     pub fn recover_interrupted(&self) -> SkillSdkResult<Vec<SkillOperation>> {

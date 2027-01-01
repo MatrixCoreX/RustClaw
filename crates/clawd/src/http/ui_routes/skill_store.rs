@@ -1013,13 +1013,9 @@ fn read_skill_store_catalog(
         ));
     };
     let runtime_enabled = &view.skills_list;
-    let operations = skill_store_operation_store(&state).list().unwrap_or_default();
-    let active_operation = operations.iter().rev()
-        .find(|op| !op.status.is_terminal()).cloned();
-    let recent_operations = operations.into_iter()
-        .rev()
-        .take(20)
-        .collect::<Vec<_>>();
+    let (active_operation, recent_operations) = skill_store_operation_store(&state)
+        .recent_with_active(20)
+        .unwrap_or_default();
     let mut names = registry.all_names();
     names.sort_unstable();
     let normalized_query = query.q.unwrap_or_default().trim().to_lowercase();

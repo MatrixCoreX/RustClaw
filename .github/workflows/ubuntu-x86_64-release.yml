@@ -41,6 +41,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - name: Verify managed model revisions before building
+        run: python3 scripts/security/release_asset_preflight.py
+
       - name: Resolve release metadata
         id: meta
         shell: bash

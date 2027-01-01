@@ -116,3 +116,36 @@ fn operation_failure_diagnostics_must_be_bounded_and_redacted() {
     assert!(persisted.contains(&safe));
     assert!(!persisted.contains("do-not-persist"));
 }
+
+#[test]
+fn recent_window_matches_full_history_and_keeps_older_active_operations() {
+    let root = tempdir().unwrap();
+    let store = SkillOperationStore::new(root.path());
+    assert_eq!(store.recent_with_active(20).unwrap(), (None, vec![]));
+    for id in (1..=75).rev() {
+        let mut op = store
+            .create("demo_skill", OperationAction::Install)
+            .unwrap();
+        fs::remove_file(store.operation_path(&op.operation_id).unwrap()).unwrap();
+        op.operation_id = Uuid::from_u128(id).to_string();
+        op.created_at_unix = (id / 5) as u64;
+        if id > 3 {
+            op.status = OperationStatus::Success;
+            op.stage = OperationStage::Success;
+        }
+        store.write_unlocked(&op).unwrap();
+    }
+    fs::write(store.root().join("invalid.json"), "{").unwrap();
+    let history = store.list().unwrap();
+    assert_eq!(history.len(), 75);
+    assert_eq!(store.latest_active().unwrap().as_ref(), history.get(2));
+    for limit in [0, 1, 20, 74, 75, 80] {
+        let (active, recent) = store.recent_with_active(limit).unwrap();
+        assert_eq!(active.as_ref(), history.get(2));
+        let expected: Vec<_> = history.iter().rev().take(limit).cloned().collect();
+        assert_eq!(recent, expected);
+    }
+    assert_eq!(store.recover_interrupted().unwrap().len(), 3);
+    assert!(store.recent_with_active(20).unwrap().0.is_none());
+    assert_eq!(store.list().unwrap().len(), history.len());
+}
