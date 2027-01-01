@@ -275,8 +275,12 @@ impl SkillOperationStore {
         self.list_unlocked()
     }
 
-    fn visit_unlocked(&self, mut visit: impl FnMut(SkillOperation)) -> SkillSdkResult<bool> {
-        let mut canonical = true;
+    fn visit_unlocked(
+        &self,
+        check_links: bool,
+        mut visit: impl FnMut(SkillOperation),
+    ) -> SkillSdkResult<bool> {
+        let mut canonical = check_links;
         if !self.root.is_dir() {
             return Ok(false);
         }
@@ -314,7 +318,7 @@ impl SkillOperationStore {
 
     fn list_unlocked(&self) -> SkillSdkResult<Vec<SkillOperation>> {
         let mut operations = Vec::new();
-        self.visit_unlocked(|operation| operations.push(operation))?;
+        self.visit_unlocked(false, |operation| operations.push(operation))?;
         operations.sort_by(operation_order);
         Ok(operations)
     }
@@ -334,7 +338,7 @@ impl SkillOperationStore {
         let scan = operation_window::Scan::start(self, limit);
         let mut active = None;
         let mut recent = Vec::new();
-        let _canonical = self.visit_unlocked(|operation| {
+        let _canonical = self.visit_unlocked(limit > 0, |operation| {
             if !operation.status.is_terminal()
                 && active
                     .as_ref()
@@ -370,7 +374,7 @@ impl SkillOperationStore {
         // Complete enumeration before writing any files. A large historical
         // result must not remain resident while unrelated work is recovered.
         let mut pending = Vec::new();
-        self.visit_unlocked(|operation| {
+        self.visit_unlocked(false, |operation| {
             if !operation.status.is_terminal() {
                 pending.push((
                     operation.created_at_unix,

@@ -190,6 +190,9 @@ fn recent_window_tracks_external_changes_and_separate_roots() {
         (None, vec![newest.clone()])
     );
     older.created_at_unix = newest.created_at_unix + 1;
+    older.updated_at_unix = older.created_at_unix;
+    older.heartbeat_at_unix = older.created_at_unix;
+    older.stages[0].recorded_at_unix = older.created_at_unix;
     store.write_unlocked(&older).unwrap();
     assert_eq!(
         store.recent_with_active(1).unwrap(),
