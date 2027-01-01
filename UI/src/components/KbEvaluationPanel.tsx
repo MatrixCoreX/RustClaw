@@ -19,7 +19,7 @@ function savedChecks(key: string): Check[] {
     if (!Array.isArray(decoded)) return [];
     return decoded.filter((item): item is Check => item != null && typeof item.id === "string"
       && typeof item.question === "string" && item.question.length <= 500
-      && typeof item.expected === "string" && item.expected.length <= 2_048).slice(0, MAX_CHECKS);
+      && typeof item.expected === "string" && item.expected.length <= 2_048);
   } catch {
     return [];
   }
@@ -90,7 +90,7 @@ export function KbEvaluationPanel({ namespace, scope, apiFetch, identity, t }: {
   }
 
   async function evaluate() {
-    if (running.current) return;
+    if (running.current || ready.length > MAX_CHECKS) return;
     const controller = new AbortController();
     running.current = controller;
     setBusy(true);
@@ -138,10 +138,14 @@ export function KbEvaluationPanel({ namespace, scope, apiFetch, identity, t }: {
           try { localStorage.setItem(key, JSON.stringify(ready)); setSaveStatus("saved"); }
           catch { setSaveStatus("error"); }
         }}>{t("保存问题", "Save questions")}</button>
-        <button type="button" className="theme-accent-btn px-3 py-2" disabled={!ready.length}
+        <button type="button" className="theme-accent-btn px-3 py-2" disabled={!ready.length || ready.length > MAX_CHECKS}
           onClick={() => void evaluate()}>{t("运行验收", "Run checks")}</button>
       </div>
     </fieldset>
+    {ready.length > MAX_CHECKS && <p role="status" className="mt-2">
+      {t(`当前有 ${ready.length} 个问题。可全部保存，每次最多验收 ${MAX_CHECKS} 个。请先减少本次问题数量。`,
+        `All ${ready.length} questions can be saved. Reduce this run to ${MAX_CHECKS} questions or fewer.`)}
+    </p>}
     {saveStatus && <p role={saveStatus === "error" ? "alert" : "status"} className="mt-2">
       {saveStatus === "saved" ? t("已保存。", "Saved.") : t("浏览器无法保存问题。", "The browser could not save these questions.")}
     </p>}

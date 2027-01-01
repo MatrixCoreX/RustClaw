@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -151,6 +152,34 @@ pub struct SkillOperationStore {
     root: PathBuf,
 }
 
+// Reuse one buffer. For a watched snapshot the descriptor metadata supplies
+// both length and link count without a second path walk. Other files retain
+// streaming reads, but links cannot safely participate in directory caching.
+fn read_record(
+    _entry: &fs::DirEntry,
+    path: &Path,
+    raw: &mut Vec<u8>,
+    _canonical: &mut bool,
+) -> std::io::Result<usize> {
+    let mut file = fs::File::open(path)?;
+    #[cfg(target_os = "linux")]
+    if *_canonical {
+        use std::os::unix::fs::MetadataExt;
+        if let Ok(meta) = file.metadata() {
+            if meta.is_file()
+                && meta.nlink() == 1
+                && _entry.file_type().is_ok_and(|kind| kind.is_file())
+            {
+                // An atomic replacement or in-place edit invalidates this
+                // snapshot before the display window can be published.
+                return file.take(meta.len()).read_to_end(raw);
+            }
+        }
+        *_canonical = false;
+    }
+    file.read_to_end(raw)
+}
+
 fn operation_order(left: &SkillOperation, right: &SkillOperation) -> std::cmp::Ordering {
     left.created_at_unix
         .cmp(&right.created_at_unix)
@@ -284,25 +313,18 @@ impl SkillOperationStore {
         if !self.root.is_dir() {
             return Ok(false);
         }
+        let mut raw = Vec::new();
         for entry in fs::read_dir(&self.root)? {
             let entry = entry?;
             let path = entry.path();
             if path.extension().is_none_or(|extension| extension != "json") {
                 continue;
             }
-            #[cfg(target_os = "linux")]
-            if canonical {
-                use std::os::unix::fs::MetadataExt;
-                // Writes through another link can escape a directory watch.
-                canonical = entry
-                    .metadata()
-                    .is_ok_and(|m| m.is_file() && m.nlink() == 1);
-            }
-            // As in list(), ignore individual incomplete or invalid records.
-            let Ok(raw) = fs::read(&path) else {
+            raw.clear();
+            if read_record(&entry, &path, &mut raw, &mut canonical).is_err() {
                 canonical = false;
                 continue;
-            };
+            }
             if let Ok(operation) = serde_json::from_slice::<SkillOperation>(&raw) {
                 if operation.validate().is_ok() {
                     canonical &= path.file_stem().and_then(|name| name.to_str())

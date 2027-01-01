@@ -209,3 +209,35 @@ fn recent_window_tracks_external_changes_and_separate_roots() {
     assert_eq!(other.recent_with_active(1).unwrap().0, Some(isolated));
     assert_eq!(store.recent_with_active(1).unwrap(), (None, vec![newest]));
 }
+
+#[test]
+fn edits_through_unwatched_links_are_visible() {
+    let root = tempdir().unwrap();
+    let store = SkillOperationStore::new(root.path());
+    let mut op = store
+        .create("demo_skill", OperationAction::Install)
+        .unwrap();
+    let alias = root.path().join("outside.json");
+    let original = store.operation_path(&op.operation_id).unwrap();
+    fs::hard_link(original, &alias).unwrap();
+    let mut other = store.create("demo_skill", OperationAction::Remove).unwrap();
+    other.created_at_unix = 2;
+    other.status = OperationStatus::Success;
+    other.stage = OperationStage::Success;
+    store.write_unlocked(&other).unwrap();
+    op.created_at_unix = 1;
+    op.status = OperationStatus::Success;
+    op.stage = OperationStage::Success;
+    fs::write(&alias, serde_json::to_vec(&op).unwrap()).unwrap();
+    assert_eq!(
+        store.recent_with_active(1).unwrap(),
+        (None, vec![other.clone()])
+    );
+    op.status = OperationStatus::Queued;
+    op.stage = OperationStage::Queued;
+    fs::write(&alias, serde_json::to_vec(&op).unwrap()).unwrap();
+    assert_eq!(
+        store.recent_with_active(1).unwrap(),
+        (Some(op), vec![other])
+    );
+}
