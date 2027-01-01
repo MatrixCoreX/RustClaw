@@ -1,0 +1,120 @@
+name: Publish accepted Linux artifacts
+'on':
+  push:
+    branches:
+      - ci/publish-verified-c124e5f2e3f7
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Verify all accepted files and publish both releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_DOWNLOADS: '{"pi-aarch64":[{"run":53166127301,"artifact":18413012083,"compact":false,"digest":"sha256:56b3d4a8de95694b7ab5269f6d03228c68e5227a68538602d215b6625af92f24","files":{"":[847575107,"83c2e780e6a62b11e94067bc37b2ff3d92a5bd043d553e56001f60a04b29e0fd"],".sha256":[106,"5e0c95cda7c376d951cb0988263b739ab8f54014b787e03db8f94e5131801866"],".manifest.json":[492,"72babcccc038f637fae2ea5e4db78b2d03199bb7dbf006b3fe316c58db5a3393"],".manifest.json.sig":[318,"31146e3a6802779debed4cd3278eca054a15d63798033777d9882fa1f0f998d9"],".spdx.json":[858990,"e7be2373ae6c507303ff2cc08d1992388e2757156a06b9147c8df9ecee31f421"]}},{"run":53166127301,"artifact":18412717798,"compact":true,"digest":"sha256:ec6a5bb4438b169fb61477c2af3802cd1987e43d11bb0d02532429c0be854b60","files":{"":[215823780,"1e52b9b49b1dc3de7e97844fcda1e056c53cf87006baafc48935792d5113b8c2"],".sha256":[113,"00a58f1a51052748388873851ab23e4f262568dcac6a744ea2768b93d5da2076"],".manifest.json":[506,"b704e55ee1b74bd23696a97542053ba02fb7b4ce570ea658cadc9eb41ea34efd"],".manifest.json.sig":[318,"8dc77f55d918905728ecd7c8373ddbd8676ae134f221c7694a956f7a6cd97966"],".spdx.json":[858990,"e7be2373ae6c507303ff2cc08d1992388e2757156a06b9147c8df9ecee31f421"]}}],"ubuntu-x86_64":[{"run":53166122420,"artifact":18413282838,"compact":false,"digest":"sha256:36a7670f62bc6b9ee29728d356f11c93a3134dfe12e68dc9572c19edc01facdb","files":{"":[1736107909,"a32981fa7ab45690dda9f99f9361b68b210ef18826b938fd4ce096cb8e5a8a8e"],".sha256":[109,"8bb0020c42d233c79838130027b9252afefcf8590b8e313f002eaaddb1360d58"],".manifest.json":[498,"fd5b854bef4968579ccc9f98d4c84bbc2c10724c26253bcb0028f151def593de"],".manifest.json.sig":[318,"c024abffea1cdd40ba40561d7e053a553c19f18399d90c5377933bad9fda78f7"],".spdx.json":[858752,"5a80cbe271ec3d448d5b6e9be7760333d5feaa36e9d772ea6653e20ef6a2e03a"]}}]}'
+          RELEASE_COMMIT: 'c124e5f2e3f7b3299f61770801cee6f6e9a7adc3'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          """Publish only the exact files verified locally after both signed builds."""
+          import base64,hashlib,json,os,re,subprocess,time,tomllib
+          from pathlib import Path
+          repo=os.environ['GITHUB_REPOSITORY']
+          sha=os.environ['RELEASE_COMMIT']
+          pins=json.loads(os.environ['VERIFIED_DOWNLOADS'])
+          assert re.fullmatch('[0-9a-f]{40}',sha) and __debug__
+          def gh(*args,**kwargs):
+              return subprocess.check_output(['gh',*args],text=True,**kwargs).strip()
+          def get(api):
+              return json.loads(gh('api','repos/'+repo+'/'+api))
+          def send(api,values,verb='POST'):
+              return json.loads(gh('api','repos/'+repo+'/'+api,'--method',verb,'--input','-',input=json.dumps(values)))
+          def check_main():
+              assert get('git/ref/heads/main')['object']['sha']==sha
+          def hashed(p):
+              with p.open('rb') as s:return hashlib.file_digest(s,'sha256').hexdigest()
+          def blob(path):
+              return tomllib.loads(base64.b64decode(get('contents/'+path+'?ref='+sha)['content']).decode())
+          check_main()
+          assert get('git/commits/'+os.environ['GITHUB_SHA'])['parents'][0]['sha']==sha
+          identity=blob('configs/product_identity.toml')
+          assert identity['release_repository']==repo
+          artifact=identity['release_artifact_id']
+          version=blob('Cargo.toml')['workspace']['package']['version']
+          plans={}
+          for platform in ('pi-aarch64','ubuntu-x86_64'):
+              tag=platform+'-'+sha[:12]
+              specs=pins[platform]
+              urls=[]
+              folder=Path(platform)
+              folder.mkdir()
+              expected={}
+              for spec in specs:
+                  run=str(spec['run'])
+                  source=get('actions/runs/'+run)
+                  assert source['head_sha']==sha and source['conclusion']=='success' and source['event']=='workflow_dispatch'
+                  assert source['path']=='.github/workflows/'+platform+'-release.yml'
+                  name='agent-runtime-'+platform+('-update' if spec['compact'] else '')
+                  ci=get('actions/artifacts/'+str(spec['artifact']))
+                  assert ci['workflow_run']['id']==spec['run'] and ci['digest']==spec['digest'] and ci['name']==name and not ci['expired']
+                  print('Downloading verified workflow artifact',spec['artifact'],flush=True)
+                  gh('run','download',run,'--repo',repo,'--name',name,'--dir',str(folder))
+                  prefix=artifact+('-update-' if spec['compact'] else '-')+tag+'.tar.gz'
+                  assert set(spec['files'])=={'','.sha256','.manifest.json','.manifest.json.sig','.spdx.json'}
+                  for suffix,proof in spec['files'].items():
+                      f=folder/(prefix+suffix)
+                      assert f.is_file() and not f.is_symlink() and [f.stat().st_size,hashed(f)]==proof
+                      expected[f.name]=proof
+                  url='https://github.com/'+repo+'/actions/runs/'+run
+                  if url not in urls:urls.append(url)
+              assert {p.name for p in folder.iterdir()}==set(expected)
+              label='Raspberry Pi aarch64' if platform=='pi-aarch64' else 'Ubuntu x86_64'
+              title=identity['display_name']+' '+version+' · '+label+' · '+sha[:12]
+              extra='\n\n树莓派首次安装请选择完整包。已有安装可使用 update 精简包，保留现有可选 Python 依赖。\n\nUse the full package for a new Pi installation. The compact update keeps the existing optional Python dependencies.' if platform=='pi-aarch64' else ''
+              body=f"""## {label}
+
+          只读任务会省去被策略禁止的写入工具。启动恢复时逐条读取操作历史，Linux 技能列表在记录未变化时复用近期记录的编号。空间不足时可在存储检查中看到提醒，并可用只读脚本查看已安装的技能版本。修复长任务起草时内容被截断、编辑后丢失已有模板以及特殊变量名导致的错误。
+
+          Read-only sessions omit declared writes that the sandbox denies. Startup streams operation history. Linux reuses recent operation IDs while the directory is unchanged. The storage review warns about low space and a read-only script lists installed package versions. Template editing preserves long drafts and existing entries and supports reserved variable names.
+
+          * Ubuntu x86_64 已在工作站验证。Pi aarch64 完整包和更新包已在 QEMU 下验证，本次未做树莓派实机测试。
+          * Ubuntu was tested on a workstation. Both Pi packages were tested under QEMU. Physical Pi testing is pending.
+          * Commit `{sha}`
+          * [Signed build]({urls[0]})
+          * Each archive includes separate SHA-256, signed manifest and SPDX files.
+          """
+              plans[tag]=(folder,expected,title,body)
+          def match(value,tag,expected):
+              assert value['tag_name']==tag and value['target_commitish']==sha and not value['prerelease']
+              found={a['name']:[a['size'],a.get('digest')] for a in value['assets'] if a['state']=='uploaded'}
+              return len(value['assets'])==len(expected) and found=={n:[size,'sha256:'+h] for n,(size,h) in expected.items()}
+          check_main()
+          drafts={}
+          for tag,(folder,expected,title,body) in plans.items():
+              # A new tag only, owned by this release. Ref conflicts stop publication.
+              created=send('git/refs',dict(ref='refs/tags/'+tag,sha=sha))
+              assert created['object']['sha']==sha and created['object']['type']=='commit'
+              draft=send('releases',dict(tag_name=tag,target_commitish=sha,draft=True,prerelease=False,name=title,body=body))
+              assert draft['draft'] and not draft['assets']
+              rid=str(draft['id'])
+              drafts[tag]=rid
+              print('Uploading',tag,'to draft',rid,flush=True)
+              gh('release','upload',tag,*[str(folder/k) for k in sorted(expected)],'--repo',repo)
+              for _ in range(30):
+                  if match(get('releases/'+rid),tag,expected):break
+                  time.sleep(2)
+              else:raise RuntimeError('asset digest mismatch')
+          check_main()
+          for tag,rid in drafts.items():
+              latest=tag.startswith('ubuntu-')
+              item=get('releases/'+rid)
+              assert item['draft'] and match(item,tag,plans[tag][1]) and get('git/ref/tags/'+tag)['object']['sha']==sha
+              published=send('releases/'+rid,dict(draft=False,make_latest='true' if latest else 'false'),'PATCH')
+              assert not published['draft'] and match(published,tag,plans[tag][1])
+              print(published['html_url'],flush=True)
+
+          PYTHON
