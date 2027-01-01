@@ -3,10 +3,9 @@ struct ManagedRuntimeAssetDefinition {
     id: &'static str,
     provider: &'static str,
     source: &'static str,
-    /// Provider-supported selector passed to the download API. ModelScope does
-    /// not accept an arbitrary Git commit hash as `revision`.
+    /// "commit" selects the host-pinned file API. Other selectors use the SDK.
     selector: &'static str,
-    /// Exact upstream ref resolved immediately before and after the download.
+    /// Source ref for provenance. Only SDK downloads follow and check the ref.
     remote_ref: &'static str,
     expected_commit: &'static str,
     /// Small structural sentinels used to detect an incomplete or manually
@@ -38,10 +37,18 @@ fn managed_runtime_asset_catalog() -> &'static [ManagedRuntimeAssetDefinition] {
             id: "modelscope_sensevoice_small",
             provider: "modelscope",
             source: "iic/SenseVoiceSmall",
-            selector: "master",
+            selector: "commit",
             remote_ref: "refs/heads/master",
             expected_commit: "a050936d90cb71af3510567ebad8922c20fe4dac",
-            required_files: &["model.pt", "config.yaml", "MODEL_LICENSE.md"],
+            required_files: &[
+                "model.pt",
+                "config.yaml",
+                "MODEL_LICENSE.md",
+                "configuration.json",
+                "tokens.json",
+                "am.mvn",
+                "chn_jpn_yue_eng_ko_spectok.bpe.model",
+            ],
             unsupported_targets: &[("macos", "x86_64")],
         },
         ManagedRuntimeAssetDefinition {
@@ -181,13 +188,24 @@ async fn install_declared_runtime_assets_from_root(
             installed.push(asset_id.to_string());
             continue;
         }
-        verify_modelscope_remote_revision(definition, storage_directory, control).await?;
+        let pinned = definition.selector == "commit";
+        let (script, revision) = if pinned {
+            // The embedded installer verifies the exact tree before and after
+            // downloading, and hashes every staged file before publication.
+            (
+                include_str!("../../../../../scripts/security/pinned_model_snapshot.py"),
+                definition.expected_commit,
+            )
+        } else {
+            verify_modelscope_remote_revision(definition, storage_directory, control).await?;
+            (MODELSCOPE_INSTALL_SCRIPT, definition.selector)
+        };
         let mut command = Command::new(&python);
         command
             .arg("-c")
-            .arg(MODELSCOPE_INSTALL_SCRIPT)
+            .arg(script)
             .arg(definition.source)
-            .arg(definition.selector)
+            .arg(revision)
             .arg(&cache_directory)
             .env_clear()
             .env("PATH", dependency_install_path())
@@ -273,7 +291,9 @@ async fn install_declared_runtime_assets_from_root(
         // A branch/tag selector is necessarily mutable. Resolve the exact ref
         // again after the snapshot finishes so an upstream move cannot be
         // silently accepted during this installation transaction.
-        verify_modelscope_remote_revision(definition, storage_directory, control).await?;
+        if !pinned {
+            verify_modelscope_remote_revision(definition, storage_directory, control).await?;
+        }
         write_runtime_asset_marker(
             &marker,
             definition,

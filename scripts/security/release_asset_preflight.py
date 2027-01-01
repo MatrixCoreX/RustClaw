@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail early if the runtime's pinned ModelScope refs have moved.
+"""Check immutable model trees and reject moved SDK refs before building.
 
 This is an early diagnostic only. Installation still verifies the exact
 upstream revision on both sides of every actual model download.
@@ -11,6 +11,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+
+import pinned_model_snapshot
 
 SOURCE = Path(__file__).resolve().parents[2] / "crates/clawd/src/http/ui_routes/managed_runtime_assets.rs"
 
@@ -32,6 +34,10 @@ def pins(text: str) -> list[tuple[str, str, str]]:
                 and re.fullmatch(r"refs/(?:heads|tags)/[\w./-]+(?:\^\{\})?", ref)
                 and re.fullmatch(r"[a-f0-9]{40}", commit)):
             raise ValueError("Cannot read an exact model pin from the runtime catalog")
+        if fields.get("selector") == "commit":
+            ref = "commit"
+        elif ref not in (f"refs/heads/{fields.get('selector')}", f"refs/tags/{fields.get('selector')}^{{}}"):
+            raise ValueError("Model selector does not match the reviewed ref")
         result.append((source, ref, commit))
     if not result or len(result) != len(re.findall(r"\bexpected_commit\s*:", catalog)):
         raise ValueError("Missing or incomplete runtime asset catalog")
@@ -39,6 +45,10 @@ def pins(text: str) -> list[tuple[str, str, str]]:
 
 
 def check(source: str, ref: str, expected: str) -> None:
+    if ref == "commit":
+        pinned_model_snapshot.verify(source, expected)
+        print(f"Verified immutable runtime files {source} {expected}", flush=True)
+        return
     remote = f"https://www.modelscope.cn/{source}.git"
     output = subprocess.check_output(
         ["git", "ls-remote", "--exit-code", "--", remote, ref],
