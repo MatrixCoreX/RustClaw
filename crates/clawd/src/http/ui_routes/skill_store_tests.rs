@@ -1699,3 +1699,28 @@ async fn skill_store_catalog_publishes_and_clears_active_operation() {
     assert!(idle["data"]["active_operation"].is_null());
     let _ = std::fs::remove_dir_all(workspace);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn skill_store_catalog_does_not_stall_other_requests_waiting_for_auth() {
+    use std::time::{Duration, Instant};
+    let (state, workspace) = isolated_skill_store_state();
+    let held = state.core.db.get().unwrap();
+    let router = axum::Router::new().nest("/v1", build_ui_router()).with_state(state);
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        drop(held);
+    });
+    let start = Instant::now();
+    let ((status, data), elapsed) = tokio::join!(
+        call_skill_store_api(router, Method::GET, "/v1/skills/store?page_size=2", None),
+        async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            start.elapsed()
+        }
+    );
+    release.join().unwrap();
+    assert!(elapsed < Duration::from_millis(400), "timer delay: {elapsed:?}");
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(data["data"]["items"].as_array().unwrap().len(), 2);
+    let _ = std::fs::remove_dir_all(workspace);
+}

@@ -99,7 +99,7 @@ jobs:
         run: |
           cargo test --locked -p task-control-skill provider_failure_preview_
           cargo test --locked -p clawd --bin clawd -- --list > "$RUNNER_TEMP/tests.txt"
-          for suite in 'template_projection::tests::' 'context_sections::tests::' 'task_native_tools_check_' 'session_list_' 'active_task_page_limits_rows_before_result_projection' 'providers::client::tests::' 'direct_streaming_keeps_text_native_output_and_usage' 'capability_catalog::tests::' 'capability_discovery::tests::' 'planner_skill_context::tests::' 'source_scope::tests::' 'claim_next_task_' 'restrictive_input_only_adopts_a_verified_read_only_target' 'client_task::tests::' 'structured_listing_journal' 'step_output_excerpt_' 'verifier::permission_tests::' 'task_execution_policy::tests::'; do
+          for suite in 'skill_store_catalog_' 'skill_reload_tests::' 'system_health::tests::' 'aipp_catalog_' 'aipp_disabled_captured_view_' 'aipp_bundle_binding_removal_' 'skills_config_uses_catalog_snapshot_' 'template_projection::tests::' 'context_sections::tests::' 'task_native_tools_check_' 'session_list_' 'active_task_page_limits_rows_before_result_projection' 'providers::client::tests::' 'direct_streaming_keeps_text_native_output_and_usage' 'capability_catalog::tests::' 'capability_discovery::tests::' 'planner_skill_context::tests::' 'source_scope::tests::' 'claim_next_task_' 'restrictive_input_only_adopts_a_verified_read_only_target' 'client_task::tests::' 'structured_listing_journal' 'step_output_excerpt_' 'verifier::permission_tests::' 'task_execution_policy::tests::'; do
             grep -F "$suite" "$RUNNER_TEMP/tests.txt"
             cargo test --locked -p clawd --bin clawd "$suite" -- --test-threads=2
           done
@@ -137,7 +137,7 @@ jobs:
           install -m 755 target/release/clawd "$stage/target/release/clawd"
           (cd UI && npm run build -- --outDir "$stage/UI/dist")
           test -s "$stage/UI/dist/index.html"
-          git archive HEAD configs/skills_registry.toml prompts/layers/generated/skills/fs_basic.md prompts/layers/generated/skills/write_file.md prompts/layers/overlays/transcript_revision_prompt.md prompts/layers/overlays/native_action_protocol.md prompts/layers/overlays/single_plan_execution_prompt.md prompts/layers/overlays/loop_incremental_plan_prompt.md prompts/layers/overlays/answer_verifier_retry_prompt.md | tar -x -C "$stage"
+          bash scripts/stage_planner_inputs.sh "$stage"
           printf '%s\n' "$GITHUB_SHA" > "$stage/source-commit"
           (cd "$stage" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
           tar -czf "$RUNNER_TEMP/native-component-artifact/agent-native-${GITHUB_SHA}.tar.gz" -C "$stage" .
@@ -190,7 +190,7 @@ jobs:
           stage="$RUNNER_TEMP/component-stage"
           mkdir -p "$stage/target/release" "$RUNNER_TEMP/component-artifact"
           install -m 755 target/aarch64-unknown-linux-gnu/release/clawd "$stage/target/release/clawd"
-          git archive HEAD optional_skills/media_download scripts/nl_tests configs/skills_registry.toml prompts/layers/generated/skills/fs_basic.md prompts/layers/generated/skills/write_file.md prompts/layers/overlays/transcript_revision_prompt.md prompts/layers/overlays/native_action_protocol.md prompts/layers/overlays/single_plan_execution_prompt.md prompts/layers/overlays/loop_incremental_plan_prompt.md prompts/layers/overlays/answer_verifier_retry_prompt.md | tar -x -C "$stage"
+          bash scripts/stage_planner_inputs.sh "$stage" optional_skills/media_download scripts/nl_tests
           printf '%s\n' "$GITHUB_SHA" > "$stage/source-commit"
           (cd "$stage" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
           tar -czf "$RUNNER_TEMP/component-artifact/agent-pi-nl-${GITHUB_SHA}.tar.gz" -C "$stage" .

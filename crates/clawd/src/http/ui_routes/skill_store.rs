@@ -262,24 +262,19 @@ fn skill_store_item_is_locked(state: &AppState, skill_name: &str) -> bool {
             .is_some_and(|kind| kind == PlannerCapabilityKind::Tool)
 }
 
-fn skill_store_item_belongs_to_other_group(state: &AppState, skill_name: &str) -> bool {
-    let registry = state.get_skills_registry();
-    let entry = registry
-        .as_ref()
-        .and_then(|registry| registry.get(skill_name));
-    if entry.is_some_and(|entry| entry.kind == SkillKind::External) {
+fn skill_store_item_belongs_to_other_group(
+    registry: &claw_core::skill_registry::SkillsRegistry,
+    name: &str,
+) -> bool {
+    let Some(entry) = registry.get(name) else { return false };
+    if entry.kind == SkillKind::External {
         return true;
     }
-    if entry.is_some_and(|entry| entry.install_mode.as_deref() == Some("on_demand")) {
-        return !skill_store_item_is_locked(state, skill_name);
+    if entry.fixed_on || registry.planner_kind(name) == Some(PlannerCapabilityKind::Tool) {
+        return false;
     }
-    let is_base_skill = state.skill_is_fixed_on(skill_name);
-    let is_media_skill = entry
-        .and_then(|entry| entry.group.as_deref())
-        .map(str::trim)
-        .is_some_and(|group| matches!(group, "image" | "audio" | "video" | "music"));
-
-    !skill_store_item_is_locked(state, skill_name) && !is_base_skill && !is_media_skill
+    entry.install_mode.as_deref() == Some("on_demand")
+        || !matches!(entry.group.as_deref().map(str::trim), Some("image" | "audio" | "video" | "music"))
 }
 
 fn validate_skill_store_mutation(
@@ -932,6 +927,23 @@ async fn get_skill_store_catalog(
     headers: HeaderMap,
     Query(query): Query<SkillStoreCatalogQuery>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
+    // Auth can wait on SQLite. Manifest and receipt checks are synchronous too.
+    tokio::task::spawn_blocking(move || read_skill_store_catalog(state, headers, query))
+        .await
+        .unwrap_or_else(|error| {
+            skill_store_error_response(SkillStoreOperationError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                SkillStoreErrorCode::OperationStateFailed,
+                error.to_string(),
+            ))
+        })
+}
+
+fn read_skill_store_catalog(
+    state: AppState,
+    headers: HeaderMap,
+    query: SkillStoreCatalogQuery,
+) -> (StatusCode, Json<ApiResponse<Value>>) {
     if let Err(response) = require_ui_identity(&state, &headers) {
         return response;
     }
@@ -949,13 +961,11 @@ async fn get_skill_store_catalog(
         }
     };
     let mut uninstalled = collect_uninstalled_skills(&parsed, &state);
-    let admission_snapshot = admission_service(&state)
-        .and_then(|service| {
-            service
-                .catalog_snapshot()
-                .map_err(|error| error.to_string())
-        })
-        .ok();
+    let view = state.get_skill_views_snapshot();
+    let admission_snapshot = match &view.binding.catalog_reader {
+        Some(reader) => reader.snapshot().ok(),
+        None => admission_service(&state).ok().and_then(|service| service.catalog_snapshot().ok()),
+    };
     if let Some(snapshot) = &admission_snapshot {
         for name in snapshot
             .enabled
@@ -967,20 +977,18 @@ async fn get_skill_store_catalog(
         }
         uninstalled.extend(snapshot.tombstoned.iter().cloned());
     }
-    let Some(registry) = state.get_skills_registry() else {
+    let Some(registry) = view.registry.as_ref() else {
         return skill_store_error_response(SkillStoreOperationError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             SkillStoreErrorCode::RegistryUnavailable,
             "registry=unavailable",
         ));
     };
-    let runtime_enabled = state.get_skills_list();
-    let operation_store = skill_store_operation_store(&state);
-    let active_operation = operation_store.latest_active().ok().flatten();
-    let recent_operations = operation_store
-        .list()
-        .unwrap_or_default()
-        .into_iter()
+    let runtime_enabled = &view.skills_list;
+    let operations = skill_store_operation_store(&state).list().unwrap_or_default();
+    let active_operation = operations.iter().rev()
+        .find(|op| !op.status.is_terminal()).cloned();
+    let recent_operations = operations.into_iter()
         .rev()
         .take(20)
         .collect::<Vec<_>>();
@@ -989,7 +997,7 @@ async fn get_skill_store_catalog(
     let normalized_query = query.q.unwrap_or_default().trim().to_lowercase();
     names.retain(|name| {
         if hide_skill_in_ui(&state, name)
-            || !skill_store_item_belongs_to_other_group(&state, name)
+            || !skill_store_item_belongs_to_other_group(registry, name)
         {
             return false;
         }
@@ -1053,7 +1061,7 @@ async fn get_skill_store_catalog(
             } else {
                 None
             };
-            let (config_files, existing_config_files) = skill_config_state(&state, &name);
+            let (config_files, existing_config_files) = skill_config_state_in_registry(&state, &name, registry);
             let storage = registry.storage(&name);
             let private_data_state = storage
                 .map(|declaration| {
@@ -1065,7 +1073,7 @@ async fn get_skill_store_catalog(
                 .transpose()
                 .ok()
                 .flatten();
-            let manifest = skill_store_manifest_metadata(&state, &registry, &name);
+            let manifest = skill_store_manifest_metadata(&state, registry, &name);
             Some(json!({
                 "name": name,
                 "description": entry.description,
@@ -1117,7 +1125,7 @@ async fn get_skill_store_catalog(
                 "existing_config_files": existing_config_files,
                 "storage_kind": storage.map(|value| value.kind.as_str()),
                 "private_data_state": private_data_state,
-                "skill": build_skill_list_item(&state, &entry.name),
+                "skill": build_skill_list_item_in_view(&state, &view, &entry.name),
             }))
         })
         .collect::<Vec<_>>();

@@ -61,6 +61,24 @@ pub(crate) struct SkillAdmissionService {
     package_root: PathBuf,
 }
 
+/// Read-only view of the paths used to validate a published skill generation.
+/// It holds neither configuration secrets nor cached grants or receipts.
+pub(crate) struct CatalogReader(SkillAdmissionService);
+
+impl CatalogReader {
+    pub(crate) fn from_config(root: &Path, config: &AppConfig) -> Result<Self> {
+        SkillAdmissionService::from_config(root, config).map(Self)
+    }
+
+    pub(crate) fn snapshot(&self) -> Result<OverlaySnapshot> {
+        self.0.catalog_snapshot()
+    }
+
+    pub(crate) fn aipp_is_installed(&self, name: &str) -> Result<bool> {
+        self.0.aipp_is_installed(name)
+    }
+}
+
 impl SkillAdmissionService {
     pub(crate) fn from_config(workspace_root: &Path, config: &AppConfig) -> Result<Self> {
         let data_root = resolve_path(workspace_root, &config.database.skill_data_root);

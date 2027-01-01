@@ -6,7 +6,7 @@ pub(crate) use model::{
     AdmissionExecutionBinding, AdmissionMutation, AdmissionStateChange, AippViewState,
     ExternalSkillMetadata, OverlaySnapshot, SkillAdmissionSource,
 };
-pub(crate) use store::SkillAdmissionService;
+pub(crate) use store::{CatalogReader, SkillAdmissionService};
 
 #[cfg(test)]
 #[path = "skill_admission_tests.rs"]

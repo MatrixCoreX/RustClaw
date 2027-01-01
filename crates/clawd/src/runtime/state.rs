@@ -154,6 +154,9 @@ impl PromptTemplateCache {
 
 #[derive(Default)]
 pub(crate) struct SkillViewsBinding {
+    // Only the verified path binding is reused. Catalog reads still check the
+    // current generation and the installation state on each request.
+    pub(crate) catalog_reader: Option<crate::skill_admission::CatalogReader>,
     pub(crate) registry_generation: u64,
     pub(crate) registry_generation_digest: Option<String>,
     pub(crate) base_registry_digest: Option<String>,
@@ -1479,8 +1482,12 @@ impl AppState {
     }
 
     pub(crate) fn skill_is_fixed_on(&self, name: &str) -> bool {
-        let canonical = self.resolve_canonical_skill_name(name);
-        self.fixed_on_skill_names().contains(&canonical)
+        let Some(registry) = self.get_skills_registry() else {
+            return false;
+        };
+        let canonical = registry.resolve_canonical(name)
+            .unwrap_or_else(|| crate::canonical_skill_name(name));
+        registry.is_fixed_on(canonical)
     }
 
     pub(crate) fn planner_visible_skills_for_task(&self, task: &ClaimedTask) -> Vec<String> {

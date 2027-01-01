@@ -177,7 +177,7 @@ fn publish_verified_views(
     let execution_count = views.execution_skills.len();
     let planner_count = views.planner_visible.len();
 
-    let snapshot = assemble_skill_views_snapshot(views, &overlay);
+    let snapshot = assemble_skill_views_snapshot(views, &overlay, &state.skill_rt.workspace_root, config);
     before_publish();
     *state.core.skill_views_snapshot.write().unwrap() = Arc::new(snapshot);
     state.skill_rt.runner_pool.invalidate_all();
@@ -199,6 +199,8 @@ fn publish_verified_views(
 pub(crate) fn assemble_skill_views_snapshot(
     views: SkillViews,
     overlay: &OverlaySnapshot,
+    workspace_root: &Path,
+    config: &AppConfig,
 ) -> SkillViewsSnapshot {
     let registry_generation_digest = overlay.base_registry_digest.as_ref().map(|base_digest| {
         let mut digest = Sha256::new();
@@ -216,6 +218,7 @@ pub(crate) fn assemble_skill_views_snapshot(
         registry: views.registry,
         skills_list: Arc::new(views.execution_skills),
         binding: SkillViewsBinding {
+            catalog_reader: crate::skill_admission::CatalogReader::from_config(workspace_root, config).ok(),
             registry_generation: overlay.generation,
             registry_generation_digest,
             base_registry_digest: overlay.base_registry_digest.clone(),

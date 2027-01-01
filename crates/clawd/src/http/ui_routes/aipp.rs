@@ -274,16 +274,17 @@ fn project_aipp_catalog(
     view: &crate::SkillViewsSnapshot,
 ) -> Vec<AippCatalogItem> {
     let mut apps = Vec::new();
-    let admission = aipp_admission_service(state).ok();
+    let reader = view.binding.catalog_reader.as_ref();
+    let fallback = reader.is_none().then(|| aipp_admission_service(state).ok()).flatten();
     let mut names = view.skills_list.iter().cloned().collect::<Vec<_>>();
     names.sort_unstable();
     for name in names {
         match active_aipp_package_in_view(state, &name, view) {
             Ok(Some(active)) => {
-                let installed = admission
-                    .as_ref()
-                    .and_then(|service| service.aipp_is_installed(&name).ok())
-                    .unwrap_or(false);
+                let installed = match reader {
+                    Some(reader) => reader.aipp_is_installed(&name).ok(),
+                    None => fallback.as_ref().and_then(|service| service.aipp_is_installed(&name).ok()),
+                }.unwrap_or(false);
                 let manifest = active.manifest;
                 let aipp = active.aipp;
                 apps.push(AippCatalogItem {

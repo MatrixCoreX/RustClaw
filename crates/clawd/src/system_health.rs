@@ -125,12 +125,15 @@ fn process_snapshots_from_linux_proc() -> anyhow::Result<Vec<ProcessSnapshot>> {
             Err(_) => continue,
         };
 
-        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm"))
-            .unwrap_or_default()
-            .trim()
-            .to_string();
+        // Linux exposes the task name and RSS in the same status file.
+        // Fall back to comm for escaped names and inaccessible status records.
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok();
+        let comm = status.as_deref().and_then(linux_status_name)
+            .map(str::to_owned)
+            .unwrap_or_else(|| std::fs::read_to_string(format!("/proc/{pid}/comm"))
+                .unwrap_or_default().trim().to_owned());
         let args = read_linux_cmdline(&pid);
-        let rss_bytes = current_rss_bytes_from_status_path(&format!("/proc/{pid}/status"));
+        let rss_bytes = status.as_deref().and_then(linux_status_rss);
         processes.push(ProcessSnapshot {
             pid: pid_num,
             rss_bytes,
@@ -180,7 +183,7 @@ fn process_snapshots_from_ps() -> anyhow::Result<Vec<ProcessSnapshot>> {
         processes.push(ProcessSnapshot {
             pid,
             rss_bytes,
-            comm: process_basename(comm_raw),
+            comm: process_basename(comm_raw).to_owned(),
             args,
         });
     }
@@ -193,22 +196,34 @@ fn read_linux_cmdline(pid: &str) -> String {
     let Ok(bytes) = std::fs::read(&cmdline_path) else {
         return String::new();
     };
-    bytes
-        .split(|&b| b == 0)
-        .filter_map(|part| {
-            if part.is_empty() {
-                None
-            } else {
-                Some(String::from_utf8_lossy(part).into_owned())
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    linux_cmdline(&bytes)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_cmdline(bytes: &[u8]) -> String {
+    let mut args = String::with_capacity(bytes.len());
+    for part in bytes.split(|&b| b == 0).filter(|p| !p.is_empty()) {
+        if !args.is_empty() {
+            args.push(' ');
+        }
+        args.push_str(&String::from_utf8_lossy(part));
+    }
+    args
 }
 
 #[cfg(target_os = "linux")]
 fn current_rss_bytes_from_status_path(status_path: &str) -> Option<u64> {
-    let status = std::fs::read_to_string(status_path).ok()?;
+    linux_status_rss(&std::fs::read_to_string(status_path).ok()?)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_status_name(status: &str) -> Option<&str> {
+    let name = status.lines().next()?.strip_prefix("Name:")?.trim();
+    (!name.is_empty() && !name.contains('\\')).then_some(name)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_status_rss(status: &str) -> Option<u64> {
     for line in status.lines() {
         if let Some(rest) = line.strip_prefix("VmRSS:") {
             let kb = rest
@@ -221,14 +236,13 @@ fn current_rss_bytes_from_status_path(status_path: &str) -> Option<u64> {
     None
 }
 
-fn process_basename(raw: &str) -> String {
+fn process_basename(raw: &str) -> &str {
     raw.trim()
         .trim_matches('"')
         .rsplit('/')
         .next()
         .unwrap_or(raw.trim())
         .trim()
-        .to_string()
 }
 
 fn process_name_matches(proc: &ProcessSnapshot, process_name: &str) -> bool {
@@ -237,7 +251,7 @@ fn process_name_matches(proc: &ProcessSnapshot, process_name: &str) -> bool {
     }
 
     let args = proc.args.trim();
-    if args.is_empty() {
+    if args.is_empty() || !args.contains(process_name) {
         return false;
     }
 

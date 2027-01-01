@@ -1199,7 +1199,7 @@ async fn run(allocator_tuning: runtime_memory::AllocatorTuning) -> anyhow::Resul
         );
     }
     let initial_skill_views: SkillViewsSnapshot =
-        assemble_skill_views_snapshot(views, &admission_overlay);
+        assemble_skill_views_snapshot(views, &admission_overlay, &workspace_root, &config);
 
     let state = AppState {
         core: crate::CoreServices {

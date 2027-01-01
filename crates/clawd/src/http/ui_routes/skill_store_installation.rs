@@ -447,6 +447,14 @@ fn declared_skill_config_paths(
     let Some(registry) = state.get_skills_registry() else {
         return Ok(Vec::new());
     };
+    declared_config_paths_in_registry(state, skill_name, &registry)
+}
+
+fn declared_config_paths_in_registry(
+    state: &AppState,
+    skill_name: &str,
+    registry: &claw_core::skill_registry::SkillsRegistry,
+) -> SkillStoreOperationResult<Vec<PathBuf>> {
     let Some(entry) = registry.get(skill_name) else {
         return Ok(Vec::new());
     };
@@ -473,7 +481,18 @@ fn declared_skill_config_paths(
 }
 
 fn skill_config_state(state: &AppState, skill_name: &str) -> (Vec<String>, Vec<String>) {
-    let Ok(paths) = declared_skill_config_paths(state, skill_name) else {
+    let Some(registry) = state.get_skills_registry() else {
+        return (Vec::new(), Vec::new());
+    };
+    skill_config_state_in_registry(state, skill_name, &registry)
+}
+
+fn skill_config_state_in_registry(
+    state: &AppState,
+    skill_name: &str,
+    registry: &claw_core::skill_registry::SkillsRegistry,
+) -> (Vec<String>, Vec<String>) {
+    let Ok(paths) = declared_config_paths_in_registry(state, skill_name, registry) else {
         return (Vec::new(), Vec::new());
     };
     let declared = paths

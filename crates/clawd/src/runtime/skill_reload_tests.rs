@@ -163,3 +163,30 @@ fn skill_reload_invalid_configuration_keeps_the_previous_verified_view() {
         &fixture.state.get_skill_views_snapshot()
     ));
 }
+
+#[test]
+fn skill_reload_catalog_reader_tracks_revocation_and_rejects_tampering() {
+    let fixture = Fixture::new();
+    reload_skill_views(&fixture.state).unwrap();
+    let view = fixture.state.get_skill_views_snapshot();
+    let reader = view.binding.catalog_reader.as_ref().unwrap();
+    assert!(reader.snapshot().unwrap().enabled.contains(PROBE));
+    let changed = fixture.service.set_state(PROBE, AdmissionState::InstalledDisabled, None).unwrap();
+    let observed = reader.snapshot().unwrap();
+    assert_eq!(observed.generation, changed.generation);
+    assert!(observed.disabled.contains(PROBE));
+    assert!(!observed.enabled.contains(PROBE));
+    fs::write(fixture.service.root().join("current-generation.json"), b"{}").unwrap();
+    assert!(reader.snapshot().is_err());
+}
+
+#[test]
+fn skill_reload_fixed_membership_agrees_with_registry_listing() {
+    let fixture = Fixture::new();
+    reload_skill_views(&fixture.state).unwrap();
+    let registry = fixture.state.get_skills_registry().unwrap();
+    let fixed = registry.fixed_on_names();
+    for name in registry.all_names() {
+        assert_eq!(fixture.state.skill_is_fixed_on(&name), fixed.contains(&name));
+    }
+}

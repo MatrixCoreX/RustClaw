@@ -203,3 +203,27 @@ fn running_task_age_supports_system_and_user_scopes() {
     assert_eq!(system_count, 2);
     assert_eq!(owner_count, 1);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_health_status_shares_name_and_rss_but_preserves_independent_fallbacks() {
+    let status = "Name:\tchannel-gateway\nState:\tS (sleeping)\nVmRSS:\t  257 kB\n";
+    assert_eq!(super::linux_status_name(status), Some("channel-gateway"));
+    assert_eq!(super::linux_status_rss(status), Some(257 * 1024));
+    assert_eq!(super::linux_status_name("Name:\tx\\ny\n"), None);
+    assert_eq!(super::linux_status_name("VmRSS: 10 kB\n"), None);
+    assert_eq!(super::linux_status_name("Name:\twebd\n"), Some("webd"));
+    assert_eq!(super::linux_status_rss("Name:\twebd\n"), None);
+    assert_eq!(super::linux_status_name("Name:\t\n"), None);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_health_cmdline_keeps_boundaries_quotes_and_lossy_utf8() {
+    for raw in [b"\0\0".as_slice(), b"cargo\0run\0\0--package\0webd\0",
+                b"/path with spaces/run\0\xff\0\0arg\0", b"\0\0a\0b"] {
+        let original = raw.split(|&b| b == 0).filter(|v| !v.is_empty())
+            .map(|v| String::from_utf8_lossy(v)).collect::<Vec<_>>().join(" ");
+        assert_eq!(super::linux_cmdline(raw), original);
+    }
+}

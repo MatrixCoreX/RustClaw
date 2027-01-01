@@ -552,58 +552,54 @@ fn channel_capabilities_payload() -> Value {
 }
 
 fn build_skill_list_item(state: &AppState, skill_name: &str) -> SkillListItem {
-    let registry_entry = state
-        .get_skills_registry()
-        .and_then(|registry| registry.get(skill_name).cloned());
-    let planner_kind = state
-        .get_skills_registry()
-        .and_then(|registry| registry.planner_kind(skill_name));
-    let availability = registry_entry
-        .as_ref()
-        .map(crate::skill_availability::evaluate_entry_availability);
-    let enabled = skill_enabled_for_state(state, skill_name);
+    build_skill_list_item_in_view(state, &state.get_skill_views_snapshot(), skill_name)
+}
+
+fn build_skill_list_item_in_view(
+    state: &AppState,
+    view: &crate::SkillViewsSnapshot,
+    skill_name: &str,
+) -> SkillListItem {
+    let registry_entry = view.registry.as_ref().and_then(|registry| registry.get(skill_name));
+    let planner_kind = view.registry.as_ref().and_then(|registry| registry.planner_kind(skill_name));
+    let availability = registry_entry.map(crate::skill_availability::evaluate_entry_availability);
+    let enabled = view.skills_list.is_empty() || view.skills_list.contains(skill_name);
     let platform_available = availability
         .as_ref()
         .map(crate::skill_availability::SkillRuntimeAvailability::is_available);
     let runtime_available = platform_available.map(|available| available && enabled);
     let unavailable_reason = skill_unavailable_reason(enabled, availability.as_ref());
     let description = registry_entry
-        .as_ref()
         .and_then(|entry| entry.description.as_ref())
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .or_else(|| ui_skill_description(state, skill_name));
     let adapter_category = registry_entry
-        .as_ref()
         .map(|entry| {
             claw_core::capability_adapter::CapabilityAdapterKind::for_skill_registry_entry(entry)
                 .as_token()
                 .to_string()
         });
     let background_job_capable = registry_entry
-        .as_ref()
         .map(claw_core::capability_adapter::skill_background_job_capable)
         .filter(|value| *value);
     SkillListItem {
         name: skill_name.to_string(),
         description,
         description_zh: registry_entry
-            .as_ref()
             .and_then(|entry| entry.description_zh.as_deref())
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(ToString::to_string),
         semantic_tags: registry_entry
-            .as_ref()
             .map(|entry| entry.semantic_tags.clone())
             .filter(|items| !items.is_empty()),
         kind: registry_entry
-            .as_ref()
             .map(|entry| skill_kind_token(entry.kind).to_string()),
         planner_kind: planner_kind.map(|kind| kind.as_token().to_string()),
         adapter_category,
         background_job_capable,
-        group: registry_entry.as_ref().and_then(|entry| {
+        group: registry_entry.and_then(|entry| {
             entry
                 .group
                 .as_deref()
@@ -611,30 +607,25 @@ fn build_skill_list_item(state: &AppState, skill_name: &str) -> SkillListItem {
                 .filter(|value| !value.is_empty())
                 .map(ToString::to_string)
         }),
-        risk_level: registry_entry.as_ref().and_then(|entry| {
+        risk_level: registry_entry.and_then(|entry| {
             entry
                 .risk_level
                 .map(skill_risk_token)
                 .map(ToString::to_string)
         }),
         auto_invocable: registry_entry
-            .as_ref()
             .and_then(|entry| entry.auto_invocable),
         requires_confirmation: registry_entry
-            .as_ref()
             .and_then(|entry| entry.requires_confirmation),
-        side_effect: registry_entry.as_ref().and_then(|entry| entry.side_effect),
-        retryable: registry_entry.as_ref().and_then(|entry| entry.retryable),
+        side_effect: registry_entry.and_then(|entry| entry.side_effect),
+        retryable: registry_entry.and_then(|entry| entry.retryable),
         output_kind: registry_entry
-            .as_ref()
             .map(|entry| output_kind_token(entry.output_kind).to_string()),
         enabled: Some(enabled),
-        fixed_on: registry_entry.as_ref().map(|entry| entry.fixed_on),
+        fixed_on: registry_entry.map(|entry| entry.fixed_on),
         initial_core: registry_entry
-            .as_ref()
             .map(|entry| entry.planner_visible && entry.planner_eager_load),
         deferred: registry_entry
-            .as_ref()
             .map(|entry| entry.planner_visible && !entry.planner_eager_load),
         runtime_available,
         unavailable_reason,
@@ -651,27 +642,21 @@ fn build_skill_list_item(state: &AppState, skill_name: &str) -> SkillListItem {
             .map(|item| item.missing_optional_bins.clone())
             .filter(|items| !items.is_empty()),
         supported_os: registry_entry
-            .as_ref()
             .map(|entry| entry.supported_os.clone())
             .filter(|items| !items.is_empty()),
         required_bins: registry_entry
-            .as_ref()
             .map(|entry| entry.required_bins.clone())
             .filter(|items| !items.is_empty()),
         optional_bins: registry_entry
-            .as_ref()
             .map(|entry| entry.optional_bins.clone())
             .filter(|items| !items.is_empty()),
         platform_notes: registry_entry
-            .as_ref()
             .map(|entry| entry.platform_notes.clone())
             .filter(|items| !items.is_empty()),
         config_files: registry_entry
-            .as_ref()
             .map(|entry| entry.config_files.clone())
             .filter(|items| !items.is_empty()),
         planner_capabilities: registry_entry
-            .as_ref()
             .map(|entry| {
                 entry
                     .planner_capabilities
@@ -681,7 +666,6 @@ fn build_skill_list_item(state: &AppState, skill_name: &str) -> SkillListItem {
             })
             .filter(|items| !items.is_empty()),
         planner_capability_details: registry_entry
-            .as_ref()
             .map(|entry| {
                 entry
                     .planner_capabilities
@@ -700,10 +684,8 @@ fn build_skill_list_item(state: &AppState, skill_name: &str) -> SkillListItem {
             })
             .filter(|items| !items.is_empty()),
         planner_capability_policies: registry_entry
-            .as_ref()
             .and_then(planner_capability_policy_items),
         capabilities: registry_entry
-            .as_ref()
             .map(|entry| {
                 entry
                     .resolved_capabilities
@@ -736,11 +718,6 @@ fn planner_capability_policy_items(
         })
         .collect::<Vec<_>>();
     (!items.is_empty()).then_some(items)
-}
-
-fn skill_enabled_for_state(state: &AppState, skill_name: &str) -> bool {
-    let enabled_skills = state.get_skills_list();
-    enabled_skills.is_empty() || enabled_skills.contains(skill_name)
 }
 
 fn skill_unavailable_reason(
