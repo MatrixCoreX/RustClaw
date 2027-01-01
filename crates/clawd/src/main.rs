@@ -1562,8 +1562,8 @@ async fn run(allocator_tuning: runtime_memory::AllocatorTuning) -> anyhow::Resul
     spawn_prompts_sighup_listener(state.clone(), config.prompts.clone());
 
     remote_access::start(&state.skill_rt.workspace_root, &config.webd);
-
-    let serve_result = axum::serve(listener, app).await;
+    // Resolve route state once at startup instead of rebuilding it on every connection.
+    let serve_result = axum::serve(listener, app.into_make_service()).await;
     state.core.mcp_runtime.stop().await;
     serve_result?;
     Ok(())
