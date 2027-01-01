@@ -35,7 +35,7 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
             sudo apt-get update -qq
-            sudo apt-get install -y -qq pkg-config clang libclang-dev protobuf-compiler ripgrep
+            sudo apt-get install -y -qq pkg-config clang libclang-dev protobuf-compiler ripgrep bubblewrap
           else
             HOMEBREW_NO_AUTO_UPDATE=1 brew install protobuf ripgrep
           fi

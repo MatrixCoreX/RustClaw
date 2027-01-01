@@ -488,7 +488,12 @@ async fn register_external_skill_fixture(state: &AppState, workspace: &Path, ski
         &interface_md,
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "import fixture {skill_name} failed: {:?}",
+        response.0.error
+    );
     assert!(response.0.ok);
     let review = &response.0.data.as_ref().unwrap()["policy_review"];
     let router = axum::Router::new()
@@ -498,7 +503,7 @@ async fn register_external_skill_fixture(state: &AppState, workspace: &Path, ski
         "decision":"approve", "enable":true, "registry_generation":review["registry_generation"],
         "manifest_digest":review["manifest_digest"],"capability_request_digest":review["capability_request_digest"]
     }))).await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "approve {skill_name}: {approved}");
     assert_eq!(approved["data"]["admission_state"], "enabled");
     assert_eq!(
         response
