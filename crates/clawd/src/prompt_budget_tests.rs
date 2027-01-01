@@ -100,3 +100,26 @@ fn model_tool_surface_report_counts_tools_capabilities_and_schema_cost() {
     assert!(report["serialized_byte_count"].as_u64().unwrap_or(0) > 0);
     assert!(report["serialized_token_estimate"].as_u64().unwrap_or(0) > 0);
 }
+
+#[test]
+fn text_index_budget_counts_only_rendered_bytes_and_keeps_content_private() {
+    let index = "test-index-目录-123";
+    let prompt = format!("private-request\n{index}\nprivate-observation");
+    let report = text_tool_surface_report(&prompt, index, "compact");
+    assert_eq!(report["surface_kind"], "text_json");
+    assert_eq!(report["included_in_prompt"], true);
+    assert_eq!(report["serialized_byte_count"], index.len());
+    assert_eq!(report["serialized_char_count"], index.chars().count());
+    assert!(report["serialized_token_estimate"].as_u64().unwrap() > 0);
+    assert_eq!(report["tool_count"], 0);
+    assert_eq!(report["tools"], json!([]));
+    let serialized = report.to_string();
+    for hidden in [index, "private-request", "private-observation"] {
+        assert!(!serialized.contains(hidden));
+    }
+    for omitted in ["", "unrelated-index"] {
+        let report = text_tool_surface_report(&prompt, omitted, "compact");
+        assert_eq!(report["included_in_prompt"], false);
+        assert_eq!(report["serialized_byte_count"], 0);
+    }
+}

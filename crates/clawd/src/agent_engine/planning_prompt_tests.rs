@@ -58,14 +58,24 @@ fn text_json_planner_prompt_is_built_only_after_native_turn_declines() {
         .find("let native_turn_result = llm_gateway::run_native_model_turn_with_fallback")
         .expect("native model turn branch");
     let fallback_prompt = source
-        .find("let (prompt_name, prompt_source, prompt_version, prompt_text) =")
+        .find("build_single_plan_prompt(")
         .expect("text JSON fallback prompt");
+    let incremental = source
+        .find("build_incremental_plan_prompt(")
+        .expect("incremental text fallback prompt");
+    let fallback_budget = source
+        .find("publish_text_planner_budget(")
+        .expect("text planner budget for the rendered fallback");
     let fallback_request = source
         .find("planner_mode=text_json_fallback")
         .expect("bounded fallback request marker");
 
     assert!(
-        native_turn < fallback_prompt && fallback_prompt < fallback_request,
+        native_turn < fallback_prompt
+            && native_turn < incremental
+            && fallback_prompt < fallback_budget
+            && incremental < fallback_budget
+            && fallback_budget < fallback_request,
         "native turns must not render or log the legacy text-JSON planner prompt"
     );
 }

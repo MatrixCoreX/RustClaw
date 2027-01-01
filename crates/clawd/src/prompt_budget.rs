@@ -156,6 +156,61 @@ pub(crate) fn publish_model_tool_surface_budget_report(
         selected_group_count,
         disclosure_mode,
     );
+    publish_surface(state, task, prompt_label, report);
+}
+
+// The text planner sends the index inside the prompt, not as native tool
+// definitions. Report its size separately without double-counting the prompt
+// or exposing the user request, file names, tool arguments or model output.
+fn text_tool_surface_report(prompt: &str, index: &str, disclosure_mode: &str) -> Value {
+    let included = !index.is_empty() && prompt.contains(index);
+    let estimate =
+        crate::token_estimator::estimate_generic_tokens(if included { index } else { "" });
+    json!({
+        "schema_version": 1,
+        "prompt_label": "agent_loop_planner",
+        "surface_kind": "text_json",
+        "disclosure_mode": disclosure_mode,
+        "included_in_prompt": included,
+        "tool_count": 0,
+        "tools": [],
+        "serialized_byte_count": estimate.byte_count,
+        "serialized_char_count": estimate.char_count,
+        "serialized_token_estimate": estimate.provider_tokens,
+        "serialized_token_safety_estimate": estimate.safety_tokens,
+        "token_estimator": estimate.estimator.as_str(),
+    })
+}
+
+pub(crate) fn publish_text_planner_budget(
+    state: &AppState,
+    task: &ClaimedTask,
+    prompt: &str,
+    index: &str,
+    disclosure_mode: &str,
+) {
+    let label = "agent_loop_planner";
+    publish_prompt_section_budget_report(
+        state,
+        task,
+        label,
+        &[PromptSection {
+            name: "text_json_prompt",
+            text: prompt,
+            cacheability: "dynamic_turn",
+            provenance: "agent_loop_state",
+            omission_reason: None,
+        }],
+    );
+    publish_surface(
+        state,
+        task,
+        label,
+        text_tool_surface_report(prompt, index, disclosure_mode),
+    );
+}
+
+fn publish_surface(state: &AppState, task: &ClaimedTask, prompt_label: &str, report: Value) {
     if let Err(error) = crate::task_event_transport::publish_claimed_event(
         state,
         task,

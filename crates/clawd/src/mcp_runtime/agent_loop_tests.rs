@@ -363,10 +363,13 @@ async fn ordinary_agent_loop_executes_safe_mcp_capability_with_event_evidence() 
         .iter()
         .find(|event| event["event_type"] == "model_tool_surface_budget")
         .expect("model tool surface budget event");
-    assert!(tool_surface
-        .pointer("/payload/tool_count")
-        .and_then(Value::as_u64)
-        .is_some_and(|count| count > 0));
+    // This provider has no native tools. Its real tool index must be
+    // present in the measured text prompt, with no phantom native schemas.
+    assert_eq!(prompt_budget["payload"]["sections"][0]["name"], "text_json_prompt");
+    assert_eq!(tool_surface["payload"]["surface_kind"], "text_json");
+    assert_eq!(tool_surface["payload"]["included_in_prompt"], true);
+    assert_eq!(tool_surface["payload"]["tool_count"], 0);
+    assert_eq!(tool_surface["payload"]["tools"], json!([]));
     assert!(tool_surface
         .pointer("/payload/serialized_token_estimate")
         .and_then(Value::as_u64)

@@ -839,8 +839,7 @@ pub(super) async fn plan_round_actions(
             return Ok(plan_result);
         }
     }
-    let (prompt_name, prompt_source, prompt_version, mut prompt_text) = if loop_state.round_no <= 1
-    {
+    let (prompt_name, prompt_source, prompt_version, mut prompt_text) = if loop_state.round_no <= 1 {
         let (prompt_name, prompt_logical_path) = round1_prompt_spec();
         let resolved = crate::bootstrap::load_required_prompt_template_for_state_with_meta(
             state,
@@ -911,13 +910,13 @@ pub(super) async fn plan_round_actions(
             ),
         )
     };
-    prompt_text.push_str(&format!(
-        "\n\ntask_execution_policy_v1={}",
-        task_policy.to_machine_json()
-    ));
+    prompt_text.push_str(&format!("\n\ntask_execution_policy_v1={}", task_policy.to_machine_json()));
     if let Some(index) = &previous_searches {
         prompt_text.push_str(&format!("\nprior_catalog_searches_v1={index}"));
     }
+    crate::prompt_budget::publish_text_planner_budget(
+        state, task, &prompt_text, &tool_spec_template, skill_context.disclosure_mode,
+    );
     crate::log_prompt_render_with_version(
         state,
         &task.task_id,
