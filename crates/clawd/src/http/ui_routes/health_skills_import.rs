@@ -70,7 +70,7 @@ fn read_health_snapshot(
         oldest_running_task_age_seconds_for_user(state, identity.user_id)
     }
     .unwrap_or(0);
-    let processes = crate::system_health::DaemonProcessSnapshot::capture_shared();
+    let processes = crate::system_health::DaemonProcessSnapshot::capture_shared_health();
     let (user_count, bound_channel_count, bound_channels) =
         auth_user_summary_counts(state).unwrap_or_default();
     let telegram_configured_bot_names = state

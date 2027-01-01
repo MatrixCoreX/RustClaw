@@ -111,6 +111,10 @@ source scope or a structured observation established that the other source is
 unavailable.
 
 Decide the next protocol outcome for this turn.
+Use the native tool channel. For a final answer call respond alone, even for
+a single number. Put plain answers in content with shape=free_text and both
+unused counts zero. Never send the answer as an assistant message outside
+the tool call.
 
 When the terminal response is produced, set its machine
 `conversation_relation` from the semantic relationship to the active task.

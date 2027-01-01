@@ -1007,6 +1007,37 @@ fn planner_access_matches_execution_for_authenticated_profiles_and_invalid_keys(
 }
 
 #[test]
+fn real_native_content_search_separates_query_from_filename_filter() {
+    let state = full_catalog_state();
+    let task = task_with_payload(None, serde_json::json!({}));
+    let groups =
+        planner_disclosed_native_capability_groups_for_task(&state, &task, &BTreeSet::new());
+    let schema = groups
+        .iter()
+        .find_map(|group| {
+            group
+                .capability_argument_schemas
+                .get("filesystem.grep_text")
+        })
+        .expect("content search visible before expansion");
+    assert_eq!(schema["required"], serde_json::json!(["query"]));
+    let args = &schema["properties"];
+    assert_eq!(args["query"]["minLength"], 1);
+    assert!(args["query"]["description"]
+        .as_str()
+        .unwrap()
+        .contains("inside files"));
+    assert!(args["pattern"]["description"]
+        .as_str()
+        .unwrap()
+        .contains("Filename filter only"));
+    assert_eq!(
+        args["pattern_kind"]["enum"],
+        serde_json::json!(["literal", "regex"])
+    );
+}
+
+#[test]
 fn restrictive_catalog_omits_declared_writes_across_disclosure_and_expansion() {
     let state = full_catalog_state();
     let ordinary = task_with_payload(None, serde_json::json!({}));

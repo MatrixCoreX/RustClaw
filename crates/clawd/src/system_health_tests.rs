@@ -243,3 +243,39 @@ fn health_only_shares_overlapping_process_scans() {
     drop(next);
     assert!(slot.lock().unwrap().upgrade().is_none());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_dashboard_keeps_self_and_service_matches_only() {
+    let root = tempfile::tempdir().unwrap();
+    let add = |pid: u32, name: Option<&str>, args: &[u8], status: Option<&str>| {
+        let dir = root.path().join(pid.to_string());
+        std::fs::create_dir(&dir).unwrap();
+        if let Some(comm) = name {
+            std::fs::write(dir.join("comm"), comm).unwrap();
+        }
+        std::fs::write(dir.join("cmdline"), args).unwrap();
+        if let Some(text) = status {
+            std::fs::write(dir.join("status"), text).unwrap();
+        }
+    };
+    let own = std::process::id();
+    let rss = Some("Name:\tother\nVmRSS:\t10 kB\n");
+    add(own, Some("self\n"), b"", rss);
+    add(own + 1, Some("other\n"), b"/bin/other\0", rss);
+    add(own + 2, Some("wrapped"), b"env\0/opt/webd\0", rss);
+    add(own + 3, Some("other"), b"cargo\0run\0-p\0telegramd\0", None);
+    add(own + 4, None, b"", Some("Name:\tlarkd\nVmRSS:\t2 kB\n"));
+    add(own + 5, Some("channel-gateway\n"), b"", rss);
+    let processes = super::linux_dashboard_processes(root.path()).unwrap();
+    assert_eq!(processes.len(), 5);
+    let snapshot = DaemonProcessSnapshot {
+        processes: Some(processes),
+    };
+    assert_eq!(snapshot.current_rss_bytes(), Some(10240));
+    assert_eq!(snapshot.stats("webd"), Some((1, 10240)));
+    assert_eq!(snapshot.stats("telegramd"), Some((1, 0)));
+    assert_eq!(snapshot.stats("larkd"), Some((1, 2048)));
+    assert_eq!(snapshot.stats("channel-gateway"), Some((1, 10240)));
+    assert!(super::linux_dashboard_processes(&root.path().join("missing")).is_err());
+}

@@ -36,9 +36,18 @@ fn join_scan(slot: &Mutex<Weak<ProcessScan>>) -> Arc<ProcessScan> {
 }
 
 impl DaemonProcessSnapshot {
-    pub(crate) fn capture_shared() -> Arc<Self> {
+    /// Only for the dashboard. Control operations must use the unfiltered scan.
+    pub(crate) fn capture_shared_health() -> Arc<Self> {
         let scan = join_scan(&IN_FLIGHT_SCAN);
-        Arc::clone(scan.get_or_init(|| Arc::new(Self::capture())))
+        Arc::clone(scan.get_or_init(|| {
+            #[cfg(target_os = "linux")]
+            let processes = linux_dashboard_processes(std::path::Path::new("/proc"));
+            #[cfg(not(target_os = "linux"))]
+            let processes = process_snapshots();
+            Arc::new(Self {
+                processes: processes.ok(),
+            })
+        }))
     }
 
     pub(crate) fn capture() -> Self {
@@ -128,6 +137,77 @@ fn process_snapshots_impl() -> anyhow::Result<Vec<ProcessSnapshot>> {
 #[cfg(not(target_os = "linux"))]
 fn process_snapshots_impl() -> anyhow::Result<Vec<ProcessSnapshot>> {
     process_snapshots_from_ps()
+}
+
+// The dashboard displays RSS only for itself and the channel services.
+// Discard unrelated command lines before reading the much larger status file.
+#[cfg(target_os = "linux")]
+fn linux_dashboard_processes(root: &std::path::Path) -> anyhow::Result<Vec<ProcessSnapshot>> {
+    use std::io::Read;
+
+    const SERVICES: [&str; 8] = [
+        "telegramd",
+        "channel-gateway",
+        "whatsappd",
+        "whatsapp_webd",
+        "webd",
+        "wechatd",
+        "feishud",
+        "larkd",
+    ];
+    let mut processes = Vec::new();
+    let mut bytes = Vec::with_capacity(4096);
+    let mut comm = String::with_capacity(64);
+    for entry in std::fs::read_dir(root)?.flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        let mut path = entry.path();
+        path.push("comm");
+        comm.clear();
+        let mut status = None;
+        if std::fs::File::open(&path)
+            .and_then(|mut file| file.read_to_string(&mut comm))
+            .is_err()
+        {
+            path.set_file_name("status");
+            status = std::fs::read_to_string(&path).ok();
+            comm.clear();
+            comm.push_str(
+                status
+                    .as_deref()
+                    .and_then(linux_status_name)
+                    .unwrap_or_default(),
+            );
+        }
+        path.set_file_name("cmdline");
+        bytes.clear();
+        let args =
+            match std::fs::File::open(&path).and_then(|mut file| file.read_to_end(&mut bytes)) {
+                Ok(_) => linux_cmdline(&bytes),
+                Err(_) => String::new(),
+            };
+        let mut process = ProcessSnapshot {
+            pid,
+            comm: comm.trim().to_owned(),
+            args,
+            rss_bytes: None,
+        };
+        if pid != std::process::id()
+            && !SERVICES
+                .iter()
+                .any(|name| process_name_matches(&process, name))
+        {
+            continue;
+        }
+        path.set_file_name("status");
+        process.rss_bytes = status
+            .or_else(|| std::fs::read_to_string(&path).ok())
+            .as_deref()
+            .and_then(linux_status_rss);
+        processes.push(process);
+    }
+    Ok(processes)
 }
 
 #[cfg(target_os = "linux")]

@@ -190,6 +190,8 @@ fn native_action_protocol_clarifies_ambiguous_targets_and_keeps_plans_stable() {
     ));
 }
 
+
+
 #[test]
 fn native_turn_context_rechecks_open_playbook_obligations_at_decision_boundary() {
     let overlay = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -204,6 +206,9 @@ fn native_turn_context_rechecks_open_playbook_obligations_at_decision_boundary()
         .expect("decision boundary");
 
     assert!(audit < decision);
+    let instruction = prompt[decision..].split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(instruction.contains("For a final answer call respond alone"));
+    assert!(instruction.contains("Never send the answer as an assistant message"));
     assert!(prompt.contains("pair, compare, cross-check, or combine evidence"));
     assert!(normalized.contains("every still-relevant source has a current-loop observation"));
     assert!(prompt.contains("user explicitly narrowed the"));
