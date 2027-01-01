@@ -43,7 +43,10 @@ class LockedInventoryTests(unittest.TestCase):
     def test_lock_is_reported_and_retry_succeeds_after_release(self):
         import fcntl
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            # On macOS the system temp directory may start with a symlink.
+            # Pass the physical directory required by the receiver, so this
+            # fixture actually exercises the lock and subsequent retry.
+            root = Path(directory).resolve(strict=True)
             transport = ProcessTransport(root)
             with (root / '.vault.lock').open('a') as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)

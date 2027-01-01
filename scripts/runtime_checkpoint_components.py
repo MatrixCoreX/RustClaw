@@ -61,7 +61,8 @@ def component_checkout(root, revision, source):
             '--', '.', ':(exclude)crates/webd', ':(exclude)llm-relay-server',
             ':(exclude).github/workflows', ':(exclude)scripts/runtime_checkpoint.py',
             ':(exclude)scripts/runtime_checkpoint_components.py',
-            ':(exclude)scripts/tests/test_runtime_checkpoint_components.py')
+            ':(exclude)scripts/tests/test_runtime_checkpoint_components.py',
+            ':(exclude)scripts/tests/test_runtime_vault.py')
         name = pin['installation']
         if not isinstance(name, str) or not re.fullmatch('[A-Za-z0-9_-][A-Za-z0-9_.-]*', name):
             return False
