@@ -207,6 +207,8 @@ fn native_turn_context_rechecks_open_playbook_obligations_at_decision_boundary()
 
     assert!(audit < decision);
     let instruction = prompt[decision..].split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(instruction.contains("A single direct observation needs no companion call"));
+    assert!(instruction.contains("Batch only independently required operations"));
     assert!(instruction.contains("For a final answer call respond alone"));
     assert!(instruction.contains("Never send the answer as an assistant message"));
     assert!(prompt.contains("pair, compare, cross-check, or combine evidence"));

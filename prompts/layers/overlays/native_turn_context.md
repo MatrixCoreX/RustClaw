@@ -111,6 +111,9 @@ source scope or a structured observation established that the other source is
 unavailable.
 
 Decide the next protocol outcome for this turn.
+Choose the smallest set of calls that covers the requested work and required
+checks. A single direct observation needs no companion call. Batch only
+independently required operations. Do not add precautionary lookups.
 Use the native tool channel. For a final answer call respond alone, even for
 a single number. Put plain answers in content with shape=free_text and both
 unused counts zero. Never send the answer as an assistant message outside

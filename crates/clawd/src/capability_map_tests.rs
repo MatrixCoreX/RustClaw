@@ -1007,6 +1007,22 @@ fn planner_access_matches_execution_for_authenticated_profiles_and_invalid_keys(
 }
 
 #[test]
+fn real_native_content_search_and_read_exclude_precautionary_stat() {
+    let state = full_catalog_state();
+    let task = task_with_payload(None, serde_json::json!({}));
+    let groups =
+        planner_disclosed_native_capability_groups_for_task(&state, &task, &BTreeSet::new());
+    let description = |name: &str| {
+        groups
+            .iter()
+            .find_map(|group| group.capability_descriptions.get(name))
+            .expect("native file capability description")
+    };
+    assert!(description("filesystem.read_text_range").contains("call this alone"));
+    assert!(description("filesystem.stat_paths").contains("before or alongside"));
+}
+
+#[test]
 fn real_native_content_search_separates_query_from_filename_filter() {
     let state = full_catalog_state();
     let task = task_with_payload(None, serde_json::json!({}));
